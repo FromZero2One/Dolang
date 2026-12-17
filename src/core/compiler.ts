@@ -1,0 +1,623 @@
+import type {
+  BinaryOperator,
+  Expression,
+  Program,
+  Statement,
+  TestDecl
+} from "./ast.ts"
+import {
+  BUILTIN_ASSERT,
+  BUILTIN_PRINT
+} from "./bytecode.ts"
+import type {
+  CompiledProgram,
+  ConstantValue,
+  FunctionChunk,
+  Instruction,
+  OpCode,
+  TestChunk
+} from "./bytecode.ts"
+import type { Span } from "./span.ts"
+
+const INT_MIN = -9223372036854775808n
+const INT_MAX = 9223372036854775807n
+
+const BUILTIN_IDS: Record<string, number> = {
+  print: BUILTIN_PRINT,
+  assert: BUILTIN_ASSERT
+}
+
+const BINARY_OPCODES: Record<string, OpCode> = {
+  "+": "ADD",
+  "-": "SUB",
+  "*": "MUL",
+  "/": "DIV",
+  "%": "MOD",
+  "==": "EQ",
+  "!=": "NEQ",
+  "<": "LT",
+  "<=": "LE",
+  ">": "GT",
+  ">=": "GE"
+}
+
+function inIntRange(value: bigint): boolean {
+  return value >= INT_MIN && value <= INT_MAX
+}
+
+function foldUnary(
+  operator: "-" | "not",
+  operand: ConstantValue
+): ConstantValue | undefined {
+  if (operator === "not") {
+    return typeof operand === "boolean" ? !operand : undefined
+  }
+
+  if (typeof operand === "bigint") {
+    if (operand === INT_MIN) {
+      return undefined
+    }
+    return -operand
+  }
+
+  if (typeof operand === "number") {
+    return -operand
+  }
+
+  return undefined
+}
+
+function foldBinary(
+  operator: BinaryOperator,
+  left: ConstantValue,
+  right: ConstantValue
+): ConstantValue | undefined {
+  if (operator === "and" || operator === "or") {
+    if (typeof left !== "boolean" || typeof right !== "boolean") {
+      return undefined
+    }
+    return operator === "and" ? left && right : left || right
+  }
+
+  if (operator === "+") {
+    if (typeof left === "bigint" && typeof right === "bigint") {
+      const result = left + right
+      return inIntRange(result) ? result : undefined
+    }
+    if (typeof left === "number" && typeof right === "number") {
+      return left + right
+    }
+    if (typeof left === "string" && typeof right === "string") {
+      return left + right
+    }
+    return undefined
+  }
+
+  if (operator === "-" || operator === "*") {
+    if (typeof left === "bigint" && typeof right === "bigint") {
+      const result = operator === "-" ? left - right : left * right
+      return inIntRange(result) ? result : undefined
+    }
+    if (typeof left === "number" && typeof right === "number") {
+      return operator === "-" ? left - right : left * right
+    }
+    return undefined
+  }
+
+  if (operator === "/") {
+    if (typeof left === "bigint" && typeof right === "bigint") {
+      if (right === 0n) {
+        return undefined
+      }
+      if (left === INT_MIN && right === -1n) {
+        return undefined
+      }
+      return left / right
+    }
+    if (typeof left === "number" && typeof right === "number") {
+      return left / right
+    }
+    return undefined
+  }
+
+  if (operator === "%") {
+    if (typeof left === "bigint" && typeof right === "bigint") {
+      if (right === 0n) {
+        return undefined
+      }
+      return left % right
+    }
+    return undefined
+  }
+
+  if (operator === "==" || operator === "!=") {
+    if (typeof left !== typeof right) {
+      return undefined
+    }
+    if (
+      typeof left !== "bigint" &&
+      typeof left !== "number" &&
+      typeof left !== "string" &&
+      typeof left !== "boolean"
+    ) {
+      return undefined
+    }
+    return operator === "==" ? left === right : left !== right
+  }
+
+  if (
+    operator === "<" ||
+    operator === "<=" ||
+    operator === ">" ||
+    operator === ">="
+  ) {
+    if (typeof left === "bigint" && typeof right === "bigint") {
+      if (operator === "<") {
+        return left < right
+      }
+      if (operator === "<=") {
+        return left <= right
+      }
+      if (operator === ">") {
+        return left > right
+      }
+      return left >= right
+    }
+    if (typeof left === "number" && typeof right === "number") {
+      if (operator === "<") {
+        return left < right
+      }
+      if (operator === "<=") {
+        return left <= right
+      }
+      if (operator === ">") {
+        return left > right
+      }
+      return left >= right
+    }
+    return undefined
+  }
+
+  return undefined
+}
+
+function tryFoldExpression(
+  expression: Expression
+): ConstantValue | undefined {
+  switch (expression.kind) {
+    case "IntLiteral":
+      return expression.value
+    case "FloatLiteral":
+      return expression.value
+    case "StringLiteral":
+      return expression.value
+    case "BoolLiteral":
+      return expression.value
+    case "UnaryExpr": {
+      const operand = tryFoldExpression(expression.operand)
+      if (operand === undefined) {
+        return undefined
+      }
+      return foldUnary(expression.operator, operand)
+    }
+    case "BinaryExpr": {
+      const left = tryFoldExpression(expression.left)
+      if (left === undefined) {
+        return undefined
+      }
+      const right = tryFoldExpression(expression.right)
+      if (right === undefined) {
+        return undefined
+      }
+      return foldBinary(expression.operator, left, right)
+    }
+    case "Ident":
+    case "CallExpr":
+      return undefined
+  }
+}
+
+class Compiler {
+  #constants: ConstantValue[] = []
+  #functions: FunctionChunk[] = []
+  #tests: TestChunk[] = []
+  #functionIndices = new Map<string, number>()
+  #globalSlots = new Map<string, number>()
+  #globalCount = 0
+  #code: Instruction[] = []
+  #localScopes: Map<string, number>[] = []
+  #localCount = 0
+
+  compile(program: Program): CompiledProgram {
+    this.#collectFunctions(program)
+    const main = this.#compileMain(program)
+
+    return {
+      main,
+      functions: this.#functions,
+      tests: this.#tests,
+      constants: this.#constants,
+      globalCount: this.#globalCount
+    }
+  }
+
+  #collectFunctions(program: Program): void {
+    for (const statement of program.statements) {
+      if (statement.kind !== "FnDecl") {
+        continue
+      }
+
+      const index = this.#functions.length
+      this.#functions.push({
+        name: statement.name.name,
+        arity: statement.params.length,
+        localCount: 0,
+        code: [],
+        span: statement.span
+      })
+      this.#functionIndices.set(statement.name.name, index)
+    }
+  }
+
+  #compileMain(program: Program): FunctionChunk {
+    this.#code = []
+    this.#localScopes = [new Map()]
+    this.#localCount = 0
+
+    for (const statement of program.statements) {
+      if (statement.kind === "FnDecl") {
+        const index = this.#functionIndices.get(statement.name.name)
+        if (index === undefined) {
+          throw new Error(`内部错误：函数 ${statement.name.name} 未登记`)
+        }
+        this.#compileFunction(statement, index)
+        continue
+      }
+
+      if (statement.kind === "TestDecl") {
+        this.#compileTest(statement)
+        continue
+      }
+
+      this.#compileStatement(statement, true)
+    }
+
+    this.#emit("PUSH_VOID", undefined, program.span)
+    this.#emit("RETURN", undefined, program.span)
+
+    return {
+      name: "<main>",
+      arity: 0,
+      localCount: this.#localCount,
+      code: this.#code,
+      span: program.span
+    }
+  }
+
+  #compileFunction(
+    fn: Extract<Statement, { kind: "FnDecl" }>,
+    index: number
+  ): void {
+    const savedCode = this.#code
+    const savedScopes = this.#localScopes
+    const savedLocalCount = this.#localCount
+
+    this.#code = []
+    this.#localScopes = [new Map()]
+    this.#localCount = 0
+
+    for (const param of fn.params) {
+      const slot = this.#localCount
+      this.#localCount += 1
+      this.#localScopes[0].set(param.name.name, slot)
+    }
+
+    for (const statement of fn.body.statements) {
+      this.#compileStatement(statement, false)
+    }
+
+    this.#emit("PUSH_VOID", undefined, fn.span)
+    this.#emit("RETURN", undefined, fn.span)
+
+    this.#functions[index] = {
+      name: fn.name.name,
+      arity: fn.params.length,
+      localCount: this.#localCount,
+      code: this.#code,
+      span: fn.span
+    }
+
+    this.#code = savedCode
+    this.#localScopes = savedScopes
+    this.#localCount = savedLocalCount
+  }
+
+  #compileTest(test: TestDecl): void {
+    const savedCode = this.#code
+    const savedScopes = this.#localScopes
+    const savedLocalCount = this.#localCount
+
+    this.#code = []
+    this.#localScopes = [new Map()]
+    this.#localCount = 0
+
+    for (const statement of test.body.statements) {
+      this.#compileStatement(statement, false)
+    }
+
+    this.#emit("PUSH_VOID", undefined, test.span)
+    this.#emit("RETURN", undefined, test.span)
+
+    this.#tests.push({
+      name: test.name.value,
+      chunk: {
+        name: `<test:${test.name.value}>`,
+        arity: 0,
+        localCount: this.#localCount,
+        code: this.#code,
+        span: test.span
+      },
+      span: test.span
+    })
+
+    this.#code = savedCode
+    this.#localScopes = savedScopes
+    this.#localCount = savedLocalCount
+  }
+
+  #compileStatement(statement: Statement, topLevel: boolean): void {
+    switch (statement.kind) {
+      case "VarDecl":
+        this.#compileExpression(statement.initializer)
+        if (topLevel) {
+          const slot = this.#globalCount
+          this.#globalCount += 1
+          this.#emit("STORE_GLOBAL", slot, statement.span)
+          this.#globalSlots.set(statement.name.name, slot)
+        } else {
+          const slot = this.#localCount
+          this.#localCount += 1
+          this.#emit("STORE_LOCAL", slot, statement.span)
+          this.#currentScope().set(statement.name.name, slot)
+        }
+        return
+      case "AssignStmt": {
+        this.#compileExpression(statement.value)
+        const local = this.#lookupLocal(statement.name.name)
+        if (local !== undefined) {
+          this.#emit("STORE_LOCAL", local, statement.span)
+          return
+        }
+        const global = this.#globalSlots.get(statement.name.name)
+        if (global === undefined) {
+          throw new Error(
+            `内部错误：未找到变量 ${statement.name.name}`
+          )
+        }
+        this.#emit("STORE_GLOBAL", global, statement.span)
+        return
+      }
+      case "ExprStmt":
+        this.#compileExpression(statement.expression)
+        this.#emit("POP", undefined, statement.span)
+        return
+      case "IfStmt": {
+        this.#compileExpression(statement.condition)
+        const jumpFalse = this.#emit(
+          "JUMP_IF_FALSE",
+          undefined,
+          statement.span
+        )
+        this.#compileBlock(statement.thenBranch)
+
+        if (statement.elseBranch !== undefined) {
+          const jumpEnd = this.#emit(
+            "JUMP",
+            undefined,
+            statement.span
+          )
+          this.#patch(jumpFalse, this.#code.length)
+
+          if (statement.elseBranch.kind === "Block") {
+            this.#compileBlock(statement.elseBranch)
+          } else {
+            this.#compileStatement(statement.elseBranch, false)
+          }
+
+          this.#patch(jumpEnd, this.#code.length)
+        } else {
+          this.#patch(jumpFalse, this.#code.length)
+        }
+        return
+      }
+      case "WhileStmt": {
+        const loopStart = this.#code.length
+        this.#compileExpression(statement.condition)
+        const jumpFalse = this.#emit(
+          "JUMP_IF_FALSE",
+          undefined,
+          statement.span
+        )
+        this.#compileBlock(statement.body)
+        this.#emit("JUMP", loopStart, statement.span)
+        this.#patch(jumpFalse, this.#code.length)
+        return
+      }
+      case "ReturnStmt":
+        if (statement.value !== undefined) {
+          this.#compileExpression(statement.value)
+        } else {
+          this.#emit("PUSH_VOID", undefined, statement.span)
+        }
+        this.#emit("RETURN", undefined, statement.span)
+        return
+      case "Block":
+        this.#compileBlock(statement)
+        return
+      case "FnDecl":
+      case "TestDecl":
+        return
+    }
+  }
+
+  #compileBlock(block: Extract<Statement, { kind: "Block" }>): void {
+    this.#localScopes.push(new Map())
+    for (const statement of block.statements) {
+      this.#compileStatement(statement, false)
+    }
+    this.#localScopes.pop()
+  }
+
+  #compileExpression(expression: Expression): void {
+    const folded = tryFoldExpression(expression)
+    if (folded !== undefined) {
+      const index = this.#addConstant(folded)
+      this.#emit("PUSH_CONST", index, expression.span)
+      return
+    }
+
+    switch (expression.kind) {
+      case "Ident":
+        this.#compileIdent(expression)
+        return
+      case "UnaryExpr":
+        this.#compileExpression(expression.operand)
+        this.#emit(
+          expression.operator === "not" ? "NOT" : "NEGATE",
+          undefined,
+          expression.span
+        )
+        return
+      case "BinaryExpr":
+        this.#compileBinary(expression)
+        return
+      case "CallExpr":
+        this.#compileCall(expression)
+        return
+      case "IntLiteral":
+      case "FloatLiteral":
+      case "StringLiteral":
+      case "BoolLiteral":
+        throw new Error("内部错误：字面量未被折叠")
+    }
+  }
+
+  #compileBinary(
+    expression: Extract<Expression, { kind: "BinaryExpr" }>
+  ): void {
+    if (expression.operator === "and" || expression.operator === "or") {
+      this.#compileExpression(expression.left)
+      this.#emit("DUP", undefined, expression.span)
+      const jump = this.#emit(
+        expression.operator === "and"
+          ? "JUMP_IF_FALSE"
+          : "JUMP_IF_TRUE",
+        undefined,
+        expression.span
+      )
+      this.#emit("POP", undefined, expression.span)
+      this.#compileExpression(expression.right)
+      this.#patch(jump, this.#code.length)
+      return
+    }
+
+    this.#compileExpression(expression.left)
+    this.#compileExpression(expression.right)
+    const opcode = BINARY_OPCODES[expression.operator]
+    if (opcode === undefined) {
+      throw new Error(
+        `内部错误：未知二元运算符 ${expression.operator}`
+      )
+    }
+    this.#emit(opcode, undefined, expression.span)
+  }
+
+  #compileCall(
+    expression: Extract<Expression, { kind: "CallExpr" }>
+  ): void {
+    if (expression.callee.kind !== "Ident") {
+      throw new Error("内部错误：调用目标不是函数名")
+    }
+
+    for (const argument of expression.arguments) {
+      this.#compileExpression(argument)
+    }
+
+    const name = expression.callee.name
+    const builtin = BUILTIN_IDS[name]
+    if (builtin !== undefined) {
+      this.#emit("CALL_BUILTIN", builtin, expression.span)
+      return
+    }
+
+    const index = this.#functionIndices.get(name)
+    if (index === undefined) {
+      throw new Error(`内部错误：未找到函数 ${name}`)
+    }
+    this.#emit("CALL", index, expression.span)
+  }
+
+  #compileIdent(ident: Extract<Expression, { kind: "Ident" }>): void {
+    const local = this.#lookupLocal(ident.name)
+    if (local !== undefined) {
+      this.#emit("LOAD_LOCAL", local, ident.span)
+      return
+    }
+
+    const global = this.#globalSlots.get(ident.name)
+    if (global === undefined) {
+      throw new Error(`内部错误：未找到变量 ${ident.name}`)
+    }
+    this.#emit("LOAD_GLOBAL", global, ident.span)
+  }
+
+  #lookupLocal(name: string): number | undefined {
+    for (let index = this.#localScopes.length - 1; index >= 0; index -= 1) {
+      const slot = this.#localScopes[index].get(name)
+      if (slot !== undefined) {
+        return slot
+      }
+    }
+    return undefined
+  }
+
+  #currentScope(): Map<string, number> {
+    return this.#localScopes[this.#localScopes.length - 1]
+  }
+
+  #addConstant(value: ConstantValue): number {
+    for (let index = 0; index < this.#constants.length; index += 1) {
+      const existing = this.#constants[index]
+      if (
+        typeof existing === typeof value &&
+        Object.is(existing, value)
+      ) {
+        return index
+      }
+    }
+
+    this.#constants.push(value)
+    return this.#constants.length - 1
+  }
+
+  #emit(
+    op: OpCode,
+    operand: number | undefined,
+    span: Span
+  ): number {
+    const instruction: Instruction = { op, span }
+    if (operand !== undefined) {
+      instruction.operand = operand
+    }
+    this.#code.push(instruction)
+    return this.#code.length - 1
+  }
+
+  #patch(index: number, target: number): void {
+    this.#code[index].operand = target
+  }
+}
+
+export function compile(program: Program): CompiledProgram {
+  return new Compiler().compile(program)
+}

@@ -1,0 +1,297 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { parse } from "../src/core/parser.ts"
+import { checkProgram } from "../src/core/checker.ts"
+import { compile } from "../src/core/compiler.ts"
+import type { CompiledProgram } from "../src/core/bytecode.ts"
+
+function compileSource(source: string): CompiledProgram {
+  const parsed = parse(source, "test.wling")
+  assert.equal(
+    parsed.diagnostics.filter(
+      (diagnostic) => diagnostic.severity === "error"
+    ).length,
+    0,
+    `parse failed for: ${source}`
+  )
+  const checked = checkProgram(parsed.program)
+  assert.equal(
+    checked.diagnostics.filter(
+      (diagnostic) => diagnostic.severity === "error"
+    ).length,
+    0,
+    `type check failed for: ${source}`
+  )
+  return compile(checked.program)
+}
+
+function mainOps(program: CompiledProgram): string[] {
+  return program.main.code.map((instruction) => instruction.op)
+}
+
+test("常量折叠安全运算", () => {
+  const arithmetic = compileSource("print(1 + 2)")
+  assert.ok(
+    arithmetic.constants.some(
+      (value) => typeof value === "bigint" && value === 3n
+    )
+  )
+  assert.equal(mainOps(arithmetic).includes("ADD"), false)
+
+  const nan = compileSource("print(0.0 / 0.0)")
+  assert.ok(nan.constants.some((value) => Number.isNaN(value)))
+  assert.equal(mainOps(nan).includes("DIV"), false)
+
+  const negativeZero = compileSource("print(-0.0)")
+  assert.ok(
+    negativeZero.constants.some(
+      (value) => typeof value === "number" && Object.is(value, -0)
+    )
+  )
+
+  const stringConcat = compileSource("print(\"a\" + \"b\")")
+  assert.ok(stringConcat.constants.includes("ab"))
+
+  const booleanNot = compileSource("print(not false)")
+  assert.ok(booleanNot.constants.includes(true))
+
+  const equality = compileSource("print(1 == 1)")
+  assert.ok(equality.constants.includes(true))
+})
+
+test("除零与溢出保留到运行时", () => {
+  const division = compileSource("print(1 / 0)")
+  assert.ok(mainOps(division).includes("DIV"))
+
+  const overflow = compileSource(
+    "print(9223372036854775807 + 1)"
+  )
+  assert.ok(mainOps(overflow).includes("ADD"))
+
+  const negateMin = compileSource(
+    "print(--9223372036854775808)"
+  )
+  assert.ok(mainOps(negateMin).includes("NEGATE"))
+
+  const minDivision = compileSource(
+    "print(-9223372036854775808 / -1)"
+  )
+  assert.ok(mainOps(minDivision).includes("DIV"))
+})
+
+test("短路表达式不因常量折叠改变求值", () => {
+  const program = compileSource(
+    "print(false and (1 / 0 == 0))"
+  )
+  const ops = mainOps(program)
+
+  assert.ok(ops.includes("JUMP_IF_FALSE"))
+  assert.ok(ops.includes("DIV"))
+  assert.ok(program.constants.includes(false))
+})
+
+test("函数块、参数槽位与调用", () => {
+  const program = compileSource(
+    "fn add(a: Int, b: Int) -> Int { return a + b }\nprint(add(1, 2))"
+  )
+  const add = program.functions[0]
+
+  assert.equal(add.name, "add")
+  assert.equal(add.arity, 2)
+  assert.equal(add.localCount, 2)
+  assert.deepEqual(
+    add.code.map((instruction) => instruction.op),
+    [
+      "LOAD_LOCAL",
+      "LOAD_LOCAL",
+      "ADD",
+      "RETURN",
+      "PUSH_VOID",
+      "RETURN"
+    ]
+  )
+  assert.equal(add.code[0].operand, 0)
+  assert.equal(add.code[1].operand, 1)
+
+  const mainOpsList = mainOps(program)
+  assert.ok(mainOpsList.includes("CALL"))
+  assert.ok(mainOpsList.includes("CALL_BUILTIN"))
+})
+
+test("顶层变量使用全局槽位", () => {
+  const program = compileSource(
+    "let x = 1\nfn f() -> Int { return x }\nprint(f())"
+  )
+
+  assert.equal(program.globalCount, 1)
+  const fn = program.functions[0]
+  const loadGlobal = fn.code.find(
+    (instruction) => instruction.op === "LOAD_GLOBAL"
+  )
+  assert.ok(loadGlobal)
+  assert.equal(loadGlobal.operand, 0)
+})
+
+test("局部变量与嵌套块槽位", () => {
+  const program = compileSource(
+    "fn f() -> Int { let x = 1\n{ let y = 2\nreturn x + y } }"
+  )
+  const fn = program.functions[0]
+
+  assert.equal(fn.localCount, 2)
+  assert.deepEqual(
+    fn.code.map((instruction) => instruction.op),
+    [
+      "PUSH_CONST",
+      "STORE_LOCAL",
+      "PUSH_CONST",
+      "STORE_LOCAL",
+      "LOAD_LOCAL",
+      "LOAD_LOCAL",
+      "ADD",
+      "RETURN",
+      "PUSH_VOID",
+      "RETURN"
+    ]
+  )
+  assert.equal(fn.code[1].operand, 0)
+  assert.equal(fn.code[3].operand, 1)
+})
+
+test("if/else 与 while 生成有效跳转目标", () => {
+  const ifProgram = compileSource(
+    "if true { print(1) } else { print(2) }"
+  )
+  for (const instruction of ifProgram.main.code) {
+    if (
+      instruction.op === "JUMP" ||
+      instruction.op === "JUMP_IF_FALSE" ||
+      instruction.op === "JUMP_IF_TRUE"
+    ) {
+      assert.ok(instruction.operand !== undefined)
+      assert.ok(instruction.operand >= 0)
+      assert.ok(instruction.operand <= ifProgram.main.code.length)
+    }
+  }
+
+  const whileProgram = compileSource("while false { print(1) }")
+  const jump = whileProgram.main.code.find(
+    (instruction) => instruction.op === "JUMP"
+  )
+  assert.ok(jump)
+  assert.equal(jump.operand, 0)
+})
+
+test("and/or 生成短路指令", () => {
+  const program = compileSource(
+    "let a = true\nlet b = false\nlet x = a and b\nlet y = a or b"
+  )
+  const ops = mainOps(program)
+
+  assert.ok(ops.includes("DUP"))
+  assert.ok(ops.includes("JUMP_IF_FALSE"))
+  assert.ok(ops.includes("JUMP_IF_TRUE"))
+  assert.ok(ops.includes("POP"))
+})
+
+test("test 块编译为独立测试 chunk", () => {
+  const program = compileSource(
+    "let base = 1\n" +
+      "fn add(n: Int) -> Int { return base + n }\n" +
+      "test \"first\" {\n" +
+      "  let local = 2\n" +
+      "  print(add(local))\n" +
+      "}\n" +
+      "test \"second\" { assert(base == 1) }"
+  )
+
+  assert.deepEqual(mainOps(program), [
+    "PUSH_CONST",
+    "STORE_GLOBAL",
+    "PUSH_VOID",
+    "RETURN"
+  ])
+  assert.equal(program.tests.length, 2)
+
+  const first = program.tests[0]
+  assert.equal(first.name, "first")
+  assert.equal(first.chunk.name, "<test:first>")
+  assert.equal(first.chunk.arity, 0)
+  assert.equal(first.chunk.localCount, 1)
+  assert.deepEqual(
+    first.chunk.code.map((instruction) => instruction.op),
+    [
+      "PUSH_CONST",
+      "STORE_LOCAL",
+      "LOAD_LOCAL",
+      "CALL",
+      "CALL_BUILTIN",
+      "POP",
+      "PUSH_VOID",
+      "RETURN"
+    ]
+  )
+  assert.equal(first.chunk.code[1].operand, 0)
+  assert.equal(first.chunk.code[2].operand, 0)
+  assert.equal(first.chunk.code[3].operand, 0)
+
+  const second = program.tests[1]
+  assert.equal(second.name, "second")
+  assert.equal(second.chunk.name, "<test:second>")
+  const loadGlobal = second.chunk.code.find(
+    (instruction) => instruction.op === "LOAD_GLOBAL"
+  )
+  assert.ok(loadGlobal)
+  assert.equal(loadGlobal.operand, 0)
+})
+
+test("test 块可调用后声明函数", () => {
+  const program = compileSource(
+    "test \"late\" { assert(later() == 1) }\n" +
+      "fn later() -> Int { return 1 }"
+  )
+
+  assert.equal(program.functions[0].name, "later")
+  const call = program.tests[0].chunk.code.find(
+    (instruction) => instruction.op === "CALL"
+  )
+  assert.ok(call)
+  assert.equal(call.operand, 0)
+})
+
+test("多个 test 按源码顺序收集", () => {
+  const program = compileSource(
+    "test \"second\" { assert(true) }\n" +
+      "test \"first\" { assert(true) }"
+  )
+
+  assert.deepEqual(
+    program.tests.map((testChunk) => testChunk.name),
+    ["second", "first"]
+  )
+})
+
+test("常量池保留 -0 与 NaN", () => {
+  const program = compileSource(
+    "print(-0.0)\nprint(0.0 / 0.0)"
+  )
+
+  assert.ok(
+    program.constants.some(
+      (value) => typeof value === "number" && Object.is(value, -0)
+    )
+  )
+  assert.ok(program.constants.some((value) => Number.isNaN(value)))
+})
+
+test("函数提升后可在声明前调用", () => {
+  const program = compileSource(
+    "print(f())\nfn f() -> Int { return 1 }"
+  )
+  const call = program.main.code.find(
+    (instruction) => instruction.op === "CALL"
+  )
+
+  assert.ok(call)
+  assert.equal(call.operand, 0)
+})

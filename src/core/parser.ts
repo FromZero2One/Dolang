@@ -1,0 +1,1146 @@
+import { DiagnosticBag } from "./diagnostics.ts"
+import type { Diagnostic } from "./diagnostics.ts"
+import { lex } from "./lexer.ts"
+import { countCodePoints } from "./span.ts"
+import type { Span } from "./span.ts"
+import { tokenHasLineBreakBefore } from "./token.ts"
+import type { Token, TokenKind } from "./token.ts"
+import type {
+  AssignStmt,
+  BinaryExpr,
+  BinaryOperator,
+  Block,
+  BoolLiteral,
+  CallExpr,
+  ExprStmt,
+  Expression,
+  FloatLiteral,
+  FnDecl,
+  Ident,
+  IfStmt,
+  IntLiteral,
+  Param,
+  Program,
+  ReturnStmt,
+  Statement,
+  StringLiteral,
+  TestDecl,
+  UnaryExpr,
+  VarDecl,
+  WhileStmt
+} from "./ast.ts"
+
+export interface ParseResult {
+  program: Program
+  diagnostics: Diagnostic[]
+}
+
+const BUILTIN_TYPES = new Set(["Int", "Float", "String", "Bool", "Void"])
+
+class Parser {
+  readonly diagnostics: Diagnostic[] = []
+  #tokens: Token[]
+  #source: string
+  #file: string
+  #index = 0
+  #previous: Token | null = null
+  #parenDepth = 0
+
+  constructor(tokens: Token[], source: string, file: string) {
+    this.#tokens = tokens
+    this.#source = source
+    this.#file = file
+  }
+
+  parseProgram(): Program {
+    const statements: Statement[] = []
+
+    while (!this.#isAtEnd()) {
+      this.#skipSemicolons()
+      if (this.#isAtEnd()) {
+        break
+      }
+
+      const startIndex = this.#index
+      const statement = this.#parseStatement(true)
+      if (statement !== null) {
+        statements.push(statement)
+      }
+
+      this.#consumeStatementSeparator()
+      if (this.#index === startIndex) {
+        this.#advance()
+      }
+    }
+
+    return {
+      kind: "Program",
+      span: {
+        file: this.#file,
+        line: 1,
+        column: 1,
+        length: countCodePoints(this.#source)
+      },
+      statements
+    }
+  }
+
+  #parseStatement(allowTopLevelDeclarations: boolean): Statement | null {
+    const token = this.#peek()
+
+    switch (token.kind) {
+      case "Let":
+      case "Var":
+        return this.#parseVarDecl()
+      case "Fn":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "fn 只能出现在顶层",
+            token.span,
+            "把函数声明移到顶层"
+          )
+        }
+        return this.#parseFnDecl()
+      case "If":
+        return this.#parseIfStmt()
+      case "While":
+        return this.#parseWhileStmt()
+      case "Return":
+        return this.#parseReturnStmt()
+      case "Test":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "test 只能出现在顶层",
+            token.span,
+            "把 test 块移到顶层"
+          )
+        }
+        return this.#parseTestDecl()
+      case "LBrace":
+        return this.#parseBlock()
+      case "Identifier":
+        if (
+          this.#peek(1).kind === "Equal" &&
+          !tokenHasLineBreakBefore(this.#peek(1))
+        ) {
+          return this.#parseAssignStmt()
+        }
+        return this.#parseExprStmt()
+      case "FutureKeyword":
+        this.#reportFutureKeyword(token)
+        this.#synchronize()
+        return null
+      case "Invalid":
+        this.#advance()
+        return null
+      case "Else":
+        this.#report(
+          "E2002",
+          "else 没有匹配的 if",
+          token.span,
+          "else 只能紧跟在 if 块之后"
+        )
+        this.#synchronize()
+        return null
+      case "RBrace":
+        this.#report(
+          "E2002",
+          "意外的 }",
+          token.span,
+          "检查花括号是否匹配"
+        )
+        this.#advance()
+        return null
+      case "EOF":
+        return null
+      default:
+        if (this.#isExpressionStart(token)) {
+          return this.#parseExprStmt()
+        }
+        this.#report(
+          "E2002",
+          `意外的 token：${token.lexeme || token.kind}`,
+          token.span,
+          "检查此处语法"
+        )
+        this.#synchronize()
+        return null
+    }
+  }
+
+  #parseVarDecl(): VarDecl {
+    const start = this.#advance()
+    const mutable = start.kind === "Var"
+    const name = this.#parseIdentifier("变量名")
+    let typeAnnotation: string | undefined
+
+    if (this.#match("Colon")) {
+      typeAnnotation = this.#parseTypeName()
+    }
+
+    this.#expect("Equal", "变量声明缺少 =")
+    const initializer = this.#parseExpression()
+    const node: VarDecl = {
+      kind: "VarDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      mutable,
+      name,
+      initializer
+    }
+
+    if (typeAnnotation !== undefined) {
+      node.typeAnnotation = typeAnnotation
+    }
+
+    return node
+  }
+
+  #parseFnDecl(): FnDecl {
+    const start = this.#advance()
+    const name = this.#parseIdentifier("函数名")
+    const opened = this.#consumeLParen("函数声明缺少 (")
+    const params: Param[] = []
+
+    if (opened) {
+      if (!this.#check("RParen")) {
+        while (true) {
+          const paramStart = this.#peek()
+          const paramName = this.#parseIdentifier("参数名")
+          this.#expect("Colon", "参数缺少 :")
+          const typeAnnotation = this.#parseTypeName()
+          params.push({
+            kind: "Param",
+            span: this.#spanFrom(paramStart, this.#previous ?? paramStart),
+            name: paramName,
+            typeAnnotation
+          })
+
+          if (!this.#match("Comma")) {
+            break
+          }
+
+          if (this.#check("RParen")) {
+            this.#report(
+              "E2002",
+              "参数列表不支持尾随逗号",
+              this.#peek().span,
+              "删除逗号或补充下一个参数"
+            )
+            break
+          }
+
+          if (this.#isAtEnd()) {
+            break
+          }
+        }
+      }
+
+      this.#expectRParen(opened, "函数声明缺少 )")
+    }
+
+    this.#expect("Arrow", "函数声明缺少 ->")
+    const returnType = this.#parseTypeName()
+    const body = this.#parseBlockWithBraceRule("fn 声明")
+
+    return {
+      kind: "FnDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      params,
+      returnType,
+      body
+    }
+  }
+
+  #parseIfStmt(): IfStmt {
+    const start = this.#advance()
+    const condition = this.#parseExpression()
+    const thenBranch = this.#parseBlockWithBraceRule("if 条件")
+    let elseBranch: Block | IfStmt | undefined
+
+    if (this.#match("Else")) {
+      if (this.#check("If")) {
+        elseBranch = this.#parseIfStmt()
+      } else {
+        elseBranch = this.#parseBlockWithBraceRule("else")
+      }
+    }
+
+    const node: IfStmt = {
+      kind: "IfStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      condition,
+      thenBranch
+    }
+
+    if (elseBranch !== undefined) {
+      node.elseBranch = elseBranch
+    }
+
+    return node
+  }
+
+  #parseWhileStmt(): WhileStmt {
+    const start = this.#advance()
+    const condition = this.#parseExpression()
+    const body = this.#parseBlockWithBraceRule("while 条件")
+
+    return {
+      kind: "WhileStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      condition,
+      body
+    }
+  }
+
+  #parseReturnStmt(): ReturnStmt {
+    const start = this.#advance()
+    const next = this.#peek()
+    let value: Expression | undefined
+
+    if (
+      next.kind !== "EOF" &&
+      next.kind !== "RBrace" &&
+      next.kind !== "Semicolon" &&
+      !tokenHasLineBreakBefore(next)
+    ) {
+      value = this.#parseExpression()
+    }
+
+    const node: ReturnStmt = {
+      kind: "ReturnStmt",
+      span: this.#spanFrom(start, this.#previous ?? start)
+    }
+
+    if (value !== undefined) {
+      node.value = value
+    }
+
+    return node
+  }
+
+  #parseAssignStmt(): AssignStmt {
+    const start = this.#peek()
+    const name = this.#parseIdentifier("变量名")
+    this.#expect("Equal", "赋值语句缺少 =")
+    const value = this.#parseExpression()
+
+    return {
+      kind: "AssignStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      value
+    }
+  }
+
+  #parseExprStmt(): ExprStmt {
+    const start = this.#peek()
+    const expression = this.#parseExpression()
+
+    return {
+      kind: "ExprStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      expression
+    }
+  }
+
+  #parseTestDecl(): TestDecl {
+    const start = this.#advance()
+    const name = this.#parseStringLiteral("test 名称")
+    const body = this.#parseBlockWithBraceRule("test 声明")
+
+    return {
+      kind: "TestDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      body
+    }
+  }
+
+  #parseBlockWithBraceRule(context: string): Block {
+    if (!this.#check("LBrace")) {
+      const token = this.#peek()
+      this.#report(
+        "E2001",
+        `${context} 缺少 {`,
+        token.span,
+        "块必须以 { 开始"
+      )
+      return {
+        kind: "Block",
+        span: token.span,
+        statements: []
+      }
+    }
+
+    const open = this.#peek()
+    if (tokenHasLineBreakBefore(open)) {
+      this.#report(
+        "E2002",
+        `{ 必须与 ${context} 同行`,
+        open.span,
+        "把 { 放到声明或条件同一行"
+      )
+    }
+
+    return this.#parseBlock()
+  }
+
+  #parseBlock(): Block {
+    const open = this.#advance()
+    const statements: Statement[] = []
+
+    while (!this.#isAtEnd() && !this.#check("RBrace")) {
+      this.#skipSemicolons()
+      if (this.#check("RBrace")) {
+        break
+      }
+
+      const startIndex = this.#index
+      const statement = this.#parseStatement(false)
+      if (statement !== null) {
+        statements.push(statement)
+      }
+
+      this.#consumeStatementSeparator()
+      if (this.#index === startIndex) {
+        this.#advance()
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "块未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    return {
+      kind: "Block",
+      span: this.#spanFrom(open, this.#previous ?? open),
+      statements
+    }
+  }
+
+  #parseExpression(): Expression {
+    return this.#parseOr()
+  }
+
+  #parseOr(): Expression {
+    const start = this.#peek()
+    let left = this.#parseAnd()
+
+    while (this.#check("Or") && !this.#isLineBreakBeforeCurrent()) {
+      const operator = this.#advance()
+      this.#reportOperatorLineBreak(operator)
+      const right = this.#parseAnd()
+      left = {
+        kind: "BinaryExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        operator: "or",
+        left,
+        right
+      }
+    }
+
+    return left
+  }
+
+  #parseAnd(): Expression {
+    const start = this.#peek()
+    let left = this.#parseNot()
+
+    while (this.#check("And") && !this.#isLineBreakBeforeCurrent()) {
+      const operator = this.#advance()
+      this.#reportOperatorLineBreak(operator)
+      const right = this.#parseNot()
+      left = {
+        kind: "BinaryExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        operator: "and",
+        left,
+        right
+      }
+    }
+
+    return left
+  }
+
+  #parseNot(): Expression {
+    if (this.#check("Not")) {
+      const operator = this.#advance()
+      this.#reportUnaryLineBreak(operator)
+      const operand = this.#parseNot()
+      return {
+        kind: "UnaryExpr",
+        span: this.#spanFrom(operator, this.#previous ?? operator),
+        operator: "not",
+        operand
+      }
+    }
+
+    return this.#parseComparison()
+  }
+
+  #parseComparison(): Expression {
+    const start = this.#peek()
+    let left = this.#parseAdditive()
+
+    if (
+      this.#isComparisonOperator(this.#peek().kind) &&
+      !this.#isLineBreakBeforeCurrent()
+    ) {
+      const operator = this.#advance()
+      this.#reportOperatorLineBreak(operator)
+      const right = this.#parseAdditive()
+      left = {
+        kind: "BinaryExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        operator: operator.lexeme as BinaryOperator,
+        left,
+        right
+      }
+
+      while (
+        this.#isComparisonOperator(this.#peek().kind) &&
+        !this.#isLineBreakBeforeCurrent()
+      ) {
+        const extra = this.#advance()
+        this.#report(
+          "E2002",
+          "比较运算不可连写",
+          extra.span,
+          "使用括号明确比较顺序"
+        )
+        this.#reportOperatorLineBreak(extra)
+        const extraRight = this.#parseAdditive()
+        left = {
+          kind: "BinaryExpr",
+          span: this.#spanFrom(start, this.#previous ?? start),
+          operator: extra.lexeme as BinaryOperator,
+          left,
+          right: extraRight
+        }
+      }
+    }
+
+    return left
+  }
+
+  #parseAdditive(): Expression {
+    const start = this.#peek()
+    let left = this.#parseMultiplicative()
+
+    while (
+      (this.#check("Plus") || this.#check("Minus")) &&
+      !this.#isLineBreakBeforeCurrent()
+    ) {
+      const operator = this.#advance()
+      this.#reportOperatorLineBreak(operator)
+      const right = this.#parseMultiplicative()
+      left = {
+        kind: "BinaryExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        operator: operator.lexeme as BinaryOperator,
+        left,
+        right
+      }
+    }
+
+    return left
+  }
+
+  #parseMultiplicative(): Expression {
+    const start = this.#peek()
+    let left = this.#parseUnary()
+
+    while (
+      (this.#check("Star") ||
+        this.#check("Slash") ||
+        this.#check("Percent")) &&
+      !this.#isLineBreakBeforeCurrent()
+    ) {
+      const operator = this.#advance()
+      this.#reportOperatorLineBreak(operator)
+      const right = this.#parseUnary()
+      left = {
+        kind: "BinaryExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        operator: operator.lexeme as BinaryOperator,
+        left,
+        right
+      }
+    }
+
+    return left
+  }
+
+  #parseUnary(): Expression {
+    if (this.#check("Minus")) {
+      const operator = this.#advance()
+      const next = this.#peek()
+
+      if (
+        next.kind === "IntLiteral" &&
+        next.requiresUnaryMinus === true &&
+        operator.endOffset === next.startOffset
+      ) {
+        const literal = this.#advance()
+        return {
+          kind: "IntLiteral",
+          span: this.#spanFrom(operator, literal),
+          value: -9223372036854775808n
+        }
+      }
+
+      this.#reportUnaryLineBreak(operator)
+      const operand = this.#parseUnary()
+      return {
+        kind: "UnaryExpr",
+        span: this.#spanFrom(operator, this.#previous ?? operator),
+        operator: "-",
+        operand
+      }
+    }
+
+    if (this.#check("Plus")) {
+      const operator = this.#advance()
+      this.#report(
+        "E2002",
+        "MVP 不支持一元 +",
+        operator.span,
+        "删除一元 + 或改写为加法表达式"
+      )
+      return this.#parseUnary()
+    }
+
+    return this.#parsePostfix()
+  }
+
+  #parsePostfix(): Expression {
+    const start = this.#peek()
+    let expression = this.#parsePrimary()
+
+    while (this.#check("LParen") && !this.#isLineBreakBeforeCurrent()) {
+      const opened = this.#consumeLParen("函数调用缺少 (")
+      const args: Expression[] = []
+
+      if (!this.#check("RParen")) {
+        while (true) {
+          args.push(this.#parseExpression())
+
+          if (!this.#match("Comma")) {
+            break
+          }
+
+          if (this.#check("RParen")) {
+            this.#report(
+              "E2002",
+              "实参列表不支持尾随逗号",
+              this.#peek().span,
+              "删除逗号或补充下一个实参"
+            )
+            break
+          }
+
+          if (this.#isAtEnd()) {
+            break
+          }
+        }
+      }
+
+      this.#expectRParen(opened, "函数调用缺少 )")
+      expression = {
+        kind: "CallExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        callee: expression,
+        arguments: args
+      }
+    }
+
+    return expression
+  }
+
+  #parsePrimary(): Expression {
+    const token = this.#peek()
+
+    switch (token.kind) {
+      case "IntLiteral": {
+        this.#advance()
+        if (token.requiresUnaryMinus === true) {
+          this.#report(
+            "E1004",
+            `整数字面量超出范围：${token.lexeme}`,
+            token.span,
+            "Int 范围为 -2^63 到 2^63 - 1"
+          )
+        }
+        const value: IntLiteral = {
+          kind: "IntLiteral",
+          span: token.span,
+          value: typeof token.value === "bigint" ? token.value : 0n
+        }
+        return value
+      }
+      case "FloatLiteral": {
+        this.#advance()
+        const value: FloatLiteral = {
+          kind: "FloatLiteral",
+          span: token.span,
+          value: typeof token.value === "number" ? token.value : 0
+        }
+        return value
+      }
+      case "StringLiteral": {
+        this.#advance()
+        const value: StringLiteral = {
+          kind: "StringLiteral",
+          span: token.span,
+          value: typeof token.value === "string" ? token.value : ""
+        }
+        return value
+      }
+      case "True": {
+        this.#advance()
+        const value: BoolLiteral = {
+          kind: "BoolLiteral",
+          span: token.span,
+          value: true
+        }
+        return value
+      }
+      case "False": {
+        this.#advance()
+        const value: BoolLiteral = {
+          kind: "BoolLiteral",
+          span: token.span,
+          value: false
+        }
+        return value
+      }
+      case "Identifier": {
+        this.#advance()
+        const value: Ident = {
+          kind: "Ident",
+          span: token.span,
+          name: token.lexeme
+        }
+        return value
+      }
+      case "LParen": {
+        const opened = this.#consumeLParen("括号表达式缺少 (")
+        const expression = this.#parseExpression()
+        this.#expectRParen(opened, "括号表达式缺少 )")
+        return expression
+      }
+      case "FutureKeyword": {
+        this.#reportFutureKeyword(token)
+        this.#advance()
+        return this.#errorExpression(token)
+      }
+      case "Invalid": {
+        this.#advance()
+        return this.#errorExpression(token)
+      }
+      default: {
+        this.#report(
+          "E2001",
+          "期望表达式",
+          token.span,
+          "检查此处是否缺少值或括号不匹配"
+        )
+        return this.#errorExpression(token)
+      }
+    }
+  }
+
+  #parseIdentifier(context: string): Ident {
+    const token = this.#peek()
+
+    if (token.kind === "Identifier") {
+      this.#advance()
+      return {
+        kind: "Ident",
+        span: token.span,
+        name: token.lexeme
+      }
+    }
+
+    if (token.kind === "FutureKeyword") {
+      this.#reportFutureKeyword(token)
+      this.#advance()
+      return {
+        kind: "Ident",
+        span: token.span,
+        name: token.lexeme
+      }
+    }
+
+    this.#report(
+      "E2001",
+      `期望${context}`,
+      token.span,
+      "检查此处是否缺少标识符"
+    )
+    return {
+      kind: "Ident",
+      span: token.span,
+      name: ""
+    }
+  }
+
+  #parseStringLiteral(context: string): StringLiteral {
+    const token = this.#peek()
+
+    if (token.kind === "StringLiteral") {
+      this.#advance()
+      return {
+        kind: "StringLiteral",
+        span: token.span,
+        value: typeof token.value === "string" ? token.value : ""
+      }
+    }
+
+    if (token.kind === "FutureKeyword") {
+      this.#reportFutureKeyword(token)
+      this.#advance()
+      return {
+        kind: "StringLiteral",
+        span: token.span,
+        value: ""
+      }
+    }
+
+    this.#report(
+      "E2001",
+      `期望${context}`,
+      token.span,
+      "test 后需要字符串名称"
+    )
+    return {
+      kind: "StringLiteral",
+      span: token.span,
+      value: ""
+    }
+  }
+
+  #parseTypeName(): string {
+    const token = this.#peek()
+
+    if (token.kind === "Identifier") {
+      this.#advance()
+      if (BUILTIN_TYPES.has(token.lexeme)) {
+        return token.lexeme
+      }
+
+      this.#report(
+        "E2001",
+        `未知类型名：${token.lexeme}`,
+        token.span,
+        "MVP 只支持 Int、Float、String、Bool、Void"
+      )
+      return token.lexeme
+    }
+
+    if (token.kind === "FutureKeyword") {
+      this.#reportFutureKeyword(token)
+      this.#advance()
+      return token.lexeme
+    }
+
+    this.#report(
+      "E2001",
+      "期望类型名",
+      token.span,
+      "可用类型：Int、Float、String、Bool、Void"
+    )
+    return ""
+  }
+
+  #consumeStatementSeparator(): void {
+    if (this.#isAtEnd()) {
+      return
+    }
+
+    const next = this.#peek()
+    if (next.kind === "RBrace" || next.kind === "Else") {
+      return
+    }
+
+    if (next.kind === "Semicolon") {
+      this.#skipSemicolons()
+      return
+    }
+
+    if (tokenHasLineBreakBefore(next)) {
+      return
+    }
+
+    this.#report(
+      "E2003",
+      "缺少语句结束符（换行或 ;）",
+      next.span,
+      "两条语句之间必须有换行或分号"
+    )
+  }
+
+  #skipSemicolons(): void {
+    while (this.#check("Semicolon")) {
+      this.#advance()
+    }
+  }
+
+  #synchronize(): void {
+    if (this.#isAtEnd()) {
+      return
+    }
+
+    this.#advance()
+
+    while (!this.#isAtEnd()) {
+      const next = this.#peek()
+      if (next.kind === "RBrace") {
+        return
+      }
+      if (next.kind === "Semicolon") {
+        return
+      }
+      if (tokenHasLineBreakBefore(next)) {
+        return
+      }
+      this.#advance()
+    }
+  }
+
+  #consumeLParen(message: string): boolean {
+    if (this.#check("LParen")) {
+      this.#advance()
+      this.#parenDepth += 1
+      return true
+    }
+
+    this.#report("E2001", message, this.#peek().span)
+    return false
+  }
+
+  #expectRParen(hadOpen: boolean, message: string): Token | null {
+    if (this.#check("RParen")) {
+      const token = this.#advance()
+      if (hadOpen) {
+        this.#parenDepth = Math.max(0, this.#parenDepth - 1)
+      }
+      return token
+    }
+
+    const token = this.#peek()
+    if (token.kind === "EOF") {
+      this.#report("E2004", `${message}，缺少 )`, token.span)
+    } else {
+      this.#report("E2001", `${message}，期望 )`, token.span)
+    }
+
+    if (hadOpen) {
+      this.#parenDepth = Math.max(0, this.#parenDepth - 1)
+    }
+    return null
+  }
+
+  #expect(kind: TokenKind, message: string): Token | null {
+    if (this.#check(kind)) {
+      return this.#advance()
+    }
+
+    this.#report("E2001", message, this.#peek().span)
+    return null
+  }
+
+  #reportFutureKeyword(token: Token): void {
+    this.#report(
+      "E2002",
+      `MVP 不支持关键字 ${token.lexeme}`,
+      token.span,
+      "MVP 不支持该特性"
+    )
+  }
+
+  #reportOperatorLineBreak(operator: Token): void {
+    if (this.#parenDepth > 0) {
+      return
+    }
+
+    const next = this.#peek()
+    if (
+      next.kind === "EOF" ||
+      next.kind === "RBrace" ||
+      next.kind === "Semicolon"
+    ) {
+      return
+    }
+
+    if (tokenHasLineBreakBefore(next)) {
+      this.#report(
+        "E2002",
+        "二元运算符后不能换行",
+        operator.span,
+        "表达式需要跨行时请放在括号内"
+      )
+    }
+  }
+
+  #reportUnaryLineBreak(operator: Token): void {
+    if (this.#parenDepth > 0) {
+      return
+    }
+
+    const next = this.#peek()
+    if (
+      this.#isExpressionStart(next) &&
+      tokenHasLineBreakBefore(next)
+    ) {
+      this.#report(
+        "E2002",
+        "一元运算符后不能换行",
+        operator.span,
+        "表达式需要跨行时请放在括号内"
+      )
+    }
+  }
+
+  #report(
+    code: string,
+    message: string,
+    span: Span,
+    hint?: string
+  ): void {
+    const diagnostic: Diagnostic = {
+      code,
+      severity: "error",
+      message,
+      file: span.file,
+      line: span.line,
+      column: span.column,
+      length: span.length
+    }
+
+    if (hint !== undefined) {
+      diagnostic.hint = hint
+    }
+
+    this.diagnostics.push(diagnostic)
+  }
+
+  #isExpressionStart(token: Token): boolean {
+    return (
+      token.kind === "Identifier" ||
+      token.kind === "IntLiteral" ||
+      token.kind === "FloatLiteral" ||
+      token.kind === "StringLiteral" ||
+      token.kind === "True" ||
+      token.kind === "False" ||
+      token.kind === "Not" ||
+      token.kind === "Minus" ||
+      token.kind === "Plus" ||
+      token.kind === "LParen" ||
+      token.kind === "FutureKeyword"
+    )
+  }
+
+  #isComparisonOperator(kind: TokenKind): boolean {
+    return (
+      kind === "EqualEqual" ||
+      kind === "BangEqual" ||
+      kind === "Less" ||
+      kind === "LessEqual" ||
+      kind === "Greater" ||
+      kind === "GreaterEqual"
+    )
+  }
+
+  #isLineBreakBeforeCurrent(): boolean {
+    return (
+      this.#parenDepth === 0 &&
+      tokenHasLineBreakBefore(this.#peek())
+    )
+  }
+
+  #errorExpression(token: Token): Ident {
+    return {
+      kind: "Ident",
+      span: token.span,
+      name: ""
+    }
+  }
+
+  #spanFrom(start: Token, end: Token): Span {
+    const length = countCodePoints(
+      this.#source.slice(start.startOffset, end.endOffset)
+    )
+    return {
+      file: this.#file,
+      line: start.span.line,
+      column: start.span.column,
+      length: length < 0 ? 0 : length
+    }
+  }
+
+  #peek(offset = 0): Token {
+    const index = Math.min(
+      this.#index + offset,
+      this.#tokens.length - 1
+    )
+    return this.#tokens[index]
+  }
+
+  #advance(): Token {
+    const token = this.#peek()
+    if (token.kind !== "EOF") {
+      this.#index += 1
+      this.#previous = token
+    }
+    return token
+  }
+
+  #check(kind: TokenKind): boolean {
+    return this.#peek().kind === kind
+  }
+
+  #match(kind: TokenKind): boolean {
+    if (!this.#check(kind)) {
+      return false
+    }
+    this.#advance()
+    return true
+  }
+
+  #isAtEnd(): boolean {
+    return this.#peek().kind === "EOF"
+  }
+}
+
+export function parse(source: string, file: string): ParseResult {
+  const normalized = source.startsWith("\uFEFF")
+    ? source.slice(1)
+    : source
+  const lexResult = lex(normalized, file)
+  const parser = new Parser(lexResult.tokens, normalized, file)
+  const program = parser.parseProgram()
+  const bag = new DiagnosticBag()
+
+  for (const diagnostic of lexResult.diagnostics) {
+    bag.add(diagnostic)
+  }
+  for (const diagnostic of parser.diagnostics) {
+    bag.add(diagnostic)
+  }
+
+  return {
+    program,
+    diagnostics: bag.all()
+  }
+}

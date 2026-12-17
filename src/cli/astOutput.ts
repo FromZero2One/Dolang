@@ -1,0 +1,96 @@
+import type { AstNode, Program } from "../core/ast.ts"
+
+function childrenOf(node: AstNode): AstNode[] {
+  switch (node.kind) {
+    case "Program":
+      return node.statements
+    case "VarDecl":
+      return [node.name, node.initializer]
+    case "FnDecl":
+      return [node.name, ...node.params, node.body]
+    case "Param":
+      return [node.name]
+    case "IfStmt":
+      return node.elseBranch === undefined
+        ? [node.condition, node.thenBranch]
+        : [node.condition, node.thenBranch, node.elseBranch]
+    case "WhileStmt":
+      return [node.condition, node.body]
+    case "ReturnStmt":
+      return node.value === undefined ? [] : [node.value]
+    case "AssignStmt":
+      return [node.name, node.value]
+    case "ExprStmt":
+      return [node.expression]
+    case "Block":
+      return node.statements
+    case "TestDecl":
+      return [node.name, node.body]
+    case "BinaryExpr":
+      return [node.left, node.right]
+    case "UnaryExpr":
+      return [node.operand]
+    case "CallExpr":
+      return [node.callee, ...node.arguments]
+    case "Ident":
+    case "IntLiteral":
+    case "FloatLiteral":
+    case "StringLiteral":
+    case "BoolLiteral":
+      return []
+  }
+}
+
+export function formatAstText(
+  program: Program,
+  includeTypes = false
+): string {
+  const lines: string[] = []
+
+  function visit(node: AstNode, depth: number): void {
+    const typeSuffix =
+      includeTypes && node.type !== undefined ? ` : ${node.type}` : ""
+    lines.push(
+      `${"  ".repeat(depth)}${node.kind} @${node.span.line}:${node.span.column}${typeSuffix}`
+    )
+    for (const child of childrenOf(node)) {
+      visit(child, depth + 1)
+    }
+  }
+
+  visit(program, 0)
+  return `${lines.join("\n")}\n`
+}
+
+function toJsonValue(value: unknown): unknown {
+  if (typeof value === "bigint") {
+    return value.toString()
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(toJsonValue)
+  }
+
+  if (value !== null && typeof value === "object") {
+    const result: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(value)) {
+      if (child !== undefined) {
+        result[key] = toJsonValue(child)
+      }
+    }
+    return result
+  }
+
+  return value
+}
+
+export function serializeAstJson(program: Program): string {
+  return `${JSON.stringify(
+    {
+      schema_version: 1,
+      ast: toJsonValue(program)
+    },
+    null,
+    2
+  )}\n`
+}

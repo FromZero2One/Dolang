@@ -1,0 +1,392 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { parse } from "../src/core/parser.ts"
+import { formatAstText, serializeAstJson } from "../src/cli/astOutput.ts"
+import type {
+  BinaryExpr,
+  CallExpr,
+  FnDecl,
+  IfStmt,
+  IntLiteral,
+  ReturnStmt,
+  UnaryExpr,
+  VarDecl,
+  WhileStmt
+} from "../src/core/ast.ts"
+
+function parseSource(source: string) {
+  return parse(source, "test.wling")
+}
+
+function errorCodes(source: string): string[] {
+  return parseSource(source).diagnostics.map(
+    (diagnostic) => diagnostic.code
+  )
+}
+
+test("空文件、纯注释与纯分号生成空 Program", () => {
+  const empty = parseSource("")
+  assert.equal(empty.diagnostics.length, 0)
+  assert.equal(empty.program.statements.length, 0)
+  assert.deepEqual(empty.program.span, {
+    file: "test.wling",
+    line: 1,
+    column: 1,
+    length: 0
+  })
+
+  assert.equal(parseSource("// comment\n/* block */").program.statements.length, 0)
+  assert.equal(parseSource(";;;").program.statements.length, 0)
+})
+
+test("完整 fib 示例解析成功", () => {
+  const source = `fn fib(n: Int) -> Int {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+let answer = fib(10)
+print(answer)
+
+test "fib 前几项" {
+    assert(fib(0) == 0)
+    assert(fib(1) == 1)
+    assert(fib(10) == 55)
+}`
+  const result = parseSource(source)
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.deepEqual(
+    result.program.statements.map((statement) => statement.kind),
+    ["FnDecl", "VarDecl", "ExprStmt", "TestDecl"]
+  )
+
+  const fn = result.program.statements[0] as FnDecl
+  assert.equal(fn.name.name, "fib")
+  assert.equal(fn.params.length, 1)
+  assert.equal(fn.returnType, "Int")
+  assert.deepEqual(
+    fn.body.statements.map((statement) => statement.kind),
+    ["IfStmt", "ReturnStmt"]
+  )
+
+  const testDecl = result.program.statements[3]
+  assert.equal(testDecl.kind, "TestDecl")
+  if (testDecl.kind === "TestDecl") {
+    assert.equal(testDecl.name.value, "fib 前几项")
+    assert.equal(testDecl.body.statements.length, 3)
+  }
+
+  assert.match(formatAstText(result.program), /TestDecl @11:1/)
+})
+
+test("变量声明与类型标注", () => {
+  const result = parseSource("let x = 1\nvar y: Int = 2")
+  const [x, y] = result.program.statements as VarDecl[]
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(x.mutable, false)
+  assert.equal(x.name.name, "x")
+  assert.equal(x.typeAnnotation, undefined)
+  assert.equal(x.initializer.kind, "IntLiteral")
+  assert.equal((x.initializer as IntLiteral).value, 1n)
+
+  assert.equal(y.mutable, true)
+  assert.equal(y.typeAnnotation, "Int")
+  assert.equal((y.initializer as IntLiteral).value, 2n)
+})
+
+test("函数声明、参数与返回类型", () => {
+  const result = parseSource(
+    "fn add(a: Int, b: Int) -> Int { return a + b }"
+  )
+  const fn = result.program.statements[0] as FnDecl
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(fn.name.name, "add")
+  assert.deepEqual(
+    fn.params.map((param) => [param.name.name, param.typeAnnotation]),
+    [
+      ["a", "Int"],
+      ["b", "Int"]
+    ]
+  )
+  assert.equal(fn.returnType, "Int")
+
+  const returnStmt = fn.body.statements[0] as ReturnStmt
+  assert.equal(returnStmt.kind, "ReturnStmt")
+  assert.equal(returnStmt.value?.kind, "BinaryExpr")
+  if (returnStmt.value?.kind === "BinaryExpr") {
+    assert.equal(returnStmt.value.operator, "+")
+  }
+})
+
+test("控制流与 else if", () => {
+  const result = parseSource(
+    "if a { b = 1 } else if c { b = 2 } else { b = 3 }\nwhile d { return }"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.program.statements.length, 2)
+
+  const ifStmt = result.program.statements[0] as IfStmt
+  assert.equal(ifStmt.kind, "IfStmt")
+  assert.equal(ifStmt.elseBranch?.kind, "IfStmt")
+  if (ifStmt.elseBranch?.kind === "IfStmt") {
+    assert.equal(ifStmt.elseBranch.elseBranch?.kind, "Block")
+  }
+
+  const whileStmt = result.program.statements[1] as WhileStmt
+  assert.equal(whileStmt.kind, "WhileStmt")
+  assert.equal(whileStmt.body.statements[0].kind, "ReturnStmt")
+  assert.equal(
+    (whileStmt.body.statements[0] as ReturnStmt).value,
+    undefined
+  )
+})
+
+test("表达式优先级与结合性", () => {
+  const result = parseSource(
+    "let x = 1 + 2 * 3\n" +
+      "let y = not a == b\n" +
+      "let z = a or b and c\n" +
+      "let w = -a * b"
+  )
+  const [x, y, z, w] = result.program.statements as VarDecl[]
+
+  assert.equal(result.diagnostics.length, 0)
+
+  const xExpr = x.initializer as BinaryExpr
+  assert.equal(xExpr.operator, "+")
+  assert.equal(xExpr.right.kind, "BinaryExpr")
+  assert.equal((xExpr.right as BinaryExpr).operator, "*")
+
+  const yExpr = y.initializer as UnaryExpr
+  assert.equal(yExpr.operator, "not")
+  assert.equal(yExpr.operand.kind, "BinaryExpr")
+  assert.equal((yExpr.operand as BinaryExpr).operator, "==")
+
+  const zExpr = z.initializer as BinaryExpr
+  assert.equal(zExpr.operator, "or")
+  assert.equal(zExpr.right.kind, "BinaryExpr")
+  assert.equal((zExpr.right as BinaryExpr).operator, "and")
+
+  const wExpr = w.initializer as BinaryExpr
+  assert.equal(wExpr.operator, "*")
+  assert.equal(wExpr.left.kind, "UnaryExpr")
+  assert.equal((wExpr.left as UnaryExpr).operator, "-")
+})
+
+test("函数调用与括号表达式", () => {
+  const result = parseSource("f(1, g(2 + 3))")
+  const statement = result.program.statements[0]
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(statement.kind, "ExprStmt")
+  if (statement.kind !== "ExprStmt") {
+    return
+  }
+
+  const call = statement.expression as CallExpr
+  assert.equal(call.kind, "CallExpr")
+  assert.equal(call.callee.kind, "Ident")
+  assert.equal(call.arguments.length, 2)
+  assert.equal(call.arguments[1].kind, "CallExpr")
+})
+
+test("比较运算不可连写与一元加", () => {
+  assert.deepEqual(errorCodes("a < b < c"), ["E2002"])
+  assert.deepEqual(errorCodes("+1"), ["E2002"])
+})
+
+test("未来关键字报 E2002 并带 hint", () => {
+  const statement = parseSource("break")
+  assert.equal(statement.diagnostics[0].code, "E2002")
+  assert.equal(statement.diagnostics[0].hint, "MVP 不支持该特性")
+
+  const expression = parseSource("let x = break")
+  assert.equal(expression.diagnostics[0].code, "E2002")
+  assert.equal(expression.diagnostics[0].hint, "MVP 不支持该特性")
+
+  const testName = parseSource("test break {}")
+  assert.equal(testName.diagnostics[0].code, "E2002")
+  assert.equal(testName.diagnostics[0].hint, "MVP 不支持该特性")
+
+  const separated = parseSource("break; let x = 1")
+  assert.deepEqual(
+    separated.diagnostics.map((diagnostic) => diagnostic.code),
+    ["E2002"]
+  )
+  assert.equal(separated.program.statements.length, 1)
+})
+
+test("fn 与 test 只能顶层", () => {
+  const fn = parseSource("{ fn f() -> Void {} }")
+  assert.equal(fn.diagnostics[0].code, "E2002")
+  assert.match(fn.diagnostics[0].message, /fn 只能出现在顶层/)
+
+  const testDecl = parseSource("{ test \"x\" {} }")
+  assert.equal(testDecl.diagnostics[0].code, "E2002")
+  assert.match(testDecl.diagnostics[0].message, /test 只能出现在顶层/)
+})
+
+test("花括号必须与声明或条件同行", () => {
+  for (const source of [
+    "fn f() -> Void\n{}",
+    "if true\n{}",
+    "while true\n{}",
+    "if true {} else\n{}"
+  ]) {
+    assert.ok(errorCodes(source).includes("E2002"), source)
+  }
+
+  assert.equal(errorCodes("if true {}\nelse {}").length, 0)
+  assert.equal(errorCodes("if true {} else if true {}").length, 0)
+})
+
+test("语句分隔规则", () => {
+  assert.ok(errorCodes("let x = 1 let y = 2").includes("E2003"))
+  assert.equal(errorCodes("let x = 1\nlet y = 2").length, 0)
+  assert.equal(errorCodes("let x = 1; let y = 2").length, 0)
+  assert.ok(errorCodes("if true {} let x = 1").includes("E2003"))
+  assert.equal(errorCodes("if true {}\nlet x = 1").length, 0)
+  assert.equal(errorCodes("if true {}; let x = 1").length, 0)
+  assert.ok(errorCodes("x\n= 1").includes("E2002"))
+})
+
+test("return 换行语义", () => {
+  const bare = parseSource(
+    "fn f() -> Int {\n return\n 1\n}"
+  )
+  const bareFn = bare.program.statements[0] as FnDecl
+  assert.equal(bare.diagnostics.length, 0)
+  assert.equal(bareFn.body.statements[0].kind, "ReturnStmt")
+  assert.equal(
+    (bareFn.body.statements[0] as ReturnStmt).value,
+    undefined
+  )
+  assert.equal(bareFn.body.statements[1].kind, "ExprStmt")
+
+  const commented = parseSource(
+    "fn f() -> Int {\n return // c\n 1\n}"
+  )
+  assert.equal(commented.diagnostics.length, 0)
+
+  const valued = parseSource(
+    "fn f() -> Int {\n return 1\n}"
+  )
+  const valuedFn = valued.program.statements[0] as FnDecl
+  assert.equal(
+    (valuedFn.body.statements[0] as ReturnStmt).value?.kind,
+    "IntLiteral"
+  )
+
+  assert.equal(
+    errorCodes("fn f() -> Int {\n return (1 +\n 2)\n}").length,
+    0
+  )
+})
+
+test("表达式换行规则", () => {
+  assert.ok(errorCodes("let x = a +\nb").includes("E2002"))
+  assert.ok(errorCodes("let x = a\n+ b").includes("E2002"))
+  assert.equal(errorCodes("let x = (a +\nb)").length, 0)
+  assert.equal(errorCodes("let x = (a\n+ b)").length, 0)
+  assert.ok(errorCodes("let x = not\na").includes("E2002"))
+  assert.ok(errorCodes("let x = -\na").includes("E2002"))
+  assert.equal(errorCodes("let x =\n1").length, 0)
+})
+
+test("Int 最小值组合", () => {
+  const min = parseSource("let x = -9223372036854775808")
+  const minDecl = min.program.statements[0] as VarDecl
+  assert.equal(min.diagnostics.length, 0)
+  assert.equal(minDecl.initializer.kind, "IntLiteral")
+  assert.equal(
+    (minDecl.initializer as IntLiteral).value,
+    -9223372036854775808n
+  )
+
+  const double = parseSource("let x = --9223372036854775808")
+  const doubleDecl = double.program.statements[0] as VarDecl
+  assert.equal(double.diagnostics.length, 0)
+  assert.equal(doubleDecl.initializer.kind, "UnaryExpr")
+  const unary = doubleDecl.initializer as UnaryExpr
+  assert.equal(unary.operator, "-")
+  assert.equal(unary.operand.kind, "IntLiteral")
+  assert.equal(
+    (unary.operand as IntLiteral).value,
+    -9223372036854775808n
+  )
+
+  assert.ok(errorCodes("let x = -(9223372036854775808)").includes("E1004"))
+  assert.ok(errorCodes("let x = 0 - 9223372036854775808").includes("E1004"))
+  assert.ok(errorCodes("let x = - 9223372036854775808").includes("E1004"))
+})
+
+test("错误恢复继续解析后续语句", () => {
+  const result = parseSource(
+    "let x = 1 let y = 2\nlet z = 3"
+  )
+  assert.equal(
+    result.diagnostics.filter((diagnostic) => diagnostic.code === "E2003")
+      .length,
+    1
+  )
+  assert.equal(result.program.statements.length, 3)
+
+  const brace = parseSource(
+    "if true\n{ let x = 1 }\nlet y = 2"
+  )
+  assert.ok(
+    brace.diagnostics.some((diagnostic) => diagnostic.code === "E2002")
+  )
+  assert.equal(brace.program.statements.length, 2)
+})
+
+test("未闭合括号与块报 E2004", () => {
+  assert.ok(errorCodes("let x = (1 + 2").includes("E2004"))
+  assert.ok(errorCodes("fn f() -> Void {").includes("E2004"))
+  assert.ok(errorCodes("if true {").includes("E2004"))
+})
+
+test("尾随逗号与非法类型名", () => {
+  assert.ok(errorCodes("fn f(a: Int,) -> Void {}").includes("E2002"))
+  assert.ok(errorCodes("f(1,)").includes("E2002"))
+  assert.ok(errorCodes("let x: Foo = 1").includes("E2001"))
+})
+
+test("AST 文本树格式", () => {
+  const result = parseSource("let x = 1")
+  assert.equal(
+    formatAstText(result.program),
+    "Program @1:1\n" +
+      "  VarDecl @1:1\n" +
+      "    Ident @1:5\n" +
+      "    IntLiteral @1:9\n"
+  )
+})
+
+test("AST JSON 输出 bigint 字符串与 span", () => {
+  const result = parseSource("let x = 9223372036854775807")
+  const json = JSON.parse(serializeAstJson(result.program))
+
+  assert.equal(json.schema_version, 1)
+  assert.equal(json.ast.kind, "Program")
+  assert.equal(json.ast.statements[0].kind, "VarDecl")
+  assert.equal(
+    json.ast.statements[0].initializer.value,
+    "9223372036854775807"
+  )
+  assert.equal(json.ast.statements[0].span.file, "test.wling")
+  assert.equal("type" in json.ast, false)
+})
+
+test("组合节点 span 包含中间 trivia", () => {
+  const result = parseSource("let x = (1 + 2)")
+  const declaration = result.program.statements[0] as VarDecl
+
+  assert.equal(declaration.span.length, 15)
+})

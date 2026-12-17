@@ -1,0 +1,190 @@
+import type { Span } from "./span.ts"
+
+export type BinaryOperator =
+  | "+"
+  | "-"
+  | "*"
+  | "/"
+  | "%"
+  | "=="
+  | "!="
+  | "<"
+  | "<="
+  | ">"
+  | ">="
+  | "and"
+  | "or"
+
+export type UnaryOperator = "-" | "not"
+
+export interface Program {
+  kind: "Program"
+  span: Span
+  type?: string
+  statements: Statement[]
+}
+
+export interface VarDecl {
+  kind: "VarDecl"
+  span: Span
+  type?: string
+  mutable: boolean
+  name: Ident
+  typeAnnotation?: string
+  initializer: Expression
+}
+
+export interface FnDecl {
+  kind: "FnDecl"
+  span: Span
+  type?: string
+  name: Ident
+  params: Param[]
+  returnType: string
+  body: Block
+}
+
+export interface Param {
+  kind: "Param"
+  span: Span
+  type?: string
+  name: Ident
+  typeAnnotation: string
+}
+
+export interface IfStmt {
+  kind: "IfStmt"
+  span: Span
+  type?: string
+  condition: Expression
+  thenBranch: Block
+  elseBranch?: Block | IfStmt
+}
+
+export interface WhileStmt {
+  kind: "WhileStmt"
+  span: Span
+  type?: string
+  condition: Expression
+  body: Block
+}
+
+export interface ReturnStmt {
+  kind: "ReturnStmt"
+  span: Span
+  type?: string
+  value?: Expression
+}
+
+export interface AssignStmt {
+  kind: "AssignStmt"
+  span: Span
+  type?: string
+  name: Ident
+  value: Expression
+}
+
+export interface ExprStmt {
+  kind: "ExprStmt"
+  span: Span
+  type?: string
+  expression: Expression
+}
+
+export interface Block {
+  kind: "Block"
+  span: Span
+  type?: string
+  statements: Statement[]
+}
+
+export interface TestDecl {
+  kind: "TestDecl"
+  span: Span
+  type?: string
+  name: StringLiteral
+  body: Block
+}
+
+export interface BinaryExpr {
+  kind: "BinaryExpr"
+  span: Span
+  type?: string
+  operator: BinaryOperator
+  left: Expression
+  right: Expression
+}
+
+export interface UnaryExpr {
+  kind: "UnaryExpr"
+  span: Span
+  type?: string
+  operator: UnaryOperator
+  operand: Expression
+}
+
+export interface CallExpr {
+  kind: "CallExpr"
+  span: Span
+  type?: string
+  callee: Expression
+  arguments: Expression[]
+}
+
+export interface Ident {
+  kind: "Ident"
+  span: Span
+  type?: string
+  name: string
+}
+
+export interface IntLiteral {
+  kind: "IntLiteral"
+  span: Span
+  type?: string
+  value: bigint
+}
+
+export interface FloatLiteral {
+  kind: "FloatLiteral"
+  span: Span
+  type?: string
+  value: number
+}
+
+export interface StringLiteral {
+  kind: "StringLiteral"
+  span: Span
+  type?: string
+  value: string
+}
+
+export interface BoolLiteral {
+  kind: "BoolLiteral"
+  span: Span
+  type?: string
+  value: boolean
+}
+
+export type Statement =
+  | VarDecl
+  | FnDecl
+  | IfStmt
+  | WhileStmt
+  | ReturnStmt
+  | AssignStmt
+  | ExprStmt
+  | Block
+  | TestDecl
+
+export type Expression =
+  | BinaryExpr
+  | UnaryExpr
+  | CallExpr
+  | Ident
+  | IntLiteral
+  | FloatLiteral
+  | StringLiteral
+  | BoolLiteral
+
+export type AstNode = Program | Statement | Param | Expression

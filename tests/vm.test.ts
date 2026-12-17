@@ -1,0 +1,550 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { parse } from "../src/core/parser.ts"
+import { checkProgram } from "../src/core/checker.ts"
+import { compile } from "../src/core/compiler.ts"
+import type { Instruction } from "../src/core/bytecode.ts"
+import { execute, executeTests } from "../src/core/vm.ts"
+
+function compileSource(source: string) {
+  const parsed = parse(source, "test.wling")
+  assert.equal(
+    parsed.diagnostics.filter(
+      (diagnostic) => diagnostic.severity === "error"
+    ).length,
+    0,
+    `parse failed for: ${source}`
+  )
+  const checked = checkProgram(parsed.program)
+  assert.equal(
+    checked.diagnostics.filter(
+      (diagnostic) => diagnostic.severity === "error"
+    ).length,
+    0,
+    `type check failed for: ${source}`
+  )
+  return compile(checked.program)
+}
+
+function runSource(source: string) {
+  return execute(compileSource(source))
+}
+
+function runTestsSource(source: string) {
+  return executeTests(compileSource(source))
+}
+
+test("print 格式化全部基础类型", () => {
+  const result = runSource(
+    "print(42)\n" +
+      "print(-42)\n" +
+      "print(3.14)\n" +
+      "print(1.0)\n" +
+      "print(0.0)\n" +
+      "print(-0.0)\n" +
+      "print(true)\n" +
+      "print(false)\n" +
+      "print(\"hello\")"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "42\n" +
+      "-42\n" +
+      "3.14\n" +
+      "1.0\n" +
+      "0.0\n" +
+      "-0.0\n" +
+      "true\n" +
+      "false\n" +
+      "hello\n"
+  )
+})
+
+test("Float 特殊值格式化", () => {
+  const result = runSource(
+    "print(0.0 / 0.0)\n" +
+      "print(1.0 / 0.0)\n" +
+      "print(-1.0 / 0.0)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "NaN\nInfinity\n-Infinity\n")
+})
+
+test("整数算术、除法与取模", () => {
+  const result = runSource(
+    "print(1 + 2 * 3)\n" +
+      "print(10 / 3)\n" +
+      "print(-10 / 3)\n" +
+      "print(10 % 3)\n" +
+      "print(-10 % 3)\n" +
+      "print(10 % -3)\n" +
+      "print(-10 % -3)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "7\n3\n-3\n1\n-1\n1\n-1\n"
+  )
+})
+
+test("Float 算术与特殊比较", () => {
+  const result = runSource(
+    "print(1.5 + 2.5)\n" +
+      "print(5.0 / 2.0)\n" +
+      "print(-0.0 == 0.0)\n" +
+      "print(0.0 / 0.0 == 0.0 / 0.0)\n" +
+      "print(0.0 / 0.0 != 0.0 / 0.0)\n" +
+      "print(0.0 / 0.0 < 1.0)\n" +
+      "print(0.0 / 0.0 <= 1.0)\n" +
+      "print(0.0 / 0.0 > 1.0)\n" +
+      "print(0.0 / 0.0 >= 1.0)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "4.0\n2.5\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse\nfalse\n"
+  )
+})
+
+test("Int 边界与特殊取模", () => {
+  const result = runSource(
+    "print(9223372036854775807)\n" +
+      "print(-9223372036854775808)\n" +
+      "print(-9223372036854775808 % -1)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "9223372036854775807\n-9223372036854775808\n0\n"
+  )
+})
+
+test("整数溢出与除零报运行时错误", () => {
+  const cases: Array<[string, string]> = [
+    ["print(9223372036854775807 + 1)", "E4004"],
+    ["print(-9223372036854775808 - 1)", "E4004"],
+    ["print(9223372036854775807 * 2)", "E4004"],
+    ["print(--9223372036854775808)", "E4004"],
+    ["print(-9223372036854775808 / -1)", "E4004"],
+    ["print(1 / 0)", "E4001"],
+    ["print(1 % 0)", "E4001"]
+  ]
+
+  for (const [source, code] of cases) {
+    const result = runSource(source)
+    assert.equal(result.diagnostics[0]?.code, code, source)
+    assert.equal(result.stdout, "", source)
+  }
+})
+
+test("and/or 短路求值", () => {
+  const shortCircuit = runSource(
+    "print(false and (1 / 0 == 0))\n" +
+      "print(true or (1 / 0 == 0))"
+  )
+  assert.equal(shortCircuit.diagnostics.length, 0)
+  assert.equal(shortCircuit.stdout, "false\ntrue\n")
+
+  assert.equal(
+    runSource("print(true and (1 / 0 == 0))").diagnostics[0].code,
+    "E4001"
+  )
+  assert.equal(
+    runSource("print(false or (1 / 0 == 0))").diagnostics[0].code,
+    "E4001"
+  )
+})
+
+test("短路不执行右侧副作用", () => {
+  const result = runSource(
+    "fn side(n: Int) -> Bool { print(n)\nreturn true }\n" +
+      "print(false and side(1))\n" +
+      "print(true or side(2))\n" +
+      "print(true and side(3))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "false\ntrue\n3\ntrue\n")
+})
+
+test("函数调用、递归与函数提升", () => {
+  const add = runSource(
+    "fn add(a: Int, b: Int) -> Int { return a + b }\nprint(add(2, 3))"
+  )
+  assert.equal(add.stdout, "5\n")
+
+  const fact = runSource(
+    "fn fact(n: Int) -> Int { if n <= 1 { return 1 }\nreturn n * fact(n - 1) }\nprint(fact(5))"
+  )
+  assert.equal(fact.stdout, "120\n")
+
+  const fib = runSource(
+    "fn fib(n: Int) -> Int { if n < 2 { return n }\nreturn fib(n - 1) + fib(n - 2) }\nprint(fib(10))"
+  )
+  assert.equal(fib.stdout, "55\n")
+
+  const hoisted = runSource(
+    "print(f())\nfn f() -> Int { return 1 }"
+  )
+  assert.equal(hoisted.stdout, "1\n")
+})
+
+test("全局变量读写与函数副作用", () => {
+  const read = runSource(
+    "let x = 10\nfn f() -> Int { return x }\nprint(f())"
+  )
+  assert.equal(read.stdout, "10\n")
+
+  const write = runSource(
+    "var x = 0\nfn inc() -> Void { x = x + 1 }\ninc()\nprint(x)"
+  )
+  assert.equal(write.stdout, "1\n")
+})
+
+test("读取未初始化全局变量报 E4005", () => {
+  const result = runSource(
+    "let x = f()\nfn f() -> Int { return x }"
+  )
+
+  assert.equal(result.diagnostics[0].code, "E4005")
+  assert.deepEqual(
+    result.diagnostics[0].stack?.map((frame) => frame.function),
+    ["f", "<main>"]
+  )
+})
+
+test("控制流与嵌套块", () => {
+  const loop = runSource(
+    "var x = 0\nwhile x < 3 { x = x + 1 }\nprint(x)"
+  )
+  assert.equal(loop.stdout, "3\n")
+
+  const ifTrue = runSource(
+    "if true { print(1) } else { print(2) }"
+  )
+  assert.equal(ifTrue.stdout, "1\n")
+
+  const ifFalse = runSource(
+    "if false { print(1) } else { print(2) }"
+  )
+  assert.equal(ifFalse.stdout, "2\n")
+
+  const nested = runSource(
+    "fn f() -> Int { let x = 1\n{ let y = 2\nreturn x + y } }\nprint(f())"
+  )
+  assert.equal(nested.stdout, "3\n")
+})
+
+test("assert 成功与失败", () => {
+  const success = runSource("assert(true)\nprint(1)")
+  assert.equal(success.diagnostics.length, 0)
+  assert.equal(success.stdout, "1\n")
+
+  const topLevel = runSource("assert(false)")
+  assert.equal(topLevel.diagnostics[0].code, "E4003")
+  assert.match(topLevel.diagnostics[0].message, /^assert 失败：test\.wling:1:/)
+  assert.deepEqual(
+    topLevel.diagnostics[0].stack?.map((frame) => frame.function),
+    ["<main>"]
+  )
+
+  const inFunction = runSource(
+    "fn f() -> Void { assert(false) }\nf()"
+  )
+  assert.equal(inFunction.diagnostics[0].code, "E4003")
+  assert.deepEqual(
+    inFunction.diagnostics[0].stack?.map((frame) => frame.function),
+    ["f", "<main>"]
+  )
+})
+
+test("运行时诊断与调用栈顺序", () => {
+  const topLevel = runSource("print(1 / 0)")
+  assert.equal(topLevel.diagnostics[0].code, "E4001")
+  assert.deepEqual(
+    topLevel.diagnostics[0].stack?.map((frame) => frame.function),
+    ["<main>"]
+  )
+
+  const nested = runSource(
+    "fn g() -> Int { return 1 / 0 }\n" +
+      "fn f() -> Int { return g() }\n" +
+      "f()"
+  )
+  assert.equal(nested.diagnostics[0].code, "E4001")
+  assert.deepEqual(
+    nested.diagnostics[0].stack?.map((frame) => frame.function),
+    ["g", "f", "<main>"]
+  )
+  assert.equal(nested.diagnostics[0].stack?.[0].line, 1)
+  assert.equal(nested.diagnostics[0].stack?.[1].line, 2)
+  assert.equal(nested.diagnostics[0].stack?.[2].line, 3)
+})
+
+test("运行时错误保留之前的 print 输出", () => {
+  const result = runSource("print(1)\nprint(1 / 0)")
+
+  assert.equal(result.stdout, "1\n")
+  assert.equal(result.diagnostics[0].code, "E4001")
+})
+
+test("调用深度上限 10000", () => {
+  const source = (depth: number) =>
+    "fn recurse(n: Int) -> Int { if n == 0 { return 0 }\nreturn recurse(n - 1) }\n" +
+    `print(recurse(${depth}))`
+
+  const success = runSource(source(9999))
+  assert.equal(success.diagnostics.length, 0)
+  assert.equal(success.stdout, "0\n")
+
+  const overflow = runSource(source(10000))
+  assert.equal(overflow.diagnostics[0].code, "E4002")
+})
+
+test("run 跳过 test 块", () => {
+  const onlyTest = runSource("test \"a\" { print(1) }")
+  assert.equal(onlyTest.stdout, "")
+  assert.equal(onlyTest.diagnostics.length, 0)
+
+  const mixed = runSource(
+    "print(1)\ntest \"a\" { print(2) }"
+  )
+  assert.equal(mixed.stdout, "1\n")
+
+  const failingTest = runSource(
+    "test \"a\" { assert(false) }"
+  )
+  assert.equal(failingTest.diagnostics.length, 0)
+})
+
+test("test 模式先执行顶层一次并共享全局状态", () => {
+  const result = runTestsSource(
+    "var counter = 0\n" +
+      "print(\"top\")\n" +
+      "test \"first\" {\n" +
+      "  counter = counter + 1\n" +
+      "  print(counter)\n" +
+      "}\n" +
+      "test \"second\" {\n" +
+      "  counter = counter + 1\n" +
+      "  print(counter)\n" +
+      "  assert(counter == 2)\n" +
+      "}"
+  )
+
+  assert.equal(result.topLevelFailed, false)
+  assert.equal(result.stdout, "top\n1\n2\n")
+  assert.deepEqual(result.tests, [
+    { name: "first", passed: true },
+    { name: "second", passed: true }
+  ])
+  assert.equal(result.diagnostics.length, 0)
+})
+
+test("test 失败后继续执行并保留全局修改", () => {
+  const result = runTestsSource(
+    "var value = 0\n" +
+      "test \"first\" {\n" +
+      "  value = 1\n" +
+      "  assert(false)\n" +
+      "}\n" +
+      "test \"second\" { assert(value == 1) }"
+  )
+
+  assert.equal(result.topLevelFailed, false)
+  assert.deepEqual(result.tests, [
+    { name: "first", passed: false },
+    { name: "second", passed: true }
+  ])
+  assert.equal(result.diagnostics.length, 1)
+  assert.equal(result.diagnostics[0].code, "E4003")
+  assert.match(result.diagnostics[0].message, /^assert 失败：/)
+  assert.deepEqual(
+    result.diagnostics[0].stack?.map((frame) => frame.function),
+    ["<test:first>"]
+  )
+})
+
+test("test 局部变量互不共享", () => {
+  const result = runTestsSource(
+    "test \"first\" {\n" +
+      "  let x = 1\n" +
+      "  assert(x == 1)\n" +
+      "}\n" +
+      "test \"second\" {\n" +
+      "  let x = 2\n" +
+      "  assert(x == 2)\n" +
+      "}"
+  )
+
+  assert.deepEqual(result.tests, [
+    { name: "first", passed: true },
+    { name: "second", passed: true }
+  ])
+  assert.equal(result.diagnostics.length, 0)
+})
+
+test("test 内运行时错误转换为 E4003 并保留调用栈", () => {
+  const result = runTestsSource(
+    "fn divide() -> Int { return 1 / 0 }\n" +
+      "test \"div\" { divide() }\n" +
+      "test \"after\" { assert(true) }"
+  )
+
+  assert.deepEqual(result.tests, [
+    { name: "div", passed: false },
+    { name: "after", passed: true }
+  ])
+  assert.equal(result.diagnostics.length, 1)
+  const diagnostic = result.diagnostics[0]
+  assert.equal(diagnostic.code, "E4003")
+  assert.equal(diagnostic.message, "test 失败：整数除零")
+  assert.equal(diagnostic.hint, "除数不能为 0")
+  assert.deepEqual(
+    diagnostic.stack?.map((frame) => frame.function),
+    ["divide", "<test:div>"]
+  )
+})
+
+test("test 内整数溢出转换为 E4003", () => {
+  const result = runTestsSource(
+    "test \"overflow\" {\n" +
+      "  print(9223372036854775807 + 1)\n" +
+      "}\n" +
+      "test \"after\" { assert(true) }"
+  )
+
+  assert.deepEqual(result.tests, [
+    { name: "overflow", passed: false },
+    { name: "after", passed: true }
+  ])
+  assert.equal(result.diagnostics[0].code, "E4003")
+  assert.equal(result.diagnostics[0].message, "test 失败：整数溢出")
+  assert.deepEqual(
+    result.diagnostics[0].stack?.map((frame) => frame.function),
+    ["<test:overflow>"]
+  )
+})
+
+test("test 内栈溢出转换为 E4003 并继续", () => {
+  const result = runTestsSource(
+    "fn recurse(n: Int) -> Int {\n" +
+      "  if n == 0 { return 0 }\n" +
+      "  return recurse(n - 1)\n" +
+      "}\n" +
+      "test \"deep\" { recurse(10000) }\n" +
+      "test \"after\" { assert(true) }"
+  )
+
+  assert.deepEqual(result.tests, [
+    { name: "deep", passed: false },
+    { name: "after", passed: true }
+  ])
+  assert.equal(result.diagnostics[0].code, "E4003")
+  assert.equal(
+    result.diagnostics[0].message,
+    "test 失败：函数调用深度超过上限 10000"
+  )
+  assert.equal(
+    result.diagnostics[0].stack?.[0].function,
+    "recurse"
+  )
+  assert.equal(
+    result.diagnostics[0].stack?.at(-1)?.function,
+    "<test:deep>"
+  )
+})
+
+test("test 内未初始化全局变量转换为 E4003", () => {
+  const program = compileSource(
+    "test \"uninit\" { assert(true) }"
+  )
+  const span = program.tests[0].span
+  const instructions: Instruction[] = [
+    { op: "LOAD_GLOBAL", operand: 0, span },
+    { op: "POP", span },
+    { op: "PUSH_VOID", span },
+    { op: "RETURN", span }
+  ]
+  program.globalCount = 1
+  program.tests[0].chunk.code = instructions
+
+  const result = executeTests(program)
+
+  assert.deepEqual(result.tests, [
+    { name: "uninit", passed: false }
+  ])
+  assert.equal(result.diagnostics[0].code, "E4003")
+  assert.equal(
+    result.diagnostics[0].message,
+    "test 失败：读取未初始化变量"
+  )
+  assert.equal(
+    result.diagnostics[0].hint,
+    "全局变量尚未完成初始化"
+  )
+})
+
+test("test 可调用后声明函数并保留调用栈", () => {
+  const result = runTestsSource(
+    "test \"call\" { later() }\n" +
+      "fn later() -> Void { assert(false) }"
+  )
+
+  assert.equal(result.tests[0].passed, false)
+  assert.equal(result.diagnostics[0].code, "E4003")
+  assert.deepEqual(
+    result.diagnostics[0].stack?.map((frame) => frame.function),
+    ["later", "<test:call>"]
+  )
+})
+
+test("顶层运行时错误阻止所有 test", () => {
+  const result = runTestsSource(
+    "print(\"before\")\n" +
+      "test \"a\" { print(\"test\") }\n" +
+      "print(1 / 0)"
+  )
+
+  assert.equal(result.topLevelFailed, true)
+  assert.equal(result.stdout, "before\n")
+  assert.deepEqual(result.tests, [])
+  assert.equal(result.diagnostics.length, 1)
+  assert.equal(result.diagnostics[0].code, "E4001")
+})
+
+test("没有 test 块时测试执行成功", () => {
+  const result = runTestsSource("print(\"x\")")
+
+  assert.equal(result.topLevelFailed, false)
+  assert.equal(result.stdout, "x\n")
+  assert.deepEqual(result.tests, [])
+  assert.equal(result.diagnostics.length, 0)
+})
+
+test("空 test 块通过", () => {
+  const result = runTestsSource("test \"empty\" { }")
+
+  assert.equal(result.topLevelFailed, false)
+  assert.deepEqual(result.tests, [
+    { name: "empty", passed: true }
+  ])
+  assert.equal(result.diagnostics.length, 0)
+})
+
+test("常量折叠结果在运行时正确", () => {
+  const result = runSource(
+    "print(1 + 2)\n" +
+      "print(0.0 / 0.0)\n" +
+      "print(false and (1 / 0 == 0))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "3\nNaN\nfalse\n")
+})

@@ -1,0 +1,195 @@
+# WLing 语言卡（MVP v0.5）
+
+> 用途：把本文件直接贴进模型上下文，让模型快速掌握 WLing 的语法、类型、运行时与工具链。
+> 源文件扩展名：`.wling`；命令行工具：`wling`；核心零 npm 依赖，Node 24 原生运行 TypeScript。
+
+## 1. 基本约定
+
+- 显式类型：不做隐式类型转换，没有 truthiness。
+- 变量：`let` 不可变，`var` 可变；声明时必须初始化。
+- 作用域：禁止变量遮蔽；函数参数不可变；顶层块不是全局作用域。
+- 函数：`fn` 只能顶层声明，全文件可见；参数和返回类型必须显式书写。
+- 顶层变量：按书写顺序生效；函数和 `test` 只能引用声明在它们之前的顶层变量。
+- `test`：只能顶层声明；块内不能 `return`；测试名不可重复。
+- 语句分隔：两条语句之间必须有换行或 `;`。
+- 花括号：`{` 必须与 `fn` / `if` / `else` / `while` / `test` 同行。
+- 字符串：双引号；支持 `\n`、`\t`、`\\`、`\"`；不能跨行。
+- 注释：`//` 行注释，`/* ... */` 块注释；块注释不支持嵌套。
+
+## 2. 语法速查
+
+```text
+// 变量与类型
+let name = 1
+var count: Int = 0
+
+// 函数
+fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+// 控制流
+if condition {
+    ...
+} else if other {
+    ...
+} else {
+    ...
+}
+
+while condition {
+    ...
+}
+
+// 测试
+test "name" {
+    assert(condition)
+}
+
+// 内置函数
+print(value)
+assert(condition)
+```
+
+- `return` 后换行表示裸 `return`；返回值必须与 `return` 同行。
+- 参数列表和实参列表不支持尾随逗号。
+- 表达式默认不跨行；需要跨行时放在 `(` 与 `)` 内。
+- `else` 可与 `}` 同行或另起一行；格式化器统一为 `} else {`。
+
+## 3. 类型与作用域
+
+内置类型：`Int`、`Float`、`String`、`Bool`、`Void`。
+
+- `Int`：64 位有符号整数；溢出报 `E4004`。
+- `Float`：IEEE 754 双精度；除零得到 `Infinity` / `-Infinity` / `NaN`。
+- `String`：`==` / `!=` 按内容比较。
+- `Bool`：`if` / `while` 条件必须为 `Bool`，没有 truthiness。
+- `Void`：不能赋给变量、不能作为参数、不能参与运算。
+- 函数参数不可变；`let` 变量不可赋值；赋值报 `E3004`。
+- 内层作用域不得声明与外层同名的变量；重复声明或遮蔽报 `E3003`。
+- 保留名 `print`、`assert`、`Int`、`Float`、`String`、`Bool`、`Void` 不可重定义。
+- 函数名只能用于调用，作为值使用报 `E3014`。
+
+## 4. 运算符与优先级
+
+优先级从低到高：
+
+```text
+or
+and
+not
+== != < <= > >=
++ -
+* / %
+一元 -
+函数调用与括号
+```
+
+| 运算符 | 操作数 | 结果 |
+| --- | --- | --- |
+| `+` | `Int` / `Float` / `String` 同类型 | 同操作数 |
+| `-` `*` `/` | `Int` 或 `Float` 同类型 | 同操作数 |
+| `%` | `Int` | `Int` |
+| `==` `!=` | 任意同类型非 `Void` 值 | `Bool` |
+| `<` `<=` `>` `>=` | `Int` 或 `Float` 同类型 | `Bool` |
+| `and` `or` | `Bool` | `Bool`，短路求值 |
+| `not` | `Bool` | `Bool` |
+| 一元 `-` | `Int` 或 `Float` | 同操作数 |
+
+## 5. 内置函数
+
+| 名称 | 签名 | 说明 |
+| --- | --- | --- |
+| `print` | `(value: 任意非 Void 类型) -> Void` | 输出值并换行 |
+| `assert` | `(condition: Bool) -> Void` | 条件为假时报告 `E4003` |
+
+`print` 输出规则：
+
+- `Int`：十进制，不带正号。
+- `Float`：最短可往返表示；整数形式补 `.0`；`-0.0` 输出 `-0.0`。
+- `Bool`：`true` / `false`。
+- `String`：原样输出，不带引号。
+
+## 6. 错误码
+
+| 段 | 含义 | 常见错误码 |
+| --- | --- | --- |
+| `E1xxx` | 词法错误 | `E1001` 非法字符，`E1002` 未闭合字符串，`E1003` 未闭合块注释，`E1004` 非法数字，`E1005` 非法转义 |
+| `E2xxx` | 语法错误 | `E2001` 期望 token，`E2002` 意外 token/位置非法，`E2003` 缺少语句结束，`E2004` 未闭合括号/块 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配，`E3002` 未定义标识符，`E3003` 重复/遮蔽，`E3004` 不可变赋值，`E3005` 参数不匹配，`E3006` 缺少返回路径，`E3007` 条件必须为 Bool，`E3008` 运算符不支持，`E3009` 非函数调用，`E3010` Void 误用，`E3011` return 位置非法，`E3012` 重复 test 名，`E3013` 保留名冲突，`E3014` 函数名只能调用 |
+| `E4xxx` | 运行时错误 | `E4001` 除零，`E4002` 栈溢出，`E4003` 断言失败，`E4004` 整数溢出，`E4005` 读取未初始化变量 |
+| `E5xxx` | 命令行错误 | `E5001` 文件读写失败，`E5002` 参数错误 |
+| `W1xxx` | 警告 | `W1001` 类型名 PascalCase，`W1002` 名称应为 snake_case，`W1003` 不可达代码 |
+
+## 7. 命令行
+
+```text
+wling check <file> [--json] [--deny-warnings]
+wling run <file> [--json] [--deny-warnings]
+wling test <file> [--json] [--deny-warnings]
+wling parse <file> [--json] [--types]
+wling fmt <file> [--check]
+wling fmt --check <file>
+wling --help
+wling --version
+```
+
+- `wling run` 只执行顶层语句，跳过 `test` 块。
+- `wling test` 先执行顶层语句一次，再按源码顺序执行测试；测试共享全局状态。
+- `wling fmt` 原地格式化；`wling fmt --check` 输出 unified diff 且不改文件。
+- `--json` 只改变诊断格式，不改变程序输出或测试结果文本。
+- `--deny-warnings` 将 warning 升级为 error。
+
+## 8. 完整示例
+
+```wling
+fn fib(n: Int) -> Int {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+let answer = fib(10)
+
+print(answer)
+
+test "fib 前几项" {
+    assert(fib(0) == 0)
+    assert(fib(1) == 1)
+    assert(fib(10) == 55)
+}
+```
+
+## 9. 常见坑
+
+- `if 1 { ... }` 非法：条件必须是 `Bool`。
+- `let x: Float = 1` 非法：不做隐式转换，写成 `1.0`。
+- `return` 后换行会结束语句；`return` 与返回值必须同行。
+- `{` 不能换行到声明或条件的下一行。
+- 两条语句之间不能只靠空格分隔，必须有换行或 `;`。
+- 参数和实参列表不能有尾随逗号。
+- `print` 和 `assert` 返回 `Void`，不能赋给变量。
+- `let` 变量和函数参数不可赋值。
+- 内层作用域不能遮蔽外层变量。
+- `test` 内不能 `return`；重复测试名报 `E3012`。
+- 顶层变量按顺序生效；函数和 `test` 不能引用之后才声明的顶层变量。
+- 整数溢出和整数除零是运行时错误，不会静默回绕。
+- `wling run` 不执行测试；要执行测试请用 `wling test`。
+
+## 10. 预期失败示例
+
+```wling-fail
+let value: Int = 1.5
+```
+
+## 11. MVP 不支持
+
+- `break`、`continue`、`for`、`switch`、`match`、`null`、`const`、`import`
+- 数组、列表、映射等复合数据结构
+- 字符串索引、长度、`to_string`、字符串插值
+- `&&`、`||`、`!`、复合赋值、自增自减、三元表达式、一元 `+`
+- 用户自定义类型、泛型、代数数据类型、闭包、一等函数
+- 模块与导入、多文件、程序输入
+- 文件、网络、环境变量访问
+- 标准库、JIT、原生编译后端、包管理

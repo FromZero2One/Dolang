@@ -1,0 +1,135 @@
+export type CommandName = "check" | "run" | "test" | "parse" | "fmt"
+
+interface BaseInvocation {
+  json: boolean
+  denyWarnings: boolean
+  types: boolean
+  formatCheck: boolean
+}
+
+export interface HelpInvocation extends BaseInvocation {
+  kind: "help"
+}
+
+export interface VersionInvocation extends BaseInvocation {
+  kind: "version"
+}
+
+export interface CommandInvocation extends BaseInvocation {
+  kind: "command"
+  command: CommandName
+  file: string
+}
+
+export type CliInvocation =
+  | HelpInvocation
+  | VersionInvocation
+  | CommandInvocation
+
+export interface CliArgumentError {
+  message: string
+}
+
+export type CliParseResult =
+  | { ok: true; invocation: CliInvocation }
+  | { ok: false; error: CliArgumentError }
+
+const COMMAND_NAMES: CommandName[] = ["check", "run", "test", "parse", "fmt"]
+
+const COMMON_FLAGS = new Set(["--json", "--deny-warnings"])
+
+const COMMAND_FLAGS: Record<CommandName, Set<string>> = {
+  check: COMMON_FLAGS,
+  run: COMMON_FLAGS,
+  test: COMMON_FLAGS,
+  parse: new Set(["--json", "--types"]),
+  fmt: new Set(["--check"])
+}
+
+function emptyFlags(): BaseInvocation {
+  return {
+    json: false,
+    denyWarnings: false,
+    types: false,
+    formatCheck: false
+  }
+}
+
+function isCommandName(value: string): value is CommandName {
+  return COMMAND_NAMES.includes(value as CommandName)
+}
+
+function ok(invocation: CliInvocation): CliParseResult {
+  return { ok: true, invocation }
+}
+
+function fail(message: string): CliParseResult {
+  return { ok: false, error: { message } }
+}
+
+export function parseCliArgs(argv: string[]): CliParseResult {
+  if (argv.length === 0) {
+    return ok({ kind: "help", ...emptyFlags() })
+  }
+
+  const first = argv[0]
+  if (first === "--help") {
+    return ok({ kind: "help", ...emptyFlags() })
+  }
+  if (first === "--version") {
+    return ok({ kind: "version", ...emptyFlags() })
+  }
+  if (first.startsWith("-")) {
+    return fail(`未知选项：${first}`)
+  }
+  if (!isCommandName(first)) {
+    return fail(`未知命令：${first}`)
+  }
+
+  const command = first
+  const allowedFlags = COMMAND_FLAGS[command]
+  const flags = emptyFlags()
+  let file: string | null = null
+  // `--` 之后的参数一律视为路径，用于处理以 `-` 开头的文件名。
+  let optionsEnded = false
+
+  for (const arg of argv.slice(1)) {
+    if (!optionsEnded && arg === "--") {
+      optionsEnded = true
+      continue
+    }
+
+    if (!optionsEnded && arg.startsWith("-")) {
+      if (!allowedFlags.has(arg)) {
+        return fail(`选项 ${arg} 不适用于 ${command}`)
+      }
+
+      if (arg === "--json") {
+        flags.json = true
+      } else if (arg === "--deny-warnings") {
+        flags.denyWarnings = true
+      } else if (arg === "--types") {
+        flags.types = true
+      } else if (arg === "--check") {
+        flags.formatCheck = true
+      }
+      continue
+    }
+
+    if (file !== null) {
+      return fail("MVP 只接受单个源文件")
+    }
+    file = arg
+  }
+
+  if (file === null) {
+    return fail("缺少源文件路径")
+  }
+
+  return ok({
+    kind: "command",
+    command,
+    file,
+    ...flags
+  })
+}

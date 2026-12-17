@@ -1,0 +1,428 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { parse } from "../src/core/parser.ts"
+import { checkProgram } from "../src/core/checker.ts"
+import type {
+  BinaryExpr,
+  CallExpr,
+  FnDecl,
+  ReturnStmt,
+  VarDecl
+} from "../src/core/ast.ts"
+
+function checkSource(source: string) {
+  const parsed = parse(source, "test.wling")
+  const parseErrors = parsed.diagnostics.filter(
+    (diagnostic) => diagnostic.severity === "error"
+  )
+  assert.equal(
+    parseErrors.length,
+    0,
+    `unexpected parse errors for: ${source}`
+  )
+  return checkProgram(parsed.program)
+}
+
+function codes(source: string): string[] {
+  return checkSource(source).diagnostics.map(
+    (diagnostic) => diagnostic.code
+  )
+}
+
+test("变量推断、显式类型与赋值", () => {
+  const inferred = checkSource("let x = 1")
+  const inferredDecl = inferred.program.statements[0] as VarDecl
+  assert.equal(inferred.diagnostics.length, 0)
+  assert.equal(inferredDecl.type, "Int")
+  assert.equal(inferredDecl.initializer.type, "Int")
+
+  const explicit = checkSource("let x: Float = 1.0")
+  assert.equal(explicit.diagnostics.length, 0)
+  assert.equal((explicit.program.statements[0] as VarDecl).type, "Float")
+
+  const mismatch = checkSource("let x: Int = \"a\"")
+  assert.equal(mismatch.diagnostics[0].code, "E3001")
+  assert.equal(mismatch.diagnostics[0].expected, "Int")
+  assert.equal(mismatch.diagnostics[0].actual, "String")
+
+  assert.equal(codes("var x = 1\nx = 2").length, 0)
+  assert.deepEqual(codes("let x = 1\nx = 2"), ["E3004"])
+  assert.deepEqual(codes("var x = 1\nx = \"a\""), ["E3001"])
+  assert.deepEqual(codes("x = 1"), ["E3002"])
+  assert.deepEqual(codes("let x = x + 1"), ["E3002"])
+  assert.deepEqual(codes("let x = 1\nlet x = 2"), ["E3003"])
+  assert.deepEqual(codes("let x = 1\n{ let x = 2 }"), ["E3003"])
+  assert.deepEqual(codes("let x = 1\n{ x = 2 }"), ["E3004"])
+  assert.equal(codes("var x = 1\n{ x = 2 }").length, 0)
+  assert.equal(codes("let x = 1\n{ let y = x }").length, 0)
+  assert.deepEqual(
+    codes("let x = 1\n{ let x = x + 1 }"),
+    ["E3003"]
+  )
+})
+
+test("函数提升、递归与顶层变量可见性", () => {
+  assert.equal(
+    codes("let x = 1\nfn f() -> Int { return x }\nlet y = f()").length,
+    0
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { return x }\nlet x = 1"),
+    ["E3002"]
+  )
+  assert.equal(
+    codes(
+      "fn f() -> Int { return g() }\nfn g() -> Int { return 1 }"
+    ).length,
+    0
+  )
+  assert.equal(
+    codes(
+      "fn f(n: Int) -> Int { if n < 1 { return 0 }\nreturn f(n - 1) }"
+    ).length,
+    0
+  )
+
+  assert.deepEqual(
+    codes("fn f() -> Void {}\nlet f = 1"),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes("let f = 1\nfn f() -> Void {}"),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void {}\nfn f() -> Void {}"),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void {}\nprint(f)"),
+    ["E3014"]
+  )
+  assert.deepEqual(codes("fn f() -> Void {}\nf = 1"), ["E3004"])
+  assert.equal(codes("fn f() -> Void {}\nf()").length, 0)
+  assert.deepEqual(
+    codes("let x = 1\nfn f() -> Void { x = 2 }"),
+    ["E3004"]
+  )
+  assert.equal(
+    codes("var x = 1\nfn f() -> Void { x = 2 }").length,
+    0
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void { x = 2 }\nvar x = 1"),
+    ["E3002"]
+  )
+})
+
+test("作用域与遮蔽", () => {
+  assert.deepEqual(
+    codes("fn f(x: Int) -> Void { let x = 1 }"),
+    ["E3003"]
+  )
+  assert.deepEqual(codes("fn f(f: Int) -> Void {}"), ["E3003"])
+  assert.equal(
+    codes("fn f(x: Int) -> Void { let y = 1 }").length,
+    0
+  )
+  assert.equal(
+    codes("fn f() -> Void { { let x = 1 }\nlet x = 2 }").length,
+    0
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void { let x = 1\n{ let x = 2 } }"),
+    ["E3003"]
+  )
+  assert.equal(codes("test \"a\" { let x = 1 }").length, 0)
+  assert.deepEqual(
+    codes("let x = 1\ntest \"a\" { let x = 2 }"),
+    ["E3003"]
+  )
+  assert.equal(
+    codes("test \"a\" { let x = 1 }\ntest \"b\" { let x = 2 }").length,
+    0
+  )
+  assert.deepEqual(
+    codes("{ let x = 1 }\nlet y = x"),
+    ["E3002"]
+  )
+  assert.deepEqual(
+    codes("let x = 1\nfn f(x: Int) -> Void {}"),
+    ["E3003"]
+  )
+  assert.equal(
+    codes("fn f(x: Int) -> Void {}\nlet x = 1").length,
+    0
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void {}\nfn g(f: Int) -> Void {}"),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void { let f = 1 }"),
+    ["E3003"]
+  )
+})
+
+test("保留名与类型名", () => {
+  assert.deepEqual(codes("let print = 1"), ["E3013"])
+  assert.deepEqual(codes("fn assert() -> Void {}"), ["E3013"])
+  assert.deepEqual(
+    codes("fn f(Int: Int) -> Void {}"),
+    ["E3013"]
+  )
+  assert.deepEqual(codes("let x = Int"), ["E3002"])
+  assert.deepEqual(codes("Int()"), ["E3002"])
+  assert.deepEqual(codes("Int = 1"), ["E3002"])
+  assert.deepEqual(codes("let Void = 1"), ["E3013"])
+})
+
+test("运算符类型规则", () => {
+  assert.equal(codes("let x = 1 + 2").length, 0)
+  assert.equal(codes("let x = 1.0 + 2.0").length, 0)
+  assert.equal(codes("let x = \"a\" + \"b\"").length, 0)
+
+  assert.deepEqual(codes("let x = 1 + \"a\""), ["E3001"])
+  assert.deepEqual(codes("let x = 1.0 + 1"), ["E3001"])
+  assert.deepEqual(codes("let x = true + false"), ["E3008"])
+  assert.deepEqual(codes("let x = \"a\" - \"b\""), ["E3008"])
+  assert.deepEqual(codes("let x = 1.0 % 2.0"), ["E3008"])
+  assert.deepEqual(codes("let x = true < false"), ["E3008"])
+  assert.deepEqual(codes("let x = 1 == 1.0"), ["E3001"])
+  assert.equal(codes("let x = \"a\" == \"b\"").length, 0)
+  assert.equal(codes("let x = true and false").length, 0)
+  assert.deepEqual(codes("let x = true and 1"), ["E3001"])
+  assert.deepEqual(codes("let x = 1 and 2"), ["E3008"])
+  assert.equal(codes("let x = not true").length, 0)
+  assert.deepEqual(codes("let x = not 1"), ["E3008"])
+  assert.equal(codes("let x = -1").length, 0)
+  assert.equal(codes("let x = -1.0").length, 0)
+  assert.deepEqual(codes("let x = -true"), ["E3008"])
+  assert.deepEqual(codes("let x = 1 + unknown"), ["E3002"])
+})
+
+test("条件必须为 Bool", () => {
+  assert.equal(codes("if true {}\nwhile false {}").length, 0)
+  assert.deepEqual(
+    codes("if 1 {}\nwhile \"x\" {}"),
+    ["E3007", "E3007"]
+  )
+  assert.deepEqual(codes("if unknown {}"), ["E3002"])
+  assert.deepEqual(codes("if print(1) {}"), ["E3007"])
+  assert.deepEqual(codes("while print(1) {}"), ["E3007"])
+})
+
+test("函数调用参数与内置函数", () => {
+  const valid = "fn add(a: Int, b: Int) -> Int { return a + b }\nlet x = add(1, 2)"
+  assert.equal(codes(valid).length, 0)
+
+  assert.deepEqual(
+    codes("fn add(a: Int, b: Int) -> Int { return a + b }\nadd(1)"),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn add(a: Int, b: Int) -> Int { return a + b }\nadd(1, 2, 3)"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn add(a: Int, b: Int) -> Int { return a + b }\nadd(1, \"x\")"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(codes("let x = 1\nx()"), ["E3009"])
+  assert.deepEqual(codes("1()"), ["E3009"])
+  assert.equal(codes("print(1)").length, 0)
+  assert.equal(codes("assert(true)").length, 0)
+  assert.deepEqual(codes("print()"), ["E3005"])
+  assert.deepEqual(codes("print(1, 2)"), ["E3005"])
+  assert.deepEqual(codes("assert(1)"), ["E3005"])
+  assert.deepEqual(codes("assert()"), ["E3005"])
+  assert.deepEqual(codes("print(print(1))"), ["E3010"])
+  assert.deepEqual(codes("assert(print(1))"), ["E3010"])
+  assert.deepEqual(codes("f()"), ["E3002"])
+  assert.deepEqual(codes("print(1)()"), ["E3010"])
+})
+
+test("Void 值使用限制", () => {
+  assert.deepEqual(codes("let x = print(1)"), ["E3010"])
+  assert.deepEqual(
+    codes("var x = 1\nx = print(1)"),
+    ["E3010"]
+  )
+  assert.deepEqual(codes("let x = print(1) + 1"), ["E3010"])
+  assert.deepEqual(codes("let x = -print(1)"), ["E3010"])
+  assert.deepEqual(codes("let x = not print(1)"), ["E3010"])
+  assert.deepEqual(codes("let x: Void = 1"), ["E3010"])
+  assert.deepEqual(
+    codes("fn f(x: Void) -> Void {}"),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Void { return print(1) }"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { return print(1) }"),
+    ["E3010"]
+  )
+  assert.equal(codes("print(1)\nassert(true)").length, 0)
+})
+
+test("返回路径与不可达代码", () => {
+  assert.equal(codes("fn f() -> Int { return 1 }").length, 0)
+  assert.deepEqual(codes("fn f() -> Int {}"), ["E3006"])
+  assert.deepEqual(
+    codes("fn f() -> Int { if true { return 1 } }"),
+    ["E3006"]
+  )
+  assert.equal(
+    codes(
+      "fn f() -> Int { if true { return 1 } else { return 2 } }"
+    ).length,
+    0
+  )
+  assert.equal(
+    codes(
+      "fn f() -> Int { if true { return 1 } else if false { return 2 } else { return 3 } }"
+    ).length,
+    0
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { while true { return 1 } }"),
+    ["E3006"]
+  )
+  assert.equal(codes("fn f() -> Void {}").length, 0)
+  assert.equal(codes("fn f() -> Void { return }").length, 0)
+  assert.deepEqual(
+    codes("fn f() -> Void { return 1 }"),
+    ["E3001"]
+  )
+  assert.deepEqual(codes("fn f() -> Int { return }"), ["E3001"])
+  assert.deepEqual(
+    codes("fn f() -> Int { return \"x\" }"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { return 1\nlet x = 2 }"),
+    ["W1003"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f() -> Int { if true { return 1 } else { return 2 }\nlet x = 3 }"
+    ),
+    ["W1003"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { while true { return 1 }\nlet x = 3 }"),
+    ["E3006"]
+  )
+  assert.deepEqual(codes("return 1"), ["E3011"])
+  assert.deepEqual(codes("test \"a\" { return }"), ["E3011"])
+})
+
+test("test 名称与可见性", () => {
+  assert.deepEqual(
+    codes("test \"a\" {}\ntest \"a\" {}"),
+    ["E3012"]
+  )
+  assert.equal(codes("test \"a\" {}\ntest \"b\" {}").length, 0)
+  assert.equal(
+    codes("let x = 1\ntest \"a\" { let y = x }").length,
+    0
+  )
+  assert.deepEqual(
+    codes("test \"a\" { let y = x }\nlet x = 1"),
+    ["E3002"]
+  )
+  assert.deepEqual(
+    codes("test \"a\" { let x = 1 }\nlet y = x"),
+    ["E3002"]
+  )
+})
+
+test("命名警告与保留名不叠加", () => {
+  assert.deepEqual(codes("let myVar = 1"), ["W1002"])
+  assert.deepEqual(codes("fn Foo() -> Void {}"), ["W1002"])
+  assert.deepEqual(
+    codes("fn f(BadName: Int) -> Void {}"),
+    ["W1002"]
+  )
+  assert.equal(codes("let good_name = 1").length, 0)
+  assert.equal(codes("let x1 = 1").length, 0)
+  assert.equal(codes("let x_1 = 1").length, 0)
+  assert.deepEqual(codes("let _bad = 1"), ["W1002"])
+  assert.deepEqual(codes("let bad__name = 1"), ["W1002"])
+  assert.deepEqual(codes("let x_ = 1"), ["W1002"])
+  assert.deepEqual(codes("let print = 1"), ["E3013"])
+})
+
+test("ErrorType 静默传播", () => {
+  assert.deepEqual(codes("let x = unknown + 1"), ["E3002"])
+  assert.deepEqual(codes("let x = unknown(1)"), ["E3002"])
+  assert.deepEqual(codes("let x: Int = unknown"), ["E3002"])
+  assert.deepEqual(
+    codes("fn f() -> Int { return unknown }"),
+    ["E3002"]
+  )
+  assert.deepEqual(codes("if unknown {}"), ["E3002"])
+})
+
+test("AST 类型标注", () => {
+  const arithmetic = checkSource("let x = 1 + 2")
+  const decl = arithmetic.program.statements[0] as VarDecl
+  const binary = decl.initializer as BinaryExpr
+  assert.equal(decl.type, "Int")
+  assert.equal(binary.type, "Int")
+  assert.equal(binary.left.type, "Int")
+  assert.equal(binary.right.type, "Int")
+
+  const fnResult = checkSource(
+    "fn f(a: Int) -> Int { return a }"
+  )
+  const fn = fnResult.program.statements[0] as FnDecl
+  const returnStmt = fn.body.statements[0] as ReturnStmt
+  assert.equal(fn.type, "Int")
+  assert.equal(fn.params[0].type, "Int")
+  assert.equal(returnStmt.value?.type, "Int")
+
+  const unknown = checkSource("let x = unknown")
+  const unknownDecl = unknown.program.statements[0] as VarDecl
+  assert.equal(unknownDecl.type, undefined)
+  assert.equal(unknownDecl.initializer.type, undefined)
+
+  const voidCall = checkSource("let x = print(1)")
+  const voidDecl = voidCall.program.statements[0] as VarDecl
+  assert.equal(voidDecl.type, undefined)
+  assert.equal((voidDecl.initializer as CallExpr).type, "Void")
+
+  const declared = checkSource("let x: Int = unknown")
+  const declaredDecl = declared.program.statements[0] as VarDecl
+  assert.equal(declaredDecl.type, "Int")
+  assert.equal(declaredDecl.initializer.type, undefined)
+})
+
+test("警告严重级别与函数名调用规则", () => {
+  const naming = checkSource("let myVar = 1")
+  assert.equal(naming.diagnostics[0].severity, "warning")
+
+  const unreachable = checkSource(
+    "fn f() -> Int { return 1\nlet x = 2 }"
+  )
+  assert.equal(unreachable.diagnostics[0].severity, "warning")
+
+  assert.deepEqual(
+    codes("fn f() -> Int { return 1 }\nlet x = f"),
+    ["E3014"]
+  )
+  assert.equal(
+    codes("fn f() -> Int { return 1 }\nlet x = f()").length,
+    0
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { return 1 }\nf = 1"),
+    ["E3004"]
+  )
+})

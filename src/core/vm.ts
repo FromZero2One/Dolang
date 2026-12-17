@@ -1,0 +1,635 @@
+import {
+  BUILTIN_ASSERT,
+  BUILTIN_PRINT
+} from "./bytecode.ts"
+import type {
+  CompiledProgram,
+  FunctionChunk,
+  Instruction
+} from "./bytecode.ts"
+import type { Diagnostic, StackFrame } from "./diagnostics.ts"
+import type { Span } from "./span.ts"
+
+export type RuntimeValue =
+  | bigint
+  | number
+  | string
+  | boolean
+  | undefined
+
+export interface ExecutionResult {
+  stdout: string
+  diagnostics: Diagnostic[]
+}
+
+export interface TestCaseResult {
+  name: string
+  passed: boolean
+}
+
+export interface TestExecutionResult {
+  stdout: string
+  diagnostics: Diagnostic[]
+  tests: TestCaseResult[]
+  topLevelFailed: boolean
+}
+
+const INT_MIN = -9223372036854775808n
+const INT_MAX = 9223372036854775807n
+const MAX_CALL_DEPTH = 10000
+
+const UNINITIALIZED = Symbol("UNINITIALIZED")
+
+type SlotValue = RuntimeValue | typeof UNINITIALIZED
+
+interface Frame {
+  chunk: FunctionChunk
+  ip: number
+  locals: SlotValue[]
+  stack: RuntimeValue[]
+  callSiteSpan: Span | null
+}
+
+class VmFailure {
+  readonly diagnostic: Diagnostic
+
+  constructor(diagnostic: Diagnostic) {
+    this.diagnostic = diagnostic
+  }
+}
+
+function formatFloat(value: number): string {
+  if (Number.isNaN(value)) {
+    return "NaN"
+  }
+  if (value === Infinity) {
+    return "Infinity"
+  }
+  if (value === -Infinity) {
+    return "-Infinity"
+  }
+  if (Object.is(value, -0)) {
+    return "-0.0"
+  }
+
+  const text = String(value)
+  if (
+    !text.includes(".") &&
+    !text.includes("e") &&
+    !text.includes("E")
+  ) {
+    return `${text}.0`
+  }
+  return text
+}
+
+function formatValue(value: RuntimeValue): string {
+  if (typeof value === "bigint") {
+    return value.toString()
+  }
+  if (typeof value === "number") {
+    return formatFloat(value)
+  }
+  if (typeof value === "string") {
+    return value
+  }
+  if (typeof value === "boolean") {
+    return value ? "true" : "false"
+  }
+  return "undefined"
+}
+
+class VM {
+  #program: CompiledProgram
+  #globals: SlotValue[]
+  #frames: Frame[] = []
+  #stdout = ""
+
+  constructor(program: CompiledProgram) {
+    this.#program = program
+    this.#globals = new Array(program.globalCount).fill(UNINITIALIZED)
+  }
+
+  run(): ExecutionResult {
+    const diagnostic = this.#runChunk(this.#program.main)
+    if (diagnostic === null) {
+      return {
+        stdout: this.#stdout,
+        diagnostics: []
+      }
+    }
+
+    return {
+      stdout: this.#stdout,
+      diagnostics: [diagnostic]
+    }
+  }
+
+  runTests(): TestExecutionResult {
+    const mainDiagnostic = this.#runChunk(this.#program.main)
+    if (mainDiagnostic !== null) {
+      return {
+        stdout: this.#stdout,
+        diagnostics: [mainDiagnostic],
+        tests: [],
+        topLevelFailed: true
+      }
+    }
+
+    const tests: TestCaseResult[] = []
+    const diagnostics: Diagnostic[] = []
+
+    for (const test of this.#program.tests) {
+      const diagnostic = this.#runChunk(test.chunk)
+      if (diagnostic === null) {
+        tests.push({
+          name: test.name,
+          passed: true
+        })
+        continue
+      }
+
+      diagnostics.push(this.#asTestFailure(diagnostic))
+      tests.push({
+        name: test.name,
+        passed: false
+      })
+    }
+
+    return {
+      stdout: this.#stdout,
+      diagnostics,
+      tests,
+      topLevelFailed: false
+    }
+  }
+
+  #runChunk(chunk: FunctionChunk): Diagnostic | null {
+    this.#frames = [
+      {
+        chunk,
+        ip: 0,
+        locals: new Array(chunk.localCount).fill(UNINITIALIZED),
+        stack: [],
+        callSiteSpan: null
+      }
+    ]
+
+    try {
+      this.#loop()
+      return null
+    } catch (error) {
+      this.#frames = []
+      if (error instanceof VmFailure) {
+        return error.diagnostic
+      }
+      throw error
+    }
+  }
+
+  #asTestFailure(diagnostic: Diagnostic): Diagnostic {
+    if (diagnostic.code === "E4003") {
+      return diagnostic
+    }
+
+    return {
+      ...diagnostic,
+      code: "E4003",
+      message: `test 失败：${diagnostic.message}`
+    }
+  }
+
+  #loop(): void {
+    while (this.#frames.length > 0) {
+      const frame = this.#frames[this.#frames.length - 1]
+
+      if (frame.ip >= frame.chunk.code.length) {
+        this.#returnFromFrame(undefined)
+        continue
+      }
+
+      const instruction = frame.chunk.code[frame.ip]
+      frame.ip += 1
+      this.#executeInstruction(frame, instruction)
+    }
+  }
+
+  #executeInstruction(
+    frame: Frame,
+    instruction: Instruction
+  ): void {
+    switch (instruction.op) {
+      case "PUSH_CONST": {
+        const index = this.#operand(instruction)
+        this.#push(frame, this.#program.constants[index])
+        return
+      }
+      case "PUSH_VOID":
+        this.#push(frame, undefined)
+        return
+      case "LOAD_LOCAL": {
+        const slot = this.#operand(instruction)
+        const value = frame.locals[slot]
+        if (value === UNINITIALIZED) {
+          this.#fail(
+            "E4005",
+            "读取未初始化变量",
+            instruction.span,
+            "变量必须先完成初始化"
+          )
+        }
+        this.#push(frame, value)
+        return
+      }
+      case "STORE_LOCAL": {
+        const slot = this.#operand(instruction)
+        frame.locals[slot] = this.#pop(frame)
+        return
+      }
+      case "LOAD_GLOBAL": {
+        const slot = this.#operand(instruction)
+        const value = this.#globals[slot]
+        if (value === UNINITIALIZED) {
+          this.#fail(
+            "E4005",
+            "读取未初始化变量",
+            instruction.span,
+            "全局变量尚未完成初始化"
+          )
+        }
+        this.#push(frame, value)
+        return
+      }
+      case "STORE_GLOBAL": {
+        const slot = this.#operand(instruction)
+        this.#globals[slot] = this.#pop(frame)
+        return
+      }
+      case "POP":
+        this.#pop(frame)
+        return
+      case "DUP":
+        this.#push(frame, this.#peek(frame))
+        return
+      case "ADD":
+      case "SUB":
+      case "MUL":
+      case "DIV":
+      case "MOD":
+      case "EQ":
+      case "NEQ":
+      case "LT":
+      case "LE":
+      case "GT":
+      case "GE":
+        this.#executeBinary(frame, instruction)
+        return
+      case "NEGATE": {
+        const value = this.#pop(frame)
+        if (typeof value === "bigint") {
+          if (value === INT_MIN) {
+            this.#fail(
+              "E4004",
+              "整数溢出",
+              instruction.span,
+              "Int 范围为 -2^63 到 2^63 - 1"
+            )
+          }
+          this.#push(frame, -value)
+          return
+        }
+        if (typeof value === "number") {
+          this.#push(frame, -value)
+          return
+        }
+        throw new Error("内部错误：NEGATE 操作数不是数值")
+      }
+      case "NOT": {
+        const value = this.#pop(frame)
+        this.#push(frame, !value)
+        return
+      }
+      case "JUMP":
+        frame.ip = this.#operand(instruction)
+        return
+      case "JUMP_IF_FALSE": {
+        const value = this.#pop(frame)
+        if (value === false) {
+          frame.ip = this.#operand(instruction)
+        }
+        return
+      }
+      case "JUMP_IF_TRUE": {
+        const value = this.#pop(frame)
+        if (value === true) {
+          frame.ip = this.#operand(instruction)
+        }
+        return
+      }
+      case "CALL":
+        this.#callFunction(frame, instruction)
+        return
+      case "CALL_BUILTIN":
+        this.#callBuiltin(frame, instruction)
+        return
+      case "RETURN":
+        this.#returnFromFrame(this.#pop(frame))
+        return
+    }
+  }
+
+  #executeBinary(frame: Frame, instruction: Instruction): void {
+    const right = this.#pop(frame)
+    const left = this.#pop(frame)
+
+    switch (instruction.op) {
+      case "ADD":
+        if (typeof left === "bigint" && typeof right === "bigint") {
+          this.#pushInt(frame, left + right, instruction.span)
+          return
+        }
+        if (typeof left === "number" && typeof right === "number") {
+          this.#push(frame, left + right)
+          return
+        }
+        if (typeof left === "string" && typeof right === "string") {
+          this.#push(frame, left + right)
+          return
+        }
+        throw new Error("内部错误：ADD 操作数类型不匹配")
+      case "SUB":
+        if (typeof left === "bigint" && typeof right === "bigint") {
+          this.#pushInt(frame, left - right, instruction.span)
+          return
+        }
+        if (typeof left === "number" && typeof right === "number") {
+          this.#push(frame, left - right)
+          return
+        }
+        throw new Error("内部错误：SUB 操作数类型不匹配")
+      case "MUL":
+        if (typeof left === "bigint" && typeof right === "bigint") {
+          this.#pushInt(frame, left * right, instruction.span)
+          return
+        }
+        if (typeof left === "number" && typeof right === "number") {
+          this.#push(frame, left * right)
+          return
+        }
+        throw new Error("内部错误：MUL 操作数类型不匹配")
+      case "DIV":
+        if (typeof left === "bigint" && typeof right === "bigint") {
+          if (right === 0n) {
+            this.#fail(
+              "E4001",
+              "整数除零",
+              instruction.span,
+              "除数不能为 0"
+            )
+          }
+          if (left === INT_MIN && right === -1n) {
+            this.#fail(
+              "E4004",
+              "整数溢出",
+              instruction.span,
+              "Int 范围为 -2^63 到 2^63 - 1"
+            )
+          }
+          this.#push(frame, left / right)
+          return
+        }
+        if (typeof left === "number" && typeof right === "number") {
+          this.#push(frame, left / right)
+          return
+        }
+        throw new Error("内部错误：DIV 操作数类型不匹配")
+      case "MOD":
+        if (typeof left === "bigint" && typeof right === "bigint") {
+          if (right === 0n) {
+            this.#fail(
+              "E4001",
+              "整数取模除零",
+              instruction.span,
+              "除数不能为 0"
+            )
+          }
+          this.#push(frame, left % right)
+          return
+        }
+        throw new Error("内部错误：MOD 操作数类型不匹配")
+      case "EQ":
+        this.#push(frame, left === right)
+        return
+      case "NEQ":
+        this.#push(frame, left !== right)
+        return
+      case "LT":
+      case "LE":
+      case "GT":
+      case "GE":
+        if (typeof left === "bigint" && typeof right === "bigint") {
+          if (instruction.op === "LT") {
+            this.#push(frame, left < right)
+          } else if (instruction.op === "LE") {
+            this.#push(frame, left <= right)
+          } else if (instruction.op === "GT") {
+            this.#push(frame, left > right)
+          } else {
+            this.#push(frame, left >= right)
+          }
+          return
+        }
+        if (typeof left === "number" && typeof right === "number") {
+          if (instruction.op === "LT") {
+            this.#push(frame, left < right)
+          } else if (instruction.op === "LE") {
+            this.#push(frame, left <= right)
+          } else if (instruction.op === "GT") {
+            this.#push(frame, left > right)
+          } else {
+            this.#push(frame, left >= right)
+          }
+          return
+        }
+        throw new Error("内部错误：比较操作数类型不匹配")
+    }
+  }
+
+  #callFunction(caller: Frame, instruction: Instruction): void {
+    const index = this.#operand(instruction)
+    const callee = this.#program.functions[index]
+
+    if (this.#frames.length - 1 >= MAX_CALL_DEPTH) {
+      this.#fail(
+        "E4002",
+        "函数调用深度超过上限 10000",
+        instruction.span,
+        "减少递归层数"
+      )
+    }
+
+    const args: RuntimeValue[] = new Array(callee.arity)
+    for (let argIndex = callee.arity - 1; argIndex >= 0; argIndex -= 1) {
+      args[argIndex] = this.#pop(caller)
+    }
+
+    const locals: SlotValue[] = new Array(callee.localCount).fill(
+      UNINITIALIZED
+    )
+    for (let argIndex = 0; argIndex < args.length; argIndex += 1) {
+      locals[argIndex] = args[argIndex]
+    }
+
+    this.#frames.push({
+      chunk: callee,
+      ip: 0,
+      locals,
+      stack: [],
+      callSiteSpan: instruction.span
+    })
+  }
+
+  #callBuiltin(frame: Frame, instruction: Instruction): void {
+    const builtin = this.#operand(instruction)
+
+    if (builtin === BUILTIN_PRINT) {
+      const value = this.#pop(frame)
+      this.#stdout += `${formatValue(value)}\n`
+      this.#push(frame, undefined)
+      return
+    }
+
+    if (builtin === BUILTIN_ASSERT) {
+      const condition = this.#pop(frame)
+      if (condition === false) {
+        this.#fail(
+          "E4003",
+          `assert 失败：${instruction.span.file}:${instruction.span.line}:${instruction.span.column}`,
+          instruction.span,
+          "检查断言条件"
+        )
+      }
+      this.#push(frame, undefined)
+      return
+    }
+
+    throw new Error(`内部错误：未知内置函数 ${builtin}`)
+  }
+
+  #returnFromFrame(value: RuntimeValue): void {
+    this.#frames.pop()
+    if (this.#frames.length === 0) {
+      return
+    }
+    const caller = this.#frames[this.#frames.length - 1]
+    this.#push(caller, value)
+  }
+
+  #pushInt(frame: Frame, value: bigint, span: Span): void {
+    if (value < INT_MIN || value > INT_MAX) {
+      this.#fail(
+        "E4004",
+        "整数溢出",
+        span,
+        "Int 范围为 -2^63 到 2^63 - 1"
+      )
+    }
+    this.#push(frame, value)
+  }
+
+  #push(frame: Frame, value: RuntimeValue): void {
+    frame.stack.push(value)
+  }
+
+  #pop(frame: Frame): RuntimeValue {
+    if (frame.stack.length === 0) {
+      throw new Error("内部错误：操作数栈为空")
+    }
+    return frame.stack.pop() as RuntimeValue
+  }
+
+  #peek(frame: Frame): RuntimeValue {
+    if (frame.stack.length === 0) {
+      throw new Error("内部错误：操作数栈为空")
+    }
+    return frame.stack[frame.stack.length - 1]
+  }
+
+  #operand(instruction: Instruction): number {
+    if (instruction.operand === undefined) {
+      throw new Error(
+        `内部错误：指令 ${instruction.op} 缺少 operand`
+      )
+    }
+    return instruction.operand
+  }
+
+  #buildStack(currentSpan: Span): StackFrame[] {
+    const stack: StackFrame[] = []
+    const currentFrame = this.#frames[this.#frames.length - 1]
+
+    if (currentFrame !== undefined) {
+      stack.push({
+        function: currentFrame.chunk.name,
+        file: currentSpan.file,
+        line: currentSpan.line,
+        column: currentSpan.column
+      })
+    }
+
+    for (
+      let index = this.#frames.length - 1;
+      index >= 1;
+      index -= 1
+    ) {
+      const frame = this.#frames[index]
+      const callSite = frame.callSiteSpan
+      if (callSite === null) {
+        continue
+      }
+      const caller = this.#frames[index - 1]
+      stack.push({
+        function: caller.chunk.name,
+        file: callSite.file,
+        line: callSite.line,
+        column: callSite.column
+      })
+    }
+
+    return stack
+  }
+
+  #fail(
+    code: string,
+    message: string,
+    span: Span,
+    hint?: string
+  ): never {
+    const diagnostic: Diagnostic = {
+      code,
+      severity: "error",
+      message,
+      file: span.file,
+      line: span.line,
+      column: span.column,
+      length: span.length,
+      stack: this.#buildStack(span)
+    }
+
+    if (hint !== undefined) {
+      diagnostic.hint = hint
+    }
+
+    throw new VmFailure(diagnostic)
+  }
+}
+
+export function execute(program: CompiledProgram): ExecutionResult {
+  return new VM(program).run()
+}
+
+export function executeTests(
+  program: CompiledProgram
+): TestExecutionResult {
+  return new VM(program).runTests()
+}

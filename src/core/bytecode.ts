@@ -1,0 +1,63 @@
+import type { Span } from "./span.ts"
+
+export type ConstantValue = bigint | number | string | boolean
+
+export type OpCode =
+  | "PUSH_CONST"
+  | "PUSH_VOID"
+  | "LOAD_LOCAL"
+  | "STORE_LOCAL"
+  | "LOAD_GLOBAL"
+  | "STORE_GLOBAL"
+  | "POP"
+  | "DUP"
+  | "ADD"
+  | "SUB"
+  | "MUL"
+  | "DIV"
+  | "MOD"
+  | "NEGATE"
+  | "NOT"
+  | "EQ"
+  | "NEQ"
+  | "LT"
+  | "LE"
+  | "GT"
+  | "GE"
+  | "JUMP"
+  | "JUMP_IF_FALSE"
+  | "JUMP_IF_TRUE"
+  | "CALL"
+  | "CALL_BUILTIN"
+  | "RETURN"
+
+export interface Instruction {
+  op: OpCode
+  operand?: number
+  span: Span
+}
+
+export interface FunctionChunk {
+  name: string
+  arity: number
+  localCount: number
+  code: Instruction[]
+  span: Span
+}
+
+export interface TestChunk {
+  name: string
+  chunk: FunctionChunk
+  span: Span
+}
+
+export interface CompiledProgram {
+  main: FunctionChunk
+  functions: FunctionChunk[]
+  tests: TestChunk[]
+  constants: ConstantValue[]
+  globalCount: number
+}
+
+export const BUILTIN_PRINT = 0
+export const BUILTIN_ASSERT = 1

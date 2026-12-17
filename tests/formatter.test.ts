@@ -1,0 +1,377 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { formatSource } from "../src/core/formatter.ts"
+
+function format(source: string) {
+  return formatSource(source, "test.wling")
+}
+
+test("格式化基本语法、空格与顶层空行", () => {
+  const source =
+    "fn add(a:Int,b:Int)->Int{\n" +
+    "if(a<1){return a+1}else{return a-1}\n" +
+    "}\n" +
+    "let x:Int=add(1,2);\n" +
+    "print ( x )\n"
+
+  const result = format(source)
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "fn add(a: Int, b: Int) -> Int {\n" +
+      "    if a < 1 {\n" +
+      "        return a + 1\n" +
+      "    } else {\n" +
+      "        return a - 1\n" +
+      "    }\n" +
+      "}\n" +
+      "\n" +
+      "let x: Int = add(1, 2)\n" +
+      "\n" +
+      "print(x)\n"
+  )
+  assert.equal(result.changed, true)
+})
+
+test("格式化一元运算符与括号间距", () => {
+  const source =
+    "let a=-1\n" +
+    "let b=not(true)\n" +
+    "let c=1- -2\n" +
+    "let d=-(a)\n" +
+    "let e=1+2*3\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "let a = -1\n" +
+      "\n" +
+      "let b = not (true)\n" +
+      "\n" +
+      "let c = 1 - -2\n" +
+      "\n" +
+      "let d = -(a)\n" +
+      "\n" +
+      "let e = 1 + 2 * 3\n"
+  )
+})
+
+test("只删除条件和 return 的最外层冗余括号", () => {
+  const source =
+    "fn f(a: Bool, b: Bool) -> Bool {\n" +
+    "    if ((a)) { return (a) }\n" +
+    "    while ((a)) { return (b) }\n" +
+    "    return ((a) and (b))\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "fn f(a: Bool, b: Bool) -> Bool {\n" +
+      "    if a {\n" +
+      "        return a\n" +
+      "    }\n" +
+      "    while a {\n" +
+      "        return b\n" +
+      "    }\n" +
+      "    return (a) and (b)\n" +
+      "}\n"
+  )
+})
+
+test("if/while 非外层括号与 return 子表达式括号保留", () => {
+  const source =
+    "fn f(a: Bool, b: Bool) -> Void {\n" +
+    "    if (a) and b { print(1) }\n" +
+    "    while (a) or b { print(2) }\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "fn f(a: Bool, b: Bool) -> Void {\n" +
+      "    if (a) and b {\n" +
+      "        print(1)\n" +
+      "    }\n" +
+      "    while (a) or b {\n" +
+      "        print(2)\n" +
+      "    }\n" +
+      "}\n"
+  )
+})
+
+test("else { if } 归一为 else if", () => {
+  const source =
+    "fn f(x: Int) -> Int {\n" +
+    "    if x == 0 {\n" +
+    "        return 0\n" +
+    "    } else {\n" +
+    "        if x == 1 {\n" +
+    "            return 1\n" +
+    "        } else {\n" +
+    "            if x == 2 { return 2 } else { return 3 }\n" +
+    "        }\n" +
+    "    }\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "fn f(x: Int) -> Int {\n" +
+      "    if x == 0 {\n" +
+      "        return 0\n" +
+      "    } else if x == 1 {\n" +
+      "        return 1\n" +
+      "    } else if x == 2 {\n" +
+      "        return 2\n" +
+      "    } else {\n" +
+      "        return 3\n" +
+      "    }\n" +
+      "}\n"
+  )
+})
+
+test("else { if } 归一保留块内注释", () => {
+  const source =
+    "fn f(x: Int) -> Int {\n" +
+    "    if x == 0 {\n" +
+    "        return 0\n" +
+    "    } else {\n" +
+    "        // comment\n" +
+    "        if x == 1 {\n" +
+    "            return 1\n" +
+    "        }\n" +
+    "    }\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "fn f(x: Int) -> Int {\n" +
+      "    if x == 0 {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "    // comment\n" +
+      "    else if x == 1 {\n" +
+      "        return 1\n" +
+      "    }\n" +
+      "}\n"
+  )
+})
+
+test("注释保留、行尾注释与块注释缩进", () => {
+  const source =
+    "// header\n" +
+    "let x=1 // trailing\n" +
+    "/* standalone */\n" +
+    "fn f() -> Void { // after brace\n" +
+    "// inside\n" +
+    "let y=2 /* inline */ + 3\n" +
+    "/* block\n" +
+    "   comment */\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "// header\n" +
+      "\n" +
+      "let x = 1 // trailing\n" +
+      "\n" +
+      "/* standalone */\n" +
+      "\n" +
+      "fn f() -> Void { // after brace\n" +
+      "    // inside\n" +
+      "    let y = 2 /* inline */ + 3\n" +
+      "    /* block\n" +
+      "    comment */\n" +
+      "}\n"
+  )
+})
+
+test("顶层项之间一个空行、块内不保留空行", () => {
+  const source =
+    "let x=1\n" +
+    "\n" +
+    "\n" +
+    "let y=2\n" +
+    "fn f() -> Void {\n" +
+    "\n" +
+    "let z=3\n" +
+    "\n" +
+    "\n" +
+    "print(z)\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "let x = 1\n" +
+      "\n" +
+      "let y = 2\n" +
+      "\n" +
+      "fn f() -> Void {\n" +
+      "    let z = 3\n" +
+      "    print(z)\n" +
+      "}\n"
+  )
+})
+
+test("空文件、空白文件、纯注释与空语句", () => {
+  const empty = format("")
+  assert.equal(empty.text, "")
+  assert.equal(empty.changed, false)
+
+  const whitespace = format(" \t\n\r\n")
+  assert.equal(whitespace.text, "")
+  assert.equal(whitespace.changed, true)
+
+  const comments = format("// a\r\n// b\r\n")
+  assert.equal(comments.text, "// a\n// b\n")
+  assert.equal(comments.changed, true)
+
+  const semicolons = format("; ;\n")
+  assert.equal(semicolons.text, "")
+  assert.equal(semicolons.changed, true)
+})
+
+test("CRLF 与 BOM 归一为 LF 无 BOM", () => {
+  const result = format("\uFEFFlet x=1\r\n")
+
+  assert.equal(result.ok, true)
+  assert.equal(result.text, "let x = 1\n")
+  assert.equal(result.changed, true)
+})
+
+test("字符串与数字字面量保持原文", () => {
+  const source =
+    "let s=\"a\\n\"\n" +
+    "let n=1.50\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "let s = \"a\\n\"\n" +
+      "\n" +
+      "let n = 1.50\n"
+  )
+})
+
+test("带行注释的括号不删除，避免改变 return 语义", () => {
+  const source =
+    "fn f(a: Bool) -> Bool {\n" +
+    "    return ( // keep\n" +
+    "        a\n" +
+    "    )\n" +
+    "}\n"
+
+  const result = format(source)
+
+  assert.equal(
+    result.text,
+    "fn f(a: Bool) -> Bool {\n" +
+      "    return ( // keep\n" +
+      "    a)\n" +
+      "}\n"
+  )
+})
+
+test("带内联块注释的括号可安全删除", () => {
+  const result = format(
+    "fn f(a: Bool) -> Bool {\n" +
+      "    return (/* keep */ a)\n" +
+      "}\n"
+  )
+
+  assert.equal(
+    result.text,
+    "fn f(a: Bool) -> Bool {\n" +
+      "    return /* keep */ a\n" +
+      "}\n"
+  )
+})
+
+test("空块格式与 else 前注释保留", () => {
+  const emptyBlock = format("test \"a\"{}")
+  assert.equal(emptyBlock.text, "test \"a\" {\n}\n")
+
+  const elseComment = format(
+    "if true {\n" +
+      "    print(1)\n" +
+      "} // then\n" +
+      "else {\n" +
+      "    print(2)\n" +
+      "}\n"
+  )
+  assert.equal(
+    elseComment.text,
+    "if true {\n" +
+      "    print(1)\n" +
+      "} // then\n" +
+      "else {\n" +
+      "    print(2)\n" +
+      "}\n"
+  )
+})
+
+test("格式化结果幂等", () => {
+  const source =
+    "// header\n" +
+    "fn f(a:Int)->Int{\n" +
+    "if(a>0){return a}else{return -a}\n" +
+    "}\n" +
+    "let value=f(1)\n"
+
+  const first = format(source)
+  assert.equal(first.ok, true)
+
+  const second = format(first.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, first.text)
+  assert.equal(second.changed, false)
+})
+
+test("语法错误拒绝格式化", () => {
+  const result = formatSource(
+    "let x = 1 let y = 2\n",
+    "bad.wling"
+  )
+
+  assert.equal(result.ok, false)
+  assert.equal(result.text, "")
+  assert.equal(result.changed, false)
+  assert.ok(
+    result.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2003"
+    )
+  )
+})
+
+test("类型错误与 warning 不阻止格式化", () => {
+  const warning = format("let myVar=1\n")
+  assert.equal(warning.ok, true)
+  assert.equal(warning.text, "let myVar = 1\n")
+  assert.ok(
+    warning.diagnostics.some(
+      (diagnostic) => diagnostic.code === "W1002"
+    )
+  )
+
+  const typeError = format("let x:Int=\"a\"\n")
+  assert.equal(typeError.ok, true)
+  assert.equal(typeError.text, "let x: Int = \"a\"\n")
+  assert.ok(
+    typeError.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E3001"
+    )
+  )
+})
