@@ -1,0 +1,272 @@
+# Do
+
+Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显式语义、确定性执行、结构化诊断和内建测试，核心使用 TypeScript 实现，零 npm 依赖，可直接由 Node.js 24 原生运行。
+
+当前版本：`0.6.0`
+
+## 当前能力
+
+- 静态类型与显式转换规则：没有隐式类型转换，也没有 truthiness
+- 变量、函数、`if` / `else`、`while`
+- 动态列表 `[T]`：列表字面量、嵌套列表、索引读写、引用语义
+- 列表内置函数：`len`、`push`、`pop`、`range`
+- 循环控制：`for item in xs`、`break`、`continue`
+- `test` 块与 `do test`
+- 结构化诊断、JSON 输出和 `--deny-warnings`
+- 字节码编译器与栈式 VM
+- `do fmt` 格式化器
+- 文档代码块一致性测试
+
+完整语言规则见 [docs/spec.md](docs/spec.md)，适合直接喂给模型的单页语言卡见 [docs/llms.txt](docs/llms.txt)。
+
+## 环境要求
+
+- Node.js `24` 或更高版本
+- 不需要安装运行时依赖
+- 可选：使用 `npm link` 注册全局 `do` 命令
+
+## 快速开始
+
+```powershell
+git clone https://github.com/FromZero2One/Dolang.git
+cd Dolang
+
+node src/cli/main.ts --version
+node src/cli/main.ts run examples/fib.do
+```
+
+预期输出：
+
+```text
+do 0.6.0
+55
+```
+
+### 注册全局命令
+
+```powershell
+npm link
+do --version
+```
+
+`do` 在部分 shell 中是保留字：
+
+- PowerShell 使用 `& do ...`
+- bash 可使用 `command do ...` 或完整路径
+- 也可以始终使用 `node src/cli/main.ts ...`，不依赖全局命令
+
+## 命令行操作手册
+
+```text
+do check <file> [--json] [--deny-warnings]
+do run <file> [--json] [--deny-warnings]
+do test <file> [--json] [--deny-warnings]
+do parse <file> [--json] [--types]
+do fmt <file> [--check]
+do fmt --check <file>
+do --help
+do --version
+```
+
+### 常用命令
+
+```powershell
+# 只做语法和类型检查
+node src/cli/main.ts check examples/loops.do
+
+# 执行顶层语句，跳过 test 块
+node src/cli/main.ts run examples/fib.do
+
+# 执行顶层语句和所有 test 块
+node src/cli/main.ts test examples/bubble_sort.do
+
+# 输出带类型标注的 AST
+node src/cli/main.ts parse --types examples/loops.do
+
+# 检查格式，不修改文件
+node src/cli/main.ts fmt --check examples/loops.do
+
+# 原地格式化文件
+node src/cli/main.ts fmt examples/loops.do
+```
+
+退出码：
+
+- `0`：成功
+- `1`：存在 error 级诊断、测试失败或 `fmt --check` 发现需要格式化
+- `2`：用法错误或文件读取失败
+
+`--json` 只改变诊断输出格式，不改变程序输出或测试结果。`--deny-warnings` 会把 warning 升级为 error。
+
+## 语言速查
+
+### 变量与类型
+
+```do
+let name = "Do"
+var count: Int = 0
+let numbers: [Int] = [1, 2, 3]
+```
+
+内置类型：
+
+- `Int`：64 位有符号整数
+- `Float`：IEEE 754 双精度浮点数
+- `String`：字符串
+- `Bool`：布尔值
+- `Void`：无返回值
+- `[T]`：动态列表，可嵌套，例如 `[[Int]]`
+
+`let` 不可重新绑定，`var` 可重新绑定。列表是引用值：`let` 只冻结变量绑定，不冻结列表内容。
+
+### 函数
+
+```do
+fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+print(add(1, 2))
+```
+
+函数只能声明在顶层，参数和返回类型必须显式书写。
+
+### 控制流
+
+```do
+if condition {
+    print("yes")
+} else {
+    print("no")
+}
+
+while condition {
+    break
+}
+
+for item in numbers {
+    if item == 2 {
+        continue
+    }
+    print(item)
+}
+```
+
+`break` 和 `continue` 只作用于最内层 `while` / `for` 循环。
+
+### 列表与索引
+
+```do
+let numbers: [Int] = [3, 1, 2]
+let first = numbers[0]
+
+numbers[0] = 9
+push(numbers, 4)
+let last = pop(numbers)
+let count = len(numbers)
+let indexes = range(3)
+
+print(first)
+print(last)
+print(count)
+print(indexes)
+```
+
+列表索引从 `0` 开始。越界或负索引报 `E4006`，空列表执行 `pop` 报 `E4007`。
+
+`for item in numbers` 在遍历开始时对列表做浅快照：循环内对原列表的 `push` / `pop` 不影响本次遍历，但嵌套列表元素仍共享引用。
+
+### 内置函数
+
+| 名称 | 签名 | 说明 |
+| --- | --- | --- |
+| `print` | `(value: 任意非 Void 类型) -> Void` | 输出值并换行 |
+| `assert` | `(condition: Bool) -> Void` | 条件为假时报告 `E4003` |
+| `len` | `(list: [T]) -> Int` | 返回列表长度 |
+| `push` | `(list: [T], value: T) -> Void` | 在列表末尾追加元素 |
+| `pop` | `(list: [T]) -> T` | 移除并返回末尾元素 |
+| `range` | `(n: Int) -> [Int]` | 返回 `[0, 1, ..., n - 1]` |
+
+### 测试
+
+```do
+fn square(n: Int) -> Int {
+    return n * n
+}
+
+test "square" {
+    assert(square(3) == 9)
+}
+```
+
+运行测试：
+
+```powershell
+node src/cli/main.ts test examples/tests.do
+```
+
+## 示例手册
+
+所有示例位于 `examples/` 目录：
+
+| 示例 | 命令 | 预期结果 |
+| --- | --- | --- |
+| [fib.do](examples/fib.do) | `node src/cli/main.ts run examples/fib.do` | `55` |
+| [loops.do](examples/loops.do) | `node src/cli/main.ts run examples/loops.do` | `4` |
+| [bubble_sort.do](examples/bubble_sort.do) | `node src/cli/main.ts run examples/bubble_sort.do` | `[1, 2, 3, 4, 5]` |
+| [bubble_sort.do](examples/bubble_sort.do) | `node src/cli/main.ts test examples/bubble_sort.do` | `PASS bubble sort`、`1 passed, 0 failed` |
+| [control_flow.do](examples/control_flow.do) | `node src/cli/main.ts run examples/control_flow.do` | `15` |
+| [tests.do](examples/tests.do) | `node src/cli/main.ts test examples/tests.do` | `PASS first`、`PASS second`、`2 passed, 0 failed` |
+
+`run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
+
+## 项目结构
+
+```text
+src/
+  core/      词法、语法、类型检查、字节码编译器、VM、格式化器
+  cli/       命令行参数、文件读写、AST 输出与 CLI 入口
+tests/       单元测试、CLI 测试与文档一致性测试
+docs/
+  spec.md    完整语言规范
+  llms.txt   单页语言卡
+examples/    Do 示例程序
+```
+
+`src/core/` 不依赖 Node.js API；`src/cli/` 是 Node.js 适配层。
+
+## 开发与测试
+
+```powershell
+node --test
+```
+
+或使用 npm 脚本：
+
+```powershell
+npm test
+```
+
+测试包含：
+
+- 词法、语法、类型检查、编译器和 VM 测试
+- CLI、格式化器、文件读写测试
+- `docs/spec.md` 与 `docs/llms.txt` 中 `do` 代码块的一致性测试
+- `examples/` 目录示例的运行与格式化检查
+
+## 当前范围与限制
+
+当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`。
+
+当前不包含：
+
+- 固定长度数组与切片
+- 映射、结构体、枚举
+- 泛型与用户自定义类型
+- 列表 `==` / `!=`
+- 列表推导式
+- 字符串索引与字符串插值
+- 模块、多文件、文件/网络/环境变量访问
+- JIT 与原生编译后端
+
+`switch`、`match`、`null`、`const`、`import` 目前是预留关键字，使用时报 `E2002`。
