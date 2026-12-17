@@ -3,7 +3,7 @@ import test from "node:test"
 import { formatSource } from "../src/core/formatter.ts"
 
 function format(source: string) {
-  return formatSource(source, "test.wling")
+  return formatSource(source, "test.do")
 }
 
 test("格式化基本语法、空格与顶层空行", () => {
@@ -343,7 +343,7 @@ test("格式化结果幂等", () => {
 test("语法错误拒绝格式化", () => {
   const result = formatSource(
     "let x = 1 let y = 2\n",
-    "bad.wling"
+    "bad.do"
   )
 
   assert.equal(result.ok, false)
@@ -374,4 +374,31 @@ test("类型错误与 warning 不阻止格式化", () => {
       (diagnostic) => diagnostic.code === "E3001"
     )
   )
+})
+
+test("格式化列表类型、字面量、索引与索引赋值", () => {
+  const result = format(
+    "let xs:[Int]=[\n1,\n2,\n3\n]\n" +
+      "xs [ 0 ]=2\n" +
+      "let nested:[[Int]]=[[],[1]]\n" +
+      "print ( xs [ 0 ] )\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "let xs: [Int] = [1, 2, 3]\n" +
+      "\n" +
+      "xs[0] = 2\n" +
+      "\n" +
+      "let nested: [[Int]] = [[], [1]]\n" +
+      "\n" +
+      "print(xs[0])\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
 })

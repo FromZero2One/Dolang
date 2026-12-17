@@ -11,7 +11,7 @@ import type {
 } from "../src/core/ast.ts"
 
 function checkSource(source: string) {
-  const parsed = parse(source, "test.wling")
+  const parsed = parse(source, "test.do")
   const parseErrors = parsed.diagnostics.filter(
     (diagnostic) => diagnostic.severity === "error"
   )
@@ -425,4 +425,127 @@ test("警告严重级别与函数名调用规则", () => {
     codes("fn f() -> Int { return 1 }\nf = 1"),
     ["E3004"]
   )
+})
+
+test("列表类型推断与嵌套列表", () => {
+  const inferred = checkSource("let xs = [1, 2, 3]")
+  const inferredDecl = inferred.program.statements[0] as VarDecl
+  assert.equal(inferred.diagnostics.length, 0)
+  assert.equal(inferredDecl.type, "[Int]")
+  assert.equal(inferredDecl.initializer.type, "[Int]")
+
+  const floats = checkSource("let xs = [1.0, 2.0]")
+  assert.equal((floats.program.statements[0] as VarDecl).type, "[Float]")
+
+  const nested = checkSource(
+    "let xs: [[Int]] = [[], [1]]\nlet ys = [[1], []]"
+  )
+  assert.equal(nested.diagnostics.length, 0)
+  assert.equal((nested.program.statements[0] as VarDecl).type, "[[Int]]")
+  assert.equal((nested.program.statements[1] as VarDecl).type, "[[Int]]")
+
+  assert.deepEqual(codes("let xs = [1, 2.0]"), ["E3001"])
+  assert.deepEqual(codes("let xs = [[], [1]]"), ["E3016"])
+})
+
+test("空列表从标注、赋值、返回和调用上下文推断", () => {
+  assert.equal(codes("let xs: [Int] = []").length, 0)
+  assert.equal(
+    codes("var xs: [Int] = []\nxs = []").length,
+    0
+  )
+  assert.equal(
+    codes("fn f() -> [Int] { return [] }\nlet xs = f()").length,
+    0
+  )
+  assert.equal(
+    codes("fn f(xs: [Int]) -> Void {}\nf([])").length,
+    0
+  )
+  assert.equal(
+    codes(
+      "let xs: [[Int]] = []\npush(xs, [])\nxs[0] = []"
+    ).length,
+    0
+  )
+
+  assert.deepEqual(codes("let xs = []"), ["E3016"])
+  assert.deepEqual(codes("let xs: [Int] = []\npush(xs, [])"), [
+    "E3016"
+  ])
+  assert.deepEqual(codes("let xs = [1]\nxs[0] = []"), ["E3016"])
+})
+
+test("Void 不能作为列表元素", () => {
+  assert.deepEqual(codes("let xs: [Void] = []"), ["E3010"])
+  assert.deepEqual(codes("let xs: [[Void]] = [[]]"), ["E3010"])
+  assert.deepEqual(
+    codes("fn f(xs: [Void]) -> Void {}"),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes("fn f(xs: [Void]) -> Void {}\nf([])"),
+    ["E3010"]
+  )
+  assert.deepEqual(codes("fn f() -> [Void] {}"), ["E3010"])
+  assert.deepEqual(
+    codes("fn f() -> [Void] { return [] }"),
+    ["E3010"]
+  )
+  assert.deepEqual(codes("let xs = [print(1)]"), ["E3010"])
+})
+
+test("列表索引读写与不可变绑定规则", () => {
+  assert.equal(codes("let xs = [1]\nlet x = xs[0]").length, 0)
+  assert.equal(codes("let xs = [1]\nxs[0] = 2").length, 0)
+  assert.equal(
+    codes("let xs = [[1]]\nxs[0] = []").length,
+    0
+  )
+
+  assert.deepEqual(codes("let xs = [1]\nxs = [2]"), ["E3004"])
+  assert.deepEqual(codes("let xs = [1]\nxs[0] = \"a\""), ["E3001"])
+  assert.deepEqual(codes("let xs = [1]\nlet x = xs[\"a\"]"), [
+    "E3001"
+  ])
+  assert.deepEqual(codes("let x = 1\nlet y = x[0]"), ["E3008"])
+  assert.deepEqual(codes("let xs = [1]\nxs[0] = print(1)"), [
+    "E3010"
+  ])
+})
+
+test("列表禁止直接相等比较", () => {
+  assert.deepEqual(codes("let xs = [1]\nlet same = xs == xs"), [
+    "E3008"
+  ])
+  assert.deepEqual(codes("let xs = [1]\nlet same = xs != xs"), [
+    "E3008"
+  ])
+})
+
+test("列表内建函数与保留名", () => {
+  const valid = checkSource(
+    "let xs: [Int] = [1]\n" +
+      "let n = len(xs)\n" +
+      "push(xs, 2)\n" +
+      "let last = pop(xs)\n" +
+      "let nums = range(3)\n" +
+      "let nested: [[Int]] = [[1]]\n" +
+      "let inner = pop(nested)"
+  )
+  assert.equal(valid.diagnostics.length, 0)
+  assert.equal((valid.program.statements[1] as VarDecl).type, "Int")
+  assert.equal((valid.program.statements[3] as VarDecl).type, "Int")
+  assert.equal((valid.program.statements[4] as VarDecl).type, "[Int]")
+  assert.equal((valid.program.statements[6] as VarDecl).type, "[Int]")
+
+  assert.deepEqual(codes("len(\"x\")"), ["E3005"])
+  assert.deepEqual(codes("push(1, 2)"), ["E3005"])
+  assert.deepEqual(codes("push([1], \"x\")"), ["E3005"])
+  assert.deepEqual(codes("pop(1)"), ["E3005"])
+  assert.deepEqual(codes("range(\"x\")"), ["E3005"])
+
+  assert.deepEqual(codes("let len = 1"), ["E3013"])
+  assert.deepEqual(codes("fn push() -> Void {}"), ["E3013"])
+  assert.deepEqual(codes("let range = 1"), ["E3013"])
 })

@@ -10,6 +10,9 @@ import type {
   FnDecl,
   Ident,
   IfStmt,
+  IndexAssignStmt,
+  IndexExpr,
+  ListLiteral,
   Param,
   Program,
   ReturnStmt,
@@ -20,7 +23,18 @@ import type {
   WhileStmt
 } from "./ast.ts"
 import type { Span } from "./span.ts"
-import { ERROR_TYPE, isNumericType, isPrimitiveType } from "./types.ts"
+import {
+  containsErrorType,
+  containsVoidType,
+  ERROR_TYPE,
+  formatType,
+  isListType,
+  isNumericType,
+  isPrimitiveType,
+  listType,
+  parseTypeText,
+  typesEqual
+} from "./types.ts"
 import type { Type } from "./types.ts"
 
 export interface CheckResult {
@@ -31,6 +45,10 @@ export interface CheckResult {
 const RESERVED_NAMES = new Set([
   "print",
   "assert",
+  "len",
+  "push",
+  "pop",
+  "range",
   "Int",
   "Float",
   "String",
@@ -38,7 +56,14 @@ const RESERVED_NAMES = new Set([
   "Void"
 ])
 
-const BUILTIN_FUNCTIONS = new Set(["print", "assert"])
+const BUILTIN_FUNCTIONS = new Set([
+  "print",
+  "assert",
+  "len",
+  "push",
+  "pop",
+  "range"
+])
 
 const SNAKE_CASE = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/
 
@@ -55,6 +80,7 @@ interface FunctionSymbol {
   params: Type[]
   returnType: Type
   span: Span
+  invalidVoidReturnType?: Type
 }
 
 class Scope {
@@ -166,9 +192,14 @@ class Checker {
       this.#functions.set(name, {
         name,
         params: statement.params.map((param) =>
-          this.#typeFromName(param.typeAnnotation)
+          this.#signatureParamType(
+            this.#typeFromName(param.typeAnnotation)
+          )
         ),
-        returnType: this.#typeFromName(statement.returnType),
+        returnType: this.#sanitizeType(
+          this.#typeFromName(statement.returnType),
+          true
+        ),
         span: statement.name.span
       })
     }
@@ -227,6 +258,9 @@ class Checker {
         return
       case "AssignStmt":
         this.#checkAssignStmt(statement, scope)
+        return
+      case "IndexAssignStmt":
+        this.#checkIndexAssignStmt(statement, scope)
         return
       case "ExprStmt":
         this.#checkExpression(statement.expression, scope)
@@ -287,27 +321,53 @@ class Checker {
       )
     }
 
-    const initializerType = this.#checkExpression(
-      decl.initializer,
-      scope
-    )
-    const declaredType =
+    const declaredRaw =
       decl.typeAnnotation === undefined
         ? undefined
         : this.#typeFromName(decl.typeAnnotation)
+    let invalidVoidType = false
 
-    let variableType: Type
-
-    if (declaredType === ERROR_TYPE) {
-      variableType =
-        initializerType === "Void" ? ERROR_TYPE : initializerType
-    } else if (declaredType === "Void") {
+    if (declaredRaw === "Void") {
       this.#report(
         "E3010",
         "变量不能声明为 Void",
         decl.name.span
       )
+      invalidVoidType = true
+    } else if (
+      declaredRaw !== undefined &&
+      containsVoidType(declaredRaw)
+    ) {
+      this.#report(
+        "E3010",
+        "Void 不能作为列表元素",
+        decl.name.span
+      )
+      invalidVoidType = true
+    }
+
+    const expectedType =
+      invalidVoidType
+        ? declaredRaw !== undefined && isListType(declaredRaw)
+          ? this.#replaceVoidWithError(declaredRaw)
+          : listType(ERROR_TYPE)
+        : declaredRaw
+    const initializerType = this.#checkExpression(
+      decl.initializer,
+      scope,
+      expectedType
+    )
+    const declaredType = invalidVoidType
+      ? ERROR_TYPE
+      : declaredRaw
+
+    let variableType: Type
+
+    if (invalidVoidType) {
       variableType = ERROR_TYPE
+    } else if (declaredType === ERROR_TYPE) {
+      variableType =
+        initializerType === "Void" ? ERROR_TYPE : initializerType
     } else if (declaredType !== undefined) {
       if (initializerType === "Void") {
         this.#report(
@@ -318,15 +378,15 @@ class Checker {
         variableType = declaredType
       } else if (
         initializerType !== ERROR_TYPE &&
-        initializerType !== declaredType
+        !typesEqual(initializerType, declaredType)
       ) {
         this.#report(
           "E3001",
-          `类型不匹配：期望 ${declaredType}，实际得到 ${initializerType}`,
+          `类型不匹配：期望 ${formatType(declaredType)}，实际得到 ${formatType(initializerType)}`,
           decl.initializer.span,
           "检查变量类型标注或初始值",
-          declaredType,
-          initializerType
+          formatType(declaredType),
+          formatType(initializerType)
         )
         variableType = declaredType
       } else {
@@ -370,13 +430,36 @@ class Checker {
       this.#checkName(name, fn.name.span)
     }
 
+    const rawReturnType = this.#typeFromName(fn.returnType)
+    let returnType = this.#sanitizeType(rawReturnType, true)
+
+    const invalidVoidReturn =
+      rawReturnType !== "Void" &&
+      rawReturnType !== ERROR_TYPE &&
+      containsVoidType(rawReturnType)
+
+    if (invalidVoidReturn) {
+      this.#report(
+        "E3010",
+        "Void 不能作为列表元素",
+        fn.name.span
+      )
+      returnType = ERROR_TYPE
+    }
+
     const functionSymbol: FunctionSymbol = {
       name,
       params: fn.params.map((param) =>
-        this.#typeFromName(param.typeAnnotation)
+        this.#signatureParamType(
+          this.#typeFromName(param.typeAnnotation)
+        )
       ),
-      returnType: this.#typeFromName(fn.returnType),
+      returnType,
       span: fn.name.span
+    }
+    if (invalidVoidReturn) {
+      functionSymbol.invalidVoidReturnType =
+        this.#replaceVoidWithError(rawReturnType)
     }
 
     const previousFunction = this.#currentFunction
@@ -456,13 +539,21 @@ class Checker {
       )
     }
 
-    const paramType = this.#typeFromName(param.typeAnnotation)
+    let paramType = this.#typeFromName(param.typeAnnotation)
     if (paramType === "Void") {
       this.#report(
         "E3010",
         "参数不能声明为 Void",
         param.name.span
       )
+      paramType = ERROR_TYPE
+    } else if (containsVoidType(paramType)) {
+      this.#report(
+        "E3010",
+        "Void 不能作为列表元素",
+        param.name.span
+      )
+      paramType = ERROR_TYPE
     }
     this.#setType(param, paramType)
     this.#setType(param.name, paramType)
@@ -470,7 +561,7 @@ class Checker {
     if (!reserved && !duplicate) {
       functionScope.declare({
         name,
-        type: paramType === "Void" ? ERROR_TYPE : paramType,
+        type: paramType,
         mutable: false,
         kind: "parameter",
         span: param.name.span
@@ -525,7 +616,7 @@ class Checker {
   }
 
   #checkCondition(expr: Expression, scope: Scope): void {
-    const type = this.#checkExpression(expr, scope)
+    const type = this.#checkExpression(expr, scope, "Bool")
     if (type === ERROR_TYPE) {
       return
     }
@@ -542,14 +633,14 @@ class Checker {
       return
     }
 
-    if (type !== "Bool") {
+    if (!typesEqual(type, "Bool")) {
       this.#report(
         "E3007",
-        `条件必须为 Bool，实际得到 ${type}`,
+        `条件必须为 Bool，实际得到 ${formatType(type)}`,
         expr.span,
         "if/while 条件必须为 Bool",
         "Bool",
-        type
+        formatType(type)
       )
     }
   }
@@ -572,7 +663,11 @@ class Checker {
 
     if (fn.returnType === ERROR_TYPE) {
       if (stmt.value !== undefined) {
-        this.#checkExpression(stmt.value, scope)
+        this.#checkExpression(
+          stmt.value,
+          scope,
+          fn.invalidVoidReturnType
+        )
       }
       return
     }
@@ -599,7 +694,11 @@ class Checker {
       return
     }
 
-    const valueType = this.#checkExpression(stmt.value, scope)
+    const valueType = this.#checkExpression(
+      stmt.value,
+      scope,
+      fn.returnType
+    )
     if (valueType === ERROR_TYPE) {
       return
     }
@@ -613,14 +712,14 @@ class Checker {
       return
     }
 
-    if (valueType !== fn.returnType) {
+    if (!typesEqual(valueType, fn.returnType)) {
       this.#report(
         "E3001",
-        `类型不匹配：期望 ${fn.returnType}，实际得到 ${valueType}`,
+        `类型不匹配：期望 ${formatType(fn.returnType)}，实际得到 ${formatType(valueType)}`,
         stmt.value.span,
         "检查返回值类型",
-        fn.returnType,
-        valueType
+        formatType(fn.returnType),
+        formatType(valueType)
       )
     }
   }
@@ -669,7 +768,11 @@ class Checker {
       )
     }
 
-    const valueType = this.#checkExpression(stmt.value, scope)
+    const valueType = this.#checkExpression(
+      stmt.value,
+      scope,
+      symbol.type
+    )
     if (valueType === ERROR_TYPE || symbol.type === ERROR_TYPE) {
       return
     }
@@ -683,19 +786,129 @@ class Checker {
       return
     }
 
-    if (valueType !== symbol.type) {
+    if (!typesEqual(valueType, symbol.type)) {
       this.#report(
         "E3001",
-        `类型不匹配：期望 ${symbol.type}，实际得到 ${valueType}`,
+        `类型不匹配：期望 ${formatType(symbol.type)}，实际得到 ${formatType(valueType)}`,
         stmt.value.span,
         "检查赋值类型",
-        symbol.type,
-        valueType
+        formatType(symbol.type),
+        formatType(valueType)
       )
     }
   }
 
-  #checkExpression(expr: Expression, scope: Scope): Type {
+  #checkIndexAssignStmt(
+    stmt: IndexAssignStmt,
+    scope: Scope
+  ): void {
+    const name = stmt.name.name
+
+    if (isPrimitiveType(name)) {
+      this.#report(
+        "E3002",
+        `类型名不能作为值使用：${name}`,
+        stmt.name.span
+      )
+      this.#checkExpression(stmt.index, scope, "Int")
+      this.#checkExpression(stmt.value, scope)
+      return
+    }
+
+    const symbol = scope.lookupVariable(name)
+    if (symbol === undefined) {
+      if (this.#functions.has(name) || BUILTIN_FUNCTIONS.has(name)) {
+        this.#report(
+          "E3004",
+          `不能给函数名赋值：${name}`,
+          stmt.name.span
+        )
+      } else {
+        this.#report(
+          "E3002",
+          `未定义标识符：${name}`,
+          stmt.name.span,
+          "检查拼写或先声明该名称"
+        )
+      }
+      this.#checkExpression(stmt.index, scope, "Int")
+      this.#checkExpression(stmt.value, scope)
+      return
+    }
+
+    this.#setType(stmt.name, symbol.type)
+    const indexType = this.#checkExpression(
+      stmt.index,
+      scope,
+      "Int"
+    )
+    this.#checkIndexType(stmt.index, indexType)
+
+    if (symbol.type === ERROR_TYPE) {
+      this.#checkExpression(stmt.value, scope)
+      return
+    }
+
+    if (symbol.type === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能使用索引",
+        stmt.name.span
+      )
+      this.#checkExpression(stmt.value, scope)
+      return
+    }
+
+    if (!isListType(symbol.type)) {
+      this.#report(
+        "E3008",
+        `运算符 [] 不支持 ${formatType(symbol.type)} 类型`,
+        stmt.name.span,
+        "索引赋值左侧必须是列表变量",
+        undefined,
+        formatType(symbol.type)
+      )
+      this.#checkExpression(stmt.value, scope)
+      return
+    }
+
+    const elementType = symbol.type.args[0]
+    const valueType = this.#checkExpression(
+      stmt.value,
+      scope,
+      elementType
+    )
+
+    if (valueType === ERROR_TYPE || elementType === ERROR_TYPE) {
+      return
+    }
+
+    if (valueType === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能赋给列表元素",
+        stmt.value.span
+      )
+      return
+    }
+
+    if (!typesEqual(valueType, elementType)) {
+      this.#report(
+        "E3001",
+        `类型不匹配：期望 ${formatType(elementType)}，实际得到 ${formatType(valueType)}`,
+        stmt.value.span,
+        "检查索引赋值类型",
+        formatType(elementType),
+        formatType(valueType)
+      )
+    }
+  }
+
+  #checkExpression(
+    expr: Expression,
+    scope: Scope,
+    expected?: Type
+  ): Type {
     switch (expr.kind) {
       case "IntLiteral":
         this.#setType(expr, "Int")
@@ -717,6 +930,177 @@ class Checker {
         return this.#checkBinary(expr, scope)
       case "CallExpr":
         return this.#checkCall(expr, scope)
+      case "ListLiteral":
+        return this.#checkListLiteral(expr, scope, expected)
+      case "IndexExpr":
+        return this.#checkIndexExpr(expr, scope)
+    }
+  }
+
+  #checkListLiteral(
+    expr: ListLiteral,
+    scope: Scope,
+    expected?: Type
+  ): Type {
+    const expectedList =
+      expected !== undefined &&
+      expected !== ERROR_TYPE &&
+      isListType(expected)
+        ? expected
+        : undefined
+
+    if (
+      expectedList !== undefined &&
+      expectedList.args[0] === ERROR_TYPE
+    ) {
+      for (const element of expr.elements) {
+        const elementType = this.#checkExpression(element, scope)
+        if (elementType === "Void") {
+          this.#report(
+            "E3010",
+            "Void 值不能作为列表元素",
+            element.span
+          )
+        }
+      }
+      return ERROR_TYPE
+    }
+
+    const expectedElement = expectedList?.args[0]
+
+    if (expr.elements.length === 0) {
+      if (expectedElement === undefined) {
+        this.#report(
+          "E3016",
+          "无法推断空列表的元素类型",
+          expr.span,
+          "为变量添加 [T] 类型标注或提供期望类型上下文"
+        )
+        return ERROR_TYPE
+      }
+
+      const result = listType(expectedElement)
+      if (containsErrorType(result)) {
+        return ERROR_TYPE
+      }
+      this.#setType(expr, result)
+      return result
+    }
+
+    let inferredElement: Type | undefined = expectedElement
+
+    for (const element of expr.elements) {
+      const elementExpected = expectedElement ?? inferredElement
+      const elementType = this.#checkExpression(
+        element,
+        scope,
+        elementExpected
+      )
+
+      if (elementType === ERROR_TYPE) {
+        continue
+      }
+
+      if (elementType === "Void") {
+        this.#report(
+          "E3010",
+          "Void 值不能作为列表元素",
+          element.span
+        )
+        continue
+      }
+
+      if (inferredElement === undefined) {
+        inferredElement = elementType
+        continue
+      }
+
+      if (!typesEqual(elementType, inferredElement)) {
+        this.#report(
+          "E3001",
+          `类型不匹配：期望 ${formatType(inferredElement)}，实际得到 ${formatType(elementType)}`,
+          element.span,
+          "列表元素必须具有相同类型",
+          formatType(inferredElement),
+          formatType(elementType)
+        )
+      }
+    }
+
+    if (inferredElement === undefined) {
+      return ERROR_TYPE
+    }
+
+    const result = listType(inferredElement)
+    if (containsErrorType(result)) {
+      return ERROR_TYPE
+    }
+    this.#setType(expr, result)
+    return result
+  }
+
+  #checkIndexExpr(expr: IndexExpr, scope: Scope): Type {
+    const targetType = this.#checkExpression(expr.target, scope)
+    const indexType = this.#checkExpression(
+      expr.index,
+      scope,
+      "Int"
+    )
+    this.#checkIndexType(expr.index, indexType)
+
+    if (targetType === ERROR_TYPE) {
+      return ERROR_TYPE
+    }
+
+    if (targetType === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能使用索引",
+        expr.target.span
+      )
+      return ERROR_TYPE
+    }
+
+    if (!isListType(targetType)) {
+      this.#report(
+        "E3008",
+        `运算符 [] 不支持 ${formatType(targetType)} 类型`,
+        expr.target.span,
+        "索引目标必须是列表",
+        undefined,
+        formatType(targetType)
+      )
+      return ERROR_TYPE
+    }
+
+    const elementType = targetType.args[0]
+    this.#setType(expr, elementType)
+    return elementType
+  }
+
+  #checkIndexType(indexExpr: Expression, indexType: Type): void {
+    if (indexType === ERROR_TYPE) {
+      return
+    }
+
+    if (indexType === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能作为索引",
+        indexExpr.span
+      )
+      return
+    }
+
+    if (!typesEqual(indexType, "Int")) {
+      this.#report(
+        "E3001",
+        `类型不匹配：期望 Int，实际得到 ${formatType(indexType)}`,
+        indexExpr.span,
+        "列表索引必须为 Int",
+        "Int",
+        formatType(indexType)
+      )
     }
   }
 
@@ -774,14 +1158,14 @@ class Checker {
     }
 
     if (expr.operator === "not") {
-      if (operandType !== "Bool") {
+      if (!typesEqual(operandType, "Bool")) {
         this.#report(
           "E3008",
-          `运算符 not 不支持 ${operandType} 类型`,
+          `运算符 not 不支持 ${formatType(operandType)} 类型`,
           expr.span,
           "not 只接受 Bool",
           "Bool",
-          operandType
+          formatType(operandType)
         )
         return ERROR_TYPE
       }
@@ -793,11 +1177,11 @@ class Checker {
     if (!isNumericType(operandType)) {
       this.#report(
         "E3008",
-        `运算符 - 不支持 ${operandType} 类型`,
+        `运算符 - 不支持 ${formatType(operandType)} 类型`,
         expr.span,
         "一元 - 只接受 Int 或 Float",
         "Int 或 Float",
-        operandType
+        formatType(operandType)
       )
       return ERROR_TYPE
     }
@@ -833,14 +1217,29 @@ class Checker {
       return ERROR_TYPE
     }
 
-    if (leftType !== rightType) {
+    if (!typesEqual(leftType, rightType)) {
       this.#report(
         "E3001",
-        `类型不匹配：期望 ${leftType}，实际得到 ${rightType}`,
+        `类型不匹配：期望 ${formatType(leftType)}，实际得到 ${formatType(rightType)}`,
         expr.span,
         "检查运算符两侧类型",
-        leftType,
-        rightType
+        formatType(leftType),
+        formatType(rightType)
+      )
+      return ERROR_TYPE
+    }
+
+    if (
+      (expr.operator === "==" || expr.operator === "!=") &&
+      isListType(leftType)
+    ) {
+      this.#report(
+        "E3008",
+        `运算符 ${expr.operator} 不支持 ${formatType(leftType)} 类型`,
+        expr.span,
+        "列表不支持直接比较，请逐元素比较",
+        undefined,
+        formatType(leftType)
       )
       return ERROR_TYPE
     }
@@ -892,11 +1291,11 @@ class Checker {
     if (resultType === null) {
       this.#report(
         "E3008",
-        `运算符 ${expr.operator} 不支持 ${leftType} 类型`,
+        `运算符 ${expr.operator} 不支持 ${formatType(leftType)} 类型`,
         expr.span,
         "检查运算符与操作数类型",
         undefined,
-        leftType
+        formatType(leftType)
       )
       return ERROR_TYPE
     }
@@ -928,11 +1327,11 @@ class Checker {
         }
         this.#report(
           "E3009",
-          `不能调用非函数值：${variable.type}`,
+          `不能调用非函数值：${formatType(variable.type)}`,
           call.callee.span,
           "只有函数可以调用",
           "函数",
-          variable.type
+          formatType(variable.type)
         )
         this.#checkArgumentExpressions(call, scope)
         return ERROR_TYPE
@@ -940,21 +1339,18 @@ class Checker {
 
       const fn = this.#functions.get(name)
       if (fn !== undefined) {
-        const argTypes = this.#checkArgumentExpressions(call, scope)
+        const argTypes = this.#checkArgumentExpressions(
+          call,
+          scope,
+          fn.params
+        )
         this.#checkUserCall(call, argTypes, fn)
         this.#setType(call, fn.returnType)
         return fn.returnType
       }
 
       if (BUILTIN_FUNCTIONS.has(name)) {
-        const argTypes = this.#checkArgumentExpressions(call, scope)
-        if (name === "print") {
-          this.#checkPrintCall(call, argTypes)
-        } else {
-          this.#checkAssertCall(call, argTypes)
-        }
-        this.#setType(call, "Void")
-        return "Void"
+        return this.#checkBuiltinCall(call, name, scope)
       }
 
       this.#report(
@@ -985,20 +1381,234 @@ class Checker {
 
     this.#report(
       "E3009",
-      `不能调用非函数值：${calleeType}`,
+      `不能调用非函数值：${formatType(calleeType)}`,
       call.callee.span,
       "只有函数可以调用",
       "函数",
-      calleeType
+      formatType(calleeType)
     )
     return ERROR_TYPE
   }
 
-  #checkArgumentExpressions(call: CallExpr, scope: Scope): Type[] {
-    const argTypes = call.arguments.map((argument) =>
-      this.#checkExpression(argument, scope)
+  #checkBuiltinCall(
+    call: CallExpr,
+    name: string,
+    scope: Scope
+  ): Type {
+    if (name === "print") {
+      const argTypes = this.#checkArgumentExpressions(call, scope)
+      this.#checkPrintCall(call, argTypes)
+      this.#setType(call, "Void")
+      return "Void"
+    }
+
+    if (name === "assert") {
+      const argTypes = this.#checkArgumentExpressions(
+        call,
+        scope,
+        ["Bool"]
+      )
+      this.#checkAssertCall(call, argTypes)
+      this.#setType(call, "Void")
+      return "Void"
+    }
+
+    if (name === "len") {
+      const argTypes = this.#checkArgumentExpressions(call, scope)
+      if (argTypes.length !== 1) {
+        this.#report(
+          "E3005",
+          `调用 len 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
+          call.span,
+          "len 只接受一个列表参数",
+          "1",
+          String(argTypes.length)
+        )
+      } else {
+        const argType = argTypes[0]
+        if (
+          argType !== ERROR_TYPE &&
+          argType !== "Void" &&
+          !isListType(argType)
+        ) {
+          this.#report(
+            "E3005",
+            `调用 len 的第 1 个参数类型不匹配：期望列表，实际 ${formatType(argType)}`,
+            call.arguments[0].span,
+            "len 只接受列表",
+            "[T]",
+            formatType(argType)
+          )
+        }
+      }
+      this.#setType(call, "Int")
+      return "Int"
+    }
+
+    if (name === "push") {
+      if (call.arguments.length !== 2) {
+        const argTypes = this.#checkArgumentExpressions(call, scope)
+        this.#report(
+          "E3005",
+          `调用 push 的参数数量不匹配：期望 2，实际 ${argTypes.length}`,
+          call.span,
+          "push 接受列表和要追加的值",
+          "2",
+          String(argTypes.length)
+        )
+        this.#setType(call, "Void")
+        return "Void"
+      }
+
+      const listTypeValue = this.#checkExpression(
+        call.arguments[0],
+        scope
+      )
+      const elementType = isListType(listTypeValue)
+        ? listTypeValue.args[0]
+        : undefined
+      const valueType = this.#checkExpression(
+        call.arguments[1],
+        scope,
+        elementType
+      )
+      const argTypes = [listTypeValue, valueType]
+      this.#reportVoidArguments(call, argTypes)
+
+      if (
+        listTypeValue === ERROR_TYPE ||
+        listTypeValue === "Void" ||
+        valueType === ERROR_TYPE ||
+        valueType === "Void"
+      ) {
+        this.#setType(call, "Void")
+        return "Void"
+      }
+
+      if (!isListType(listTypeValue)) {
+        this.#report(
+          "E3005",
+          `调用 push 的第 1 个参数类型不匹配：期望列表，实际 ${formatType(listTypeValue)}`,
+          call.arguments[0].span,
+          "push 的第一个参数必须是列表",
+          "[T]",
+          formatType(listTypeValue)
+        )
+      } else if (
+        elementType !== undefined &&
+        !typesEqual(valueType, elementType)
+      ) {
+        this.#report(
+          "E3005",
+          `调用 push 的第 2 个参数类型不匹配：期望 ${formatType(elementType)}，实际 ${formatType(valueType)}`,
+          call.arguments[1].span,
+          "追加值的类型必须与列表元素类型一致",
+          formatType(elementType),
+          formatType(valueType)
+        )
+      }
+
+      this.#setType(call, "Void")
+      return "Void"
+    }
+
+    if (name === "pop") {
+      const argTypes = this.#checkArgumentExpressions(call, scope)
+      if (argTypes.length !== 1) {
+        this.#report(
+          "E3005",
+          `调用 pop 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
+          call.span,
+          "pop 只接受一个列表参数",
+          "1",
+          String(argTypes.length)
+        )
+        return ERROR_TYPE
+      }
+
+      const argType = argTypes[0]
+      if (argType === ERROR_TYPE || argType === "Void") {
+        return ERROR_TYPE
+      }
+
+      if (!isListType(argType)) {
+        this.#report(
+          "E3005",
+          `调用 pop 的第 1 个参数类型不匹配：期望列表，实际 ${formatType(argType)}`,
+          call.arguments[0].span,
+          "pop 只接受列表",
+          "[T]",
+          formatType(argType)
+        )
+        return ERROR_TYPE
+      }
+
+      const resultType = argType.args[0]
+      this.#setType(call, resultType)
+      return resultType
+    }
+
+    if (name === "range") {
+      const argTypes = this.#checkArgumentExpressions(
+        call,
+        scope,
+        ["Int"]
+      )
+      if (argTypes.length !== 1) {
+        this.#report(
+          "E3005",
+          `调用 range 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
+          call.span,
+          "range 只接受一个 Int 参数",
+          "1",
+          String(argTypes.length)
+        )
+        return ERROR_TYPE
+      }
+
+      const argType = argTypes[0]
+      if (argType === ERROR_TYPE || argType === "Void") {
+        return ERROR_TYPE
+      }
+
+      if (!typesEqual(argType, "Int")) {
+        this.#report(
+          "E3005",
+          `调用 range 的第 1 个参数类型不匹配：期望 Int，实际 ${formatType(argType)}`,
+          call.arguments[0].span,
+          "range 只接受 Int",
+          "Int",
+          formatType(argType)
+        )
+        return ERROR_TYPE
+      }
+
+      const resultType = listType("Int")
+      this.#setType(call, resultType)
+      return resultType
+    }
+
+    throw new Error(`内部错误：未知内置函数 ${name}`)
+  }
+
+  #checkArgumentExpressions(
+    call: CallExpr,
+    scope: Scope,
+    expectedTypes: Type[] = []
+  ): Type[] {
+    const argTypes = call.arguments.map((argument, index) =>
+      this.#checkExpression(
+        argument,
+        scope,
+        expectedTypes[index]
+      )
     )
 
+    this.#reportVoidArguments(call, argTypes)
+    return argTypes
+  }
+
+  #reportVoidArguments(call: CallExpr, argTypes: Type[]): void {
     for (let index = 0; index < argTypes.length; index += 1) {
       if (argTypes[index] === "Void") {
         this.#report(
@@ -1008,8 +1618,6 @@ class Checker {
         )
       }
     }
-
-    return argTypes
   }
 
   #checkUserCall(
@@ -1041,14 +1649,14 @@ class Checker {
         continue
       }
 
-      if (argType !== paramType) {
+      if (!typesEqual(argType, paramType)) {
         this.#report(
           "E3005",
-          `调用 ${fn.name} 的第 ${index + 1} 个参数类型不匹配：期望 ${paramType}，实际 ${argType}`,
+          `调用 ${fn.name} 的第 ${index + 1} 个参数类型不匹配：期望 ${formatType(paramType)}，实际 ${formatType(argType)}`,
           call.arguments[index].span,
           "检查实参类型",
-          paramType,
-          argType
+          formatType(paramType),
+          formatType(argType)
         )
       }
     }
@@ -1085,14 +1693,14 @@ class Checker {
       return
     }
 
-    if (argType !== "Bool") {
+    if (!typesEqual(argType, "Bool")) {
       this.#report(
         "E3005",
-        `调用 assert 的第 1 个参数类型不匹配：期望 Bool，实际 ${argType}`,
+        `调用 assert 的第 1 个参数类型不匹配：期望 Bool，实际 ${formatType(argType)}`,
         call.arguments[0].span,
         "assert 只接受 Bool",
         "Bool",
-        argType
+        formatType(argType)
       )
     }
   }
@@ -1113,14 +1721,57 @@ class Checker {
   }
 
   #typeFromName(name: string): Type {
-    return isPrimitiveType(name) ? name : ERROR_TYPE
+    return parseTypeText(name) ?? ERROR_TYPE
+  }
+
+  #sanitizeType(type: Type, allowVoid: boolean): Type {
+    if (type === ERROR_TYPE) {
+      return ERROR_TYPE
+    }
+
+    if (type === "Void") {
+      return allowVoid ? "Void" : ERROR_TYPE
+    }
+
+    if (containsVoidType(type)) {
+      return ERROR_TYPE
+    }
+
+    return type
+  }
+
+  #signatureParamType(type: Type): Type {
+    if (type === "Void") {
+      return listType(ERROR_TYPE)
+    }
+
+    if (type !== ERROR_TYPE && containsVoidType(type)) {
+      return this.#replaceVoidWithError(type)
+    }
+
+    return this.#sanitizeType(type, false)
+  }
+
+  #replaceVoidWithError(type: Type): Type {
+    if (type === "Void") {
+      return ERROR_TYPE
+    }
+
+    if (typeof type === "string") {
+      return type
+    }
+
+    return {
+      name: type.name,
+      args: type.args.map((arg) => this.#replaceVoidWithError(arg))
+    }
   }
 
   #setType(node: { type?: string }, type: Type): void {
     if (type === ERROR_TYPE) {
       delete node.type
     } else {
-      node.type = type
+      node.type = formatType(type)
     }
   }
 

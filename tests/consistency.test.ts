@@ -9,7 +9,7 @@ import { formatSource } from "../src/core/formatter.ts"
 import { parse } from "../src/core/parser.ts"
 import { execute, executeTests } from "../src/core/vm.ts"
 
-type CodeBlockLanguage = "wling" | "wling-fail"
+type CodeBlockLanguage = "do" | "do-fail"
 type EvaluationStage =
   | "parse"
   | "check"
@@ -35,14 +35,14 @@ function extractBlocks(
 ): CodeBlock[] {
   const blocks: CodeBlock[] = []
   const pattern =
-    /^```(wling|wling-fail)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
+    /^```(do|do-fail)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
   let match: RegExpExecArray | null
   let index = 0
 
   while ((match = pattern.exec(markdown)) !== null) {
     index += 1
     const language = match[1]
-    if (language !== "wling" && language !== "wling-fail") {
+    if (language !== "do" && language !== "do-fail") {
       continue
     }
 
@@ -134,19 +134,19 @@ function failureMessage(
   )
 }
 
-test("docs/spec.md 的 wling 代码块可运行", () => {
+test("docs/spec.md 的 do 代码块可运行", () => {
   const file = "docs/spec.md"
   const markdown = readFileSync(
     join(process.cwd(), "docs", "spec.md"),
     "utf8"
   )
   const blocks = extractBlocks(markdown, file).filter(
-    (block) => block.language === "wling"
+    (block) => block.language === "do"
   )
 
   assert.ok(
     blocks.length > 0,
-    "docs/spec.md 至少应包含一个 wling 代码块"
+    "docs/spec.md 至少应包含一个 do 代码块"
   )
 
   for (const block of blocks) {
@@ -159,7 +159,7 @@ test("docs/spec.md 的 wling 代码块可运行", () => {
   }
 })
 
-test("docs/llms.txt 的 wling 与 wling-fail 代码块符合预期", () => {
+test("docs/llms.txt 的 do 与 do-fail 代码块符合预期", () => {
   const file = "docs/llms.txt"
   const markdown = readFileSync(
     join(process.cwd(), "docs", "llms.txt"),
@@ -167,19 +167,19 @@ test("docs/llms.txt 的 wling 与 wling-fail 代码块符合预期", () => {
   )
   const blocks = extractBlocks(markdown, file)
   const validBlocks = blocks.filter(
-    (block) => block.language === "wling"
+    (block) => block.language === "do"
   )
   const failingBlocks = blocks.filter(
-    (block) => block.language === "wling-fail"
+    (block) => block.language === "do-fail"
   )
 
   assert.ok(
     validBlocks.length > 0,
-    "docs/llms.txt 至少应包含一个 wling 代码块"
+    "docs/llms.txt 至少应包含一个 do 代码块"
   )
   assert.ok(
     failingBlocks.length > 0,
-    "docs/llms.txt 至少应包含一个 wling-fail 代码块"
+    "docs/llms.txt 至少应包含一个 do-fail 代码块"
   )
 
   for (const block of validBlocks) {
@@ -204,12 +204,12 @@ test("docs/llms.txt 的 wling 与 wling-fail 代码块符合预期", () => {
 test("examples 目录示例可运行且符合格式化器规则", () => {
   const directory = join(process.cwd(), "examples")
   const files = readdirSync(directory)
-    .filter((name) => name.endsWith(".wling"))
+    .filter((name) => name.endsWith(".do"))
     .sort()
 
   assert.ok(
     files.length > 0,
-    "examples 目录至少应包含一个 .wling 示例"
+    "examples 目录至少应包含一个 .do 示例"
   )
 
   for (const name of files) {
@@ -231,7 +231,7 @@ test("examples 目录示例可运行且符合格式化器规则", () => {
     assert.equal(
       formatted.changed,
       false,
-      `${file} 应按 wling fmt 规则书写`
+      `${file} 应按 do fmt 规则书写`
     )
     assert.equal(
       formatted.diagnostics.length,

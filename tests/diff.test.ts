@@ -5,7 +5,7 @@ import { createUnifiedDiff } from "../src/cli/diff.ts"
 test("相同文本不生成 diff", () => {
   assert.equal(
     createUnifiedDiff(
-      "example.wling",
+      "example.do",
       "let x = 1\n",
       "let x = 1\n"
     ),
@@ -15,15 +15,15 @@ test("相同文本不生成 diff", () => {
 
 test("替换行生成标准 unified diff", () => {
   const diff = createUnifiedDiff(
-    "example.wling",
+    "example.do",
     "let x=1\n",
     "let x = 1\n"
   )
 
   assert.equal(
     diff,
-    "--- example.wling\n" +
-      "+++ example.wling\n" +
+    "--- example.do\n" +
+      "+++ example.do\n" +
       "@@ -1,1 +1,1 @@\n" +
       "-let x=1\n" +
       "+let x = 1\n"
@@ -32,15 +32,15 @@ test("替换行生成标准 unified diff", () => {
 
 test("插入行包含上下文", () => {
   const diff = createUnifiedDiff(
-    "example.wling",
+    "example.do",
     "a\nb\n",
     "a\nx\nb\n"
   )
 
   assert.equal(
     diff,
-    "--- example.wling\n" +
-      "+++ example.wling\n" +
+    "--- example.do\n" +
+      "+++ example.do\n" +
       "@@ -1,2 +1,3 @@\n" +
       " a\n" +
       "+x\n" +
@@ -50,15 +50,15 @@ test("插入行包含上下文", () => {
 
 test("末尾换行变化输出 no newline 标记", () => {
   const diff = createUnifiedDiff(
-    "example.wling",
+    "example.do",
     "a",
     "a\n"
   )
 
   assert.equal(
     diff,
-    "--- example.wling\n" +
-      "+++ example.wling\n" +
+    "--- example.do\n" +
+      "+++ example.do\n" +
       "@@ -1,1 +1,1 @@\n" +
       "-a\n" +
       "\\ No newline at end of file\n" +
@@ -68,15 +68,15 @@ test("末尾换行变化输出 no newline 标记", () => {
 
 test("CRLF 与 LF 的差异可见", () => {
   const diff = createUnifiedDiff(
-    "example.wling",
+    "example.do",
     "a\r\n",
     "a\n"
   )
 
   assert.equal(
     diff,
-    "--- example.wling\n" +
-      "+++ example.wling\n" +
+    "--- example.do\n" +
+      "+++ example.do\n" +
       "@@ -1,1 +1,1 @@\n" +
       "-a\r\n" +
       "+a\n"

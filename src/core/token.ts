@@ -21,6 +21,8 @@ export type TokenKind =
   | "Test"
   | "LParen"
   | "RParen"
+  | "LBracket"
+  | "RBracket"
   | "LBrace"
   | "RBrace"
   | "Comma"

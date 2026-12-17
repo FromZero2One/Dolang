@@ -20,6 +20,8 @@ function childrenOf(node: AstNode): AstNode[] {
       return node.value === undefined ? [] : [node.value]
     case "AssignStmt":
       return [node.name, node.value]
+    case "IndexAssignStmt":
+      return [node.name, node.index, node.value]
     case "ExprStmt":
       return [node.expression]
     case "Block":
@@ -32,6 +34,10 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.operand]
     case "CallExpr":
       return [node.callee, ...node.arguments]
+    case "ListLiteral":
+      return node.elements
+    case "IndexExpr":
+      return [node.target, node.index]
     case "Ident":
     case "IntLiteral":
     case "FloatLiteral":

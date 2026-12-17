@@ -15,9 +15,9 @@ test("无参数与 --help 输出帮助并退出 0", () => {
   for (const argv of [[], ["--help"]]) {
     const result = runCli(argv)
     assert.equal(result.exitCode, 0)
-    assert.match(result.stdout, /WLing 0\.5\.0/)
-    assert.match(result.stdout, /wling test <file>/)
-    assert.match(result.stdout, /wling fmt <file>/)
+    assert.match(result.stdout, /Do 0\.5\.0/)
+    assert.match(result.stdout, /do test <file>/)
+    assert.match(result.stdout, /do fmt <file>/)
     assert.match(result.stdout, /--version/)
     assert.equal(result.stderr, "")
   }
@@ -27,12 +27,12 @@ test("--version 输出版本并退出 0", () => {
   const result = runCli(["--version"])
 
   assert.equal(result.exitCode, 0)
-  assert.equal(result.stdout, "wling 0.5.0\n")
+  assert.equal(result.stdout, "do 0.5.0\n")
   assert.equal(result.stderr, "")
 })
 
 test("未知命令与未知选项报 E5002 并退出 2", () => {
-  const unknownCommand = runCli(["unknown", "example.wling"])
+  const unknownCommand = runCli(["unknown", "example.do"])
   assert.equal(unknownCommand.exitCode, 2)
   assert.match(unknownCommand.stderr, /error\[E5002\]/)
 
@@ -53,37 +53,37 @@ test("check --json 的用法错误输出 JSON 到 stdout", () => {
 })
 
 test("文件读取失败按命令与 --json 选择输出通道", () => {
-  const textResult = runCli(["check", "missing.wling"])
+  const textResult = runCli(["check", "missing.do"])
   assert.equal(textResult.exitCode, 2)
   assert.equal(textResult.stdout, "")
   assert.match(textResult.stderr, /error\[E5001\]/)
 
-  const checkJson = runCli(["check", "missing.wling", "--json"])
+  const checkJson = runCli(["check", "missing.do", "--json"])
   assert.equal(checkJson.exitCode, 2)
   assert.equal(checkJson.stderr, "")
   assert.equal(JSON.parse(checkJson.stdout).diagnostics[0].code, "E5001")
 
-  const runJson = runCli(["run", "missing.wling", "--json"])
+  const runJson = runCli(["run", "missing.do", "--json"])
   assert.equal(runJson.exitCode, 2)
   assert.equal(runJson.stdout, "")
   assert.equal(JSON.parse(runJson.stderr).diagnostics[0].code, "E5001")
 
-  const testJson = runCli(["test", "missing.wling", "--json"])
+  const testJson = runCli(["test", "missing.do", "--json"])
   assert.equal(testJson.exitCode, 2)
   assert.equal(testJson.stdout, "")
   assert.equal(JSON.parse(testJson.stderr).diagnostics[0].code, "E5001")
 
-  const fmtResult = runCli(["fmt", "missing.wling"])
+  const fmtResult = runCli(["fmt", "missing.do"])
   assert.equal(fmtResult.exitCode, 2)
   assert.equal(fmtResult.stdout, "")
   assert.match(fmtResult.stderr, /E5001/)
 })
 
 test("parse 输出文本 AST", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let x = 1\n", "utf8")
 
   const result = runCli(["parse", file])
@@ -99,10 +99,10 @@ test("parse 输出文本 AST", (t) => {
 })
 
 test("parse --json 输出 AST JSON", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let x = 1\n", "utf8")
 
   const result = runCli(["parse", file, "--json"])
@@ -116,10 +116,10 @@ test("parse --json 输出 AST JSON", (t) => {
 })
 
 test("parse 语法错误不输出 AST", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "invalid.wling")
+  const file = join(dir, "invalid.do")
   writeFileSync(file, "let x = 1 let y = 2\n", "utf8")
 
   const textResult = runCli(["parse", file])
@@ -137,10 +137,10 @@ test("parse 语法错误不输出 AST", (t) => {
 })
 
 test("check 成功时文本无输出、JSON 输出空诊断", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let x = 1\n", "utf8")
 
   const textResult = runCli(["check", file])
@@ -158,10 +158,10 @@ test("check 成功时文本无输出、JSON 输出空诊断", (t) => {
 })
 
 test("check 类型错误按文本或 JSON 输出", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-check-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-check-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "invalid.wling")
+  const file = join(dir, "invalid.do")
   writeFileSync(file, "let x: Int = \"a\"\n", "utf8")
 
   const textResult = runCli(["check", file])
@@ -179,10 +179,10 @@ test("check 类型错误按文本或 JSON 输出", (t) => {
 })
 
 test("check 警告默认退出 0，--deny-warnings 升级为 error", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-check-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-check-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "warning.wling")
+  const file = join(dir, "warning.do")
   writeFileSync(file, "let myVar = 1\n", "utf8")
 
   const warning = runCli(["check", file])
@@ -207,10 +207,10 @@ test("check 警告默认退出 0，--deny-warnings 升级为 error", (t) => {
 })
 
 test("check 语法错误不运行类型检查", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-check-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-check-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "syntax.wling")
+  const file = join(dir, "syntax.do")
   writeFileSync(file, "let x = 1 let y = 2\n", "utf8")
 
   const textResult = runCli(["check", file])
@@ -228,10 +228,10 @@ test("check 语法错误不运行类型检查", (t) => {
 })
 
 test("run 输出 print 并退出 0", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "print(1 + 2)\n", "utf8")
 
   const textResult = runCli(["run", file])
@@ -246,10 +246,10 @@ test("run 输出 print 并退出 0", (t) => {
 })
 
 test("run 类型错误时不执行程序", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "invalid.wling")
+  const file = join(dir, "invalid.do")
   writeFileSync(
     file,
     "print(1)\nlet x: Int = \"a\"\n",
@@ -271,10 +271,10 @@ test("run 类型错误时不执行程序", (t) => {
 })
 
 test("run 运行时错误保留之前的输出", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "runtime.wling")
+  const file = join(dir, "runtime.do")
   writeFileSync(file, "print(1)\nprint(1 / 0)\n", "utf8")
 
   const textResult = runCli(["run", file])
@@ -291,10 +291,10 @@ test("run 运行时错误保留之前的输出", (t) => {
 })
 
 test("run 警告默认继续执行，--deny-warnings 阻止执行", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "warning.wling")
+  const file = join(dir, "warning.do")
   writeFileSync(file, "let myVar = 1\nprint(myVar)\n", "utf8")
 
   const warning = runCli(["run", file])
@@ -309,10 +309,10 @@ test("run 警告默认继续执行，--deny-warnings 阻止执行", (t) => {
 })
 
 test("run 跳过 test 块", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "tests.wling")
+  const file = join(dir, "tests.do")
   writeFileSync(
     file,
     "print(1)\ntest \"a\" { print(2) }\n",
@@ -326,10 +326,10 @@ test("run 跳过 test 块", (t) => {
 })
 
 test("run 语法错误时不执行程序", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "syntax.wling")
+  const file = join(dir, "syntax.do")
   writeFileSync(file, "print(1) print(2)\n", "utf8")
 
   const result = runCli(["run", file])
@@ -339,10 +339,10 @@ test("run 语法错误时不执行程序", (t) => {
 })
 
 test("run 断言失败报 E4003", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-run-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "assert.wling")
+  const file = join(dir, "assert.do")
   writeFileSync(file, "assert(false)\n", "utf8")
 
   const result = runCli(["run", file])
@@ -352,10 +352,10 @@ test("run 断言失败报 E4003", (t) => {
 })
 
 test("test 输出程序输出、结果与汇总", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "tests.wling")
+  const file = join(dir, "tests.do")
   writeFileSync(
     file,
     "var count = 0\n" +
@@ -393,10 +393,10 @@ test("test 输出程序输出、结果与汇总", (t) => {
 })
 
 test("test 失败后继续执行并输出 E4003 与汇总", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "tests.wling")
+  const file = join(dir, "tests.do")
   writeFileSync(
     file,
     "var value = 0\n" +
@@ -429,10 +429,10 @@ test("test 失败后继续执行并输出 E4003 与汇总", (t) => {
 })
 
 test("test 运行时错误转换为 E4003", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "runtime.wling")
+  const file = join(dir, "runtime.do")
   writeFileSync(
     file,
     "fn divide() -> Int { return 1 / 0 }\n" +
@@ -454,10 +454,10 @@ test("test 运行时错误转换为 E4003", (t) => {
 })
 
 test("test 顶层运行时错误不输出结果与汇总", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "top-level.wling")
+  const file = join(dir, "top-level.do")
   writeFileSync(
     file,
     "print(\"before\")\n" +
@@ -482,10 +482,10 @@ test("test 顶层运行时错误不输出结果与汇总", (t) => {
 })
 
 test("test 没有测试块时输出 0 passed, 0 failed", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "no-tests.wling")
+  const file = join(dir, "no-tests.do")
   writeFileSync(file, "print(\"x\")\n", "utf8")
 
   const result = runCli(["test", file])
@@ -493,7 +493,7 @@ test("test 没有测试块时输出 0 passed, 0 failed", (t) => {
   assert.equal(result.stdout, "x\n0 passed, 0 failed\n")
   assert.equal(result.stderr, "")
 
-  const empty = join(dir, "empty.wling")
+  const empty = join(dir, "empty.do")
   writeFileSync(empty, "", "utf8")
 
   const emptyResult = runCli(["test", empty])
@@ -503,10 +503,10 @@ test("test 没有测试块时输出 0 passed, 0 failed", (t) => {
 })
 
 test("test 语法与类型错误时不执行也不输出汇总", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const syntaxFile = join(dir, "syntax.wling")
+  const syntaxFile = join(dir, "syntax.do")
   writeFileSync(
     syntaxFile,
     "print(1) print(2)\ntest \"a\" { assert(true) }\n",
@@ -518,7 +518,7 @@ test("test 语法与类型错误时不执行也不输出汇总", (t) => {
   assert.equal(syntaxResult.stdout, "")
   assert.match(syntaxResult.stderr, /E2003/)
 
-  const typeFile = join(dir, "type.wling")
+  const typeFile = join(dir, "type.do")
   writeFileSync(typeFile, "test \"a\" { return }\n", "utf8")
 
   const typeResult = runCli(["test", typeFile])
@@ -528,10 +528,10 @@ test("test 语法与类型错误时不执行也不输出汇总", (t) => {
 })
 
 test("test 警告默认继续，--deny-warnings 阻止执行", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-test-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-test-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "warning.wling")
+  const file = join(dir, "warning.do")
   writeFileSync(
     file,
     "let myVar = 1\n" +
@@ -554,10 +554,10 @@ test("test 警告默认继续，--deny-warnings 阻止执行", (t) => {
 })
 
 test("fmt 原地格式化并保持幂等", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-fmt-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-fmt-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(
     file,
     "let x=1;\r\nprint ( x )\r\n",
@@ -584,10 +584,10 @@ test("fmt 原地格式化并保持幂等", (t) => {
 })
 
 test("fmt --check 输出 unified diff 且不修改文件", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-fmt-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-fmt-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let x=1\n", "utf8")
 
   const check = runCli(["fmt", "--check", file])
@@ -603,7 +603,7 @@ test("fmt --check 输出 unified diff 且不修改文件", (t) => {
   )
   assert.equal(readFileSync(file, "utf8"), "let x=1\n")
 
-  const formatted = join(dir, "formatted.wling")
+  const formatted = join(dir, "formatted.do")
   writeFileSync(formatted, "let x = 1\n", "utf8")
 
   const clean = runCli(["fmt", "--check", formatted])
@@ -613,10 +613,10 @@ test("fmt --check 输出 unified diff 且不修改文件", (t) => {
 })
 
 test("fmt 语法错误时不修改文件", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-fmt-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-fmt-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "invalid.wling")
+  const file = join(dir, "invalid.do")
   const source = "let x = 1 let y = 2\n"
   writeFileSync(file, source, "utf8")
 
@@ -634,10 +634,10 @@ test("fmt 语法错误时不修改文件", (t) => {
 })
 
 test("fmt warning 继续格式化，类型错误也继续但退出 1", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-fmt-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-fmt-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const warningFile = join(dir, "warning.wling")
+  const warningFile = join(dir, "warning.do")
   writeFileSync(warningFile, "let myVar=1\n", "utf8")
 
   const warning = runCli(["fmt", warningFile])
@@ -649,7 +649,7 @@ test("fmt warning 继续格式化，类型错误也继续但退出 1", (t) => {
     "let myVar = 1\n"
   )
 
-  const checkFile = join(dir, "check-warning.wling")
+  const checkFile = join(dir, "check-warning.do")
   writeFileSync(checkFile, "let otherVar=1\n", "utf8")
 
   const check = runCli(["fmt", "--check", checkFile])
@@ -662,7 +662,7 @@ test("fmt warning 继续格式化，类型错误也继续但退出 1", (t) => {
     "let otherVar=1\n"
   )
 
-  const typeFile = join(dir, "type.wling")
+  const typeFile = join(dir, "type.do")
   writeFileSync(typeFile, "let x:Int=\"a\"\n", "utf8")
 
   const typeError = runCli(["fmt", typeFile])
@@ -681,17 +681,17 @@ test("fmt warning 继续格式化，类型错误也继续但退出 1", (t) => {
 })
 
 test("fmt 处理空文件、纯注释与 BOM", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-fmt-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-fmt-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const emptyFile = join(dir, "empty.wling")
+  const emptyFile = join(dir, "empty.do")
   writeFileSync(emptyFile, "", "utf8")
 
   const empty = runCli(["fmt", emptyFile])
   assert.equal(empty.exitCode, 0)
   assert.equal(readFileSync(emptyFile, "utf8"), "")
 
-  const commentFile = join(dir, "comment.wling")
+  const commentFile = join(dir, "comment.do")
   writeFileSync(
     commentFile,
     "\uFEFF// comment\r\n",
@@ -721,10 +721,10 @@ test("fmt 处理空文件、纯注释与 BOM", (t) => {
 })
 
 test("parse --types 输出带类型标注的文本 AST", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let x = 1\n", "utf8")
 
   const result = runCli(["parse", file, "--types"])
@@ -740,10 +740,10 @@ test("parse --types 输出带类型标注的文本 AST", (t) => {
 })
 
 test("parse --types --json 输出带 type 的 AST", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let x = 1\n", "utf8")
 
   const result = runCli(["parse", file, "--types", "--json"])
@@ -755,10 +755,10 @@ test("parse --types --json 输出带 type 的 AST", (t) => {
 })
 
 test("parse --types 类型错误仍输出 AST", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "invalid.wling")
+  const file = join(dir, "invalid.do")
   writeFileSync(file, "let x: Int = \"a\"\n", "utf8")
 
   const textResult = runCli(["parse", file, "--types"])
@@ -779,10 +779,10 @@ test("parse --types 类型错误仍输出 AST", (t) => {
 })
 
 test("parse --types 警告不影响退出码", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "warning.wling")
+  const file = join(dir, "warning.do")
   writeFileSync(file, "let myVar = 1\n", "utf8")
 
   const result = runCli(["parse", file, "--types"])
@@ -792,10 +792,10 @@ test("parse --types 警告不影响退出码", (t) => {
 })
 
 test("parse --types 语法错误不输出 AST", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "syntax.wling")
+  const file = join(dir, "syntax.do")
   writeFileSync(file, "let x = 1 let y = 2\n", "utf8")
 
   const result = runCli(["parse", file, "--types"])
@@ -805,16 +805,32 @@ test("parse --types 语法错误不输出 AST", (t) => {
 })
 
 test("parse 空文件输出空 Program", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "wling-parse-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const file = join(dir, "empty.wling")
+  const file = join(dir, "empty.do")
   writeFileSync(file, "", "utf8")
 
   const result = runCli(["parse", file])
   assert.equal(result.exitCode, 0)
   assert.equal(result.stdout, "Program @1:1\n")
   assert.equal(result.stderr, "")
+})
+
+test("package 暴露 do 可执行入口", () => {
+  const packageJson = JSON.parse(
+    readFileSync(
+      join(process.cwd(), "package.json"),
+      "utf8"
+    )
+  )
+  assert.equal(packageJson.bin.do, "src/cli/main.ts")
+
+  const mainSource = readFileSync(
+    join(process.cwd(), "src", "cli", "main.ts"),
+    "utf8"
+  )
+  assert.ok(mainSource.startsWith("#!/usr/bin/env node\n"))
 })
 
 test("Node 入口可直接运行", () => {
@@ -828,7 +844,7 @@ test("Node 入口可直接运行", () => {
   )
 
   assert.equal(result.status, 0)
-  assert.equal(result.stdout, "wling 0.5.0\n")
+  assert.equal(result.stdout, "do 0.5.0\n")
   assert.equal(result.stderr, "")
 })
 

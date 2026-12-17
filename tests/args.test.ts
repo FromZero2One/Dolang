@@ -29,7 +29,7 @@ test("check 支持文件前后放置 flag", () => {
   const result = parseCliArgs([
     "check",
     "--json",
-    "example.wling",
+    "example.do",
     "--deny-warnings"
   ])
 
@@ -44,13 +44,13 @@ test("check 支持文件前后放置 flag", () => {
   }
 
   assert.equal(result.invocation.command, "check")
-  assert.equal(result.invocation.file, "example.wling")
+  assert.equal(result.invocation.file, "example.do")
   assert.equal(result.invocation.json, true)
   assert.equal(result.invocation.denyWarnings, true)
 })
 
 test("parse 支持 --types 与 --json", () => {
-  const result = parseCliArgs(["parse", "--types", "example.wling", "--json"])
+  const result = parseCliArgs(["parse", "--types", "example.do", "--json"])
 
   assert.equal(result.ok, true)
   if (!result.ok || result.invocation.kind !== "command") {
@@ -63,8 +63,8 @@ test("parse 支持 --types 与 --json", () => {
 })
 
 test("fmt 支持 --check 前后放置", () => {
-  const before = parseCliArgs(["fmt", "--check", "example.wling"])
-  const after = parseCliArgs(["fmt", "example.wling", "--check"])
+  const before = parseCliArgs(["fmt", "--check", "example.do"])
+  const after = parseCliArgs(["fmt", "example.do", "--check"])
 
   for (const result of [before, after]) {
     assert.equal(result.ok, true)
@@ -75,24 +75,24 @@ test("fmt 支持 --check 前后放置", () => {
 })
 
 test("-- 后的参数按文件路径处理", () => {
-  const result = parseCliArgs(["check", "--", "-example.wling"])
+  const result = parseCliArgs(["check", "--", "-example.do"])
 
   assert.equal(result.ok, true)
   if (!result.ok || result.invocation.kind !== "command") {
     return
   }
 
-  assert.equal(result.invocation.file, "-example.wling")
+  assert.equal(result.invocation.file, "-example.do")
 })
 
 test("未知命令、未知选项、缺文件与多文件均报错", () => {
   const cases = [
-    ["unknown", "example.wling"],
-    ["check", "--unknown", "example.wling"],
+    ["unknown", "example.do"],
+    ["check", "--unknown", "example.do"],
     ["check"],
-    ["check", "one.wling", "two.wling"],
-    ["check", "--types", "example.wling"],
-    ["fmt", "--json", "example.wling"]
+    ["check", "one.do", "two.do"],
+    ["check", "--types", "example.do"],
+    ["fmt", "--json", "example.do"]
   ]
 
   for (const argv of cases) {

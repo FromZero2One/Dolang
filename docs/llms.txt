@@ -1,7 +1,7 @@
-# WLing 语言卡（MVP v0.5）
+# Do 语言卡（MVP v0.5）
 
-> 用途：把本文件直接贴进模型上下文，让模型快速掌握 WLing 的语法、类型、运行时与工具链。
-> 源文件扩展名：`.wling`；命令行工具：`wling`；核心零 npm 依赖，Node 24 原生运行 TypeScript。
+> 用途：把本文件直接贴进模型上下文，让模型快速掌握 Do 的语法、类型、运行时与工具链。
+> 源文件扩展名：`.do`；命令行工具：`do`；核心零 npm 依赖，Node 24 原生运行 TypeScript。
 
 ## 1. 基本约定
 
@@ -124,25 +124,27 @@ not
 ## 7. 命令行
 
 ```text
-wling check <file> [--json] [--deny-warnings]
-wling run <file> [--json] [--deny-warnings]
-wling test <file> [--json] [--deny-warnings]
-wling parse <file> [--json] [--types]
-wling fmt <file> [--check]
-wling fmt --check <file>
-wling --help
-wling --version
+do check <file> [--json] [--deny-warnings]
+do run <file> [--json] [--deny-warnings]
+do test <file> [--json] [--deny-warnings]
+do parse <file> [--json] [--types]
+do fmt <file> [--check]
+do fmt --check <file>
+do --help
+do --version
 ```
 
-- `wling run` 只执行顶层语句，跳过 `test` 块。
-- `wling test` 先执行顶层语句一次，再按源码顺序执行测试；测试共享全局状态。
-- `wling fmt` 原地格式化；`wling fmt --check` 输出 unified diff 且不改文件。
+- `do run` 只执行顶层语句，跳过 `test` 块。
+- `do test` 先执行顶层语句一次，再按源码顺序执行测试；测试共享全局状态。
+- `do fmt` 原地格式化；`do fmt --check` 输出 unified diff 且不改文件。
+- 本地开发可执行 `npm link` 后直接使用 `do`；也可用 `node src/cli/main.ts` 运行。
+- PowerShell 中 `do` 是保留字，使用 `& do ...`；bash 中可使用 `command do ...` 或完整路径。
 - `--json` 只改变诊断格式，不改变程序输出或测试结果文本。
 - `--deny-warnings` 将 warning 升级为 error。
 
 ## 8. 完整示例
 
-```wling
+```do
 fn fib(n: Int) -> Int {
     if n < 2 {
         return n
@@ -175,11 +177,11 @@ test "fib 前几项" {
 - `test` 内不能 `return`；重复测试名报 `E3012`。
 - 顶层变量按顺序生效；函数和 `test` 不能引用之后才声明的顶层变量。
 - 整数溢出和整数除零是运行时错误，不会静默回绕。
-- `wling run` 不执行测试；要执行测试请用 `wling test`。
+- `do run` 不执行测试；要执行测试请用 `do test`。
 
 ## 10. 预期失败示例
 
-```wling-fail
+```do-fail
 let value: Int = 1.5
 ```
 

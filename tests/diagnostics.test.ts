@@ -15,7 +15,7 @@ function diagnostic(
     code: "E3001",
     severity: "error",
     message: "类型不匹配",
-    file: "example.wling",
+    file: "example.do",
     line,
     column,
     length: 1,
@@ -33,7 +33,7 @@ test("formatDiagnostic 输出规范文本格式与 hint", () => {
 
   assert.equal(
     text,
-    "error[E3001] example.wling:3:12: 类型不匹配：期望 Int，实际得到 String\n" +
+    "error[E3001] example.do:3:12: 类型不匹配：期望 Int，实际得到 String\n" +
       "  hint: 检查变量类型标注或初始值"
   )
 })
@@ -49,7 +49,7 @@ test("formatDiagnostic 支持 warning", () => {
 
   assert.equal(
     text,
-    "warning[W1002] example.wling:1:1: 函数名应为 snake_case"
+    "warning[W1002] example.do:1:1: 函数名应为 snake_case"
   )
 })
 

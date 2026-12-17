@@ -337,6 +337,7 @@ class Formatter {
     switch (statement.kind) {
       case "VarDecl":
       case "AssignStmt":
+      case "IndexAssignStmt":
       case "ExprStmt": {
         const startIndex = this.#startTokenIndex(statement)
         const endIndex = this.#endTokenIndex(statement)
@@ -693,6 +694,7 @@ class Formatter {
       case "True":
       case "False":
       case "RParen":
+      case "RBracket":
         return false
       default:
         return true
@@ -706,16 +708,29 @@ class Formatter {
 
     switch (token.kind) {
       case "RParen":
+      case "RBracket":
       case "Comma":
       case "Colon":
       case "RBrace":
         return false
       case "LBrace":
         return true
+      case "LBracket":
+        if (
+          this.#lastToken.kind === "Identifier" ||
+          this.#lastToken.kind === "RParen" ||
+          this.#lastToken.kind === "RBracket" ||
+          this.#lastToken.kind === "LBracket" ||
+          this.#lastToken.kind === "LParen"
+        ) {
+          return false
+        }
+        return true
       case "LParen":
         if (
           this.#lastToken.kind === "Identifier" ||
-          this.#lastToken.kind === "RParen"
+          this.#lastToken.kind === "RParen" ||
+          this.#lastToken.kind === "RBracket"
         ) {
           return false
         }
@@ -729,6 +744,10 @@ class Formatter {
     }
 
     if (this.#lastToken.kind === "LParen") {
+      return false
+    }
+
+    if (this.#lastToken.kind === "LBracket") {
       return false
     }
 

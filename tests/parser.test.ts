@@ -7,7 +7,10 @@ import type {
   CallExpr,
   FnDecl,
   IfStmt,
+  IndexAssignStmt,
+  IndexExpr,
   IntLiteral,
+  ListLiteral,
   ReturnStmt,
   UnaryExpr,
   VarDecl,
@@ -15,7 +18,7 @@ import type {
 } from "../src/core/ast.ts"
 
 function parseSource(source: string) {
-  return parse(source, "test.wling")
+  return parse(source, "test.do")
 }
 
 function errorCodes(source: string): string[] {
@@ -29,7 +32,7 @@ test("空文件、纯注释与纯分号生成空 Program", () => {
   assert.equal(empty.diagnostics.length, 0)
   assert.equal(empty.program.statements.length, 0)
   assert.deepEqual(empty.program.span, {
-    file: "test.wling",
+    file: "test.do",
     line: 1,
     column: 1,
     length: 0
@@ -380,7 +383,7 @@ test("AST JSON 输出 bigint 字符串与 span", () => {
     json.ast.statements[0].initializer.value,
     "9223372036854775807"
   )
-  assert.equal(json.ast.statements[0].span.file, "test.wling")
+  assert.equal(json.ast.statements[0].span.file, "test.do")
   assert.equal("type" in json.ast, false)
 })
 
@@ -389,4 +392,66 @@ test("组合节点 span 包含中间 trivia", () => {
   const declaration = result.program.statements[0] as VarDecl
 
   assert.equal(declaration.span.length, 15)
+})
+
+test("解析列表类型、列表字面量、索引与索引赋值", () => {
+  const result = parseSource(
+    "let xs: [Int] = [1, 2]\n" +
+      "let nested: [[Int]] = [[], [1]]\n" +
+      "xs[0] = xs[1]\n" +
+      "let first = xs[0]"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const [xs, nested, assign, first] =
+    result.program.statements as VarDecl[]
+  assert.equal(xs.typeAnnotation, "[Int]")
+  assert.equal(xs.initializer.kind, "ListLiteral")
+  assert.equal((xs.initializer as ListLiteral).elements.length, 2)
+  assert.equal(nested.typeAnnotation, "[[Int]]")
+  assert.equal(
+    (nested.initializer as ListLiteral).elements[0].kind,
+    "ListLiteral"
+  )
+
+  const indexAssign = result.program.statements[2] as IndexAssignStmt
+  assert.equal(indexAssign.kind, "IndexAssignStmt")
+  assert.equal(indexAssign.name.name, "xs")
+  assert.equal(indexAssign.index.kind, "IntLiteral")
+  assert.equal(indexAssign.value.kind, "IndexExpr")
+  assert.equal(
+    (indexAssign.value as IndexExpr).target.kind,
+    "Ident"
+  )
+
+  assert.equal(first.initializer.kind, "IndexExpr")
+  assert.equal((first.initializer as IndexExpr).index.kind, "IntLiteral")
+})
+
+test("列表内部允许换行且拒绝尾随逗号", () => {
+  const multiline = parseSource(
+    "let xs: [\nInt\n] = [\n1,\n2\n]\nprint(xs[\n0\n])"
+  )
+  assert.equal(multiline.diagnostics.length, 0)
+
+  const trailing = parseSource("let xs = [1,]")
+  assert.ok(
+    trailing.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+})
+
+test("AST 输出包含列表与索引节点", () => {
+  const result = parseSource(
+    "let xs: [Int] = [1]\nxs[0] = 2"
+  )
+  const text = formatAstText(result.program)
+  const json = JSON.parse(serializeAstJson(result.program))
+
+  assert.match(text, /ListLiteral/)
+  assert.match(text, /IndexAssignStmt/)
+  assert.equal(json.ast.statements[0].initializer.kind, "ListLiteral")
+  assert.equal(json.ast.statements[1].kind, "IndexAssignStmt")
+  assert.equal(json.ast.statements[1].index.kind, "IntLiteral")
 })

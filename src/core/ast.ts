@@ -84,6 +84,15 @@ export interface AssignStmt {
   value: Expression
 }
 
+export interface IndexAssignStmt {
+  kind: "IndexAssignStmt"
+  span: Span
+  type?: string
+  name: Ident
+  index: Expression
+  value: Expression
+}
+
 export interface ExprStmt {
   kind: "ExprStmt"
   span: Span
@@ -131,6 +140,21 @@ export interface CallExpr {
   arguments: Expression[]
 }
 
+export interface IndexExpr {
+  kind: "IndexExpr"
+  span: Span
+  type?: string
+  target: Expression
+  index: Expression
+}
+
+export interface ListLiteral {
+  kind: "ListLiteral"
+  span: Span
+  type?: string
+  elements: Expression[]
+}
+
 export interface Ident {
   kind: "Ident"
   span: Span
@@ -173,6 +197,7 @@ export type Statement =
   | WhileStmt
   | ReturnStmt
   | AssignStmt
+  | IndexAssignStmt
   | ExprStmt
   | Block
   | TestDecl
@@ -181,6 +206,8 @@ export type Expression =
   | BinaryExpr
   | UnaryExpr
   | CallExpr
+  | IndexExpr
+  | ListLiteral
   | Ident
   | IntLiteral
   | FloatLiteral

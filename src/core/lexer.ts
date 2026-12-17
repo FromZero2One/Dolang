@@ -391,6 +391,12 @@ class Lexer {
       case ")":
         this.#scanFixedToken("RParen")
         return
+      case "[":
+        this.#scanFixedToken("LBracket")
+        return
+      case "]":
+        this.#scanFixedToken("RBracket")
+        return
       case "{":
         this.#scanFixedToken("LBrace")
         return

@@ -17,14 +17,14 @@ import {
 } from "../src/cli/io.ts"
 
 function tempDir(t: TestContext): string {
-  const dir = mkdtempSync(join(tmpdir(), "wling-io-"))
+  const dir = mkdtempSync(join(tmpdir(), "do-io-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
 
 test("读取 UTF-8 文件并保留原文", (t) => {
   const dir = tempDir(t)
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "let 答案 = 42\n", "utf8")
 
   const result = readSourceFile(file)
@@ -38,7 +38,7 @@ test("读取 UTF-8 文件并保留原文", (t) => {
 
 test("读取文件时忽略 UTF-8 BOM", (t) => {
   const dir = tempDir(t)
-  const file = join(dir, "bom.wling")
+  const file = join(dir, "bom.do")
   writeFileSync(file, Buffer.from([0xef, 0xbb, 0xbf, 0x70, 0x72, 0x69, 0x6e, 0x74]))
 
   const result = readSourceFile(file)
@@ -51,7 +51,7 @@ test("读取文件时忽略 UTF-8 BOM", (t) => {
 
 test("缺失文件与目录返回 E5001", (t) => {
   const dir = tempDir(t)
-  const missing = join(dir, "missing.wling")
+  const missing = join(dir, "missing.do")
 
   const missingResult = readSourceFile(missing)
   assert.equal(missingResult.ok, false)
@@ -72,7 +72,7 @@ test("缺失文件与目录返回 E5001", (t) => {
 
 test("非法 UTF-8 返回 E5001", (t) => {
   const dir = tempDir(t)
-  const file = join(dir, "invalid.wling")
+  const file = join(dir, "invalid.do")
   writeFileSync(file, Buffer.from([0xff, 0xfe]))
 
   const result = readSourceFile(file)
@@ -85,14 +85,14 @@ test("非法 UTF-8 返回 E5001", (t) => {
 
 test("原子写入替换文件且不残留临时文件", (t) => {
   const dir = tempDir(t)
-  const file = join(dir, "example.wling")
+  const file = join(dir, "example.do")
   writeFileSync(file, "old", "utf8")
 
   const result = writeSourceFileAtomic(file, "new\n")
 
   assert.equal(result.ok, true)
   assert.equal(readFileSync(file, "utf8"), "new\n")
-  assert.deepEqual(readdirSync(dir), ["example.wling"])
+  assert.deepEqual(readdirSync(dir), ["example.do"])
 })
 
 test("原子写入失败返回 E5001 并清理临时文件", (t) => {

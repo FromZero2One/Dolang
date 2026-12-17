@@ -18,7 +18,10 @@ import type {
   FnDecl,
   Ident,
   IfStmt,
+  IndexAssignStmt,
+  IndexExpr,
   IntLiteral,
+  ListLiteral,
   Param,
   Program,
   ReturnStmt,
@@ -45,6 +48,7 @@ class Parser {
   #index = 0
   #previous: Token | null = null
   #parenDepth = 0
+  #bracketDepth = 0
 
   constructor(tokens: Token[], source: string, file: string) {
     this.#tokens = tokens
@@ -126,6 +130,9 @@ class Parser {
           !tokenHasLineBreakBefore(this.#peek(1))
         ) {
           return this.#parseAssignStmt()
+        }
+        if (this.#isIndexAssignStart()) {
+          return this.#parseIndexAssignStmt()
         }
         return this.#parseExprStmt()
       case "FutureKeyword":
@@ -331,6 +338,24 @@ class Parser {
       kind: "AssignStmt",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
+      value
+    }
+  }
+
+  #parseIndexAssignStmt(): IndexAssignStmt {
+    const start = this.#peek()
+    const name = this.#parseIdentifier("变量名")
+    const opened = this.#consumeLBracket("索引赋值缺少 [")
+    const index = this.#parseExpression()
+    this.#expectRBracket(opened, "索引赋值缺少 ]")
+    this.#expect("Equal", "索引赋值缺少 =")
+    const value = this.#parseExpression()
+
+    return {
+      kind: "IndexAssignStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      index,
       value
     }
   }
@@ -627,41 +652,59 @@ class Parser {
     const start = this.#peek()
     let expression = this.#parsePrimary()
 
-    while (this.#check("LParen") && !this.#isLineBreakBeforeCurrent()) {
-      const opened = this.#consumeLParen("函数调用缺少 (")
-      const args: Expression[] = []
+    while (!this.#isLineBreakBeforeCurrent()) {
+      if (this.#check("LParen")) {
+        const opened = this.#consumeLParen("函数调用缺少 (")
+        const args: Expression[] = []
 
-      if (!this.#check("RParen")) {
-        while (true) {
-          args.push(this.#parseExpression())
+        if (!this.#check("RParen")) {
+          while (true) {
+            args.push(this.#parseExpression())
 
-          if (!this.#match("Comma")) {
-            break
-          }
+            if (!this.#match("Comma")) {
+              break
+            }
 
-          if (this.#check("RParen")) {
-            this.#report(
-              "E2002",
-              "实参列表不支持尾随逗号",
-              this.#peek().span,
-              "删除逗号或补充下一个实参"
-            )
-            break
-          }
+            if (this.#check("RParen")) {
+              this.#report(
+                "E2002",
+                "实参列表不支持尾随逗号",
+                this.#peek().span,
+                "删除逗号或补充下一个实参"
+              )
+              break
+            }
 
-          if (this.#isAtEnd()) {
-            break
+            if (this.#isAtEnd()) {
+              break
+            }
           }
         }
+
+        this.#expectRParen(opened, "函数调用缺少 )")
+        expression = {
+          kind: "CallExpr",
+          span: this.#spanFrom(start, this.#previous ?? start),
+          callee: expression,
+          arguments: args
+        }
+        continue
       }
 
-      this.#expectRParen(opened, "函数调用缺少 )")
-      expression = {
-        kind: "CallExpr",
-        span: this.#spanFrom(start, this.#previous ?? start),
-        callee: expression,
-        arguments: args
+      if (this.#check("LBracket")) {
+        const opened = this.#consumeLBracket("索引表达式缺少 [")
+        const index = this.#parseExpression()
+        this.#expectRBracket(opened, "索引表达式缺少 ]")
+        expression = {
+          kind: "IndexExpr",
+          span: this.#spanFrom(start, this.#previous ?? start),
+          target: expression,
+          index
+        }
+        continue
       }
+
+      break
     }
 
     return expression
@@ -739,6 +782,8 @@ class Parser {
         this.#expectRParen(opened, "括号表达式缺少 )")
         return expression
       }
+      case "LBracket":
+        return this.#parseListLiteral()
       case "FutureKeyword": {
         this.#reportFutureKeyword(token)
         this.#advance()
@@ -757,6 +802,43 @@ class Parser {
         )
         return this.#errorExpression(token)
       }
+    }
+  }
+
+  #parseListLiteral(): ListLiteral {
+    const open = this.#advance()
+    this.#bracketDepth += 1
+    const elements: Expression[] = []
+
+    if (!this.#check("RBracket")) {
+      while (true) {
+        elements.push(this.#parseExpression())
+
+        if (!this.#match("Comma")) {
+          break
+        }
+
+        if (this.#check("RBracket")) {
+          this.#report(
+            "E2002",
+            "列表字面量不支持尾随逗号",
+            this.#peek().span,
+            "删除逗号或补充下一个元素"
+          )
+          break
+        }
+
+        if (this.#isAtEnd()) {
+          break
+        }
+      }
+    }
+
+    this.#expectRBracket(true, "列表字面量缺少 ]")
+    return {
+      kind: "ListLiteral",
+      span: this.#spanFrom(open, this.#previous ?? open),
+      elements
     }
   }
 
@@ -833,6 +915,14 @@ class Parser {
   #parseTypeName(): string {
     const token = this.#peek()
 
+    if (token.kind === "LBracket") {
+      this.#advance()
+      this.#bracketDepth += 1
+      const elementType = this.#parseTypeName()
+      this.#expectRBracket(true, "列表类型缺少 ]")
+      return `[${elementType}]`
+    }
+
     if (token.kind === "Identifier") {
       this.#advance()
       if (BUILTIN_TYPES.has(token.lexeme)) {
@@ -843,7 +933,7 @@ class Parser {
         "E2001",
         `未知类型名：${token.lexeme}`,
         token.span,
-        "MVP 只支持 Int、Float、String、Bool、Void"
+        "MVP 支持 Int、Float、String、Bool、Void 与 [T] 列表"
       )
       return token.lexeme
     }
@@ -858,7 +948,7 @@ class Parser {
       "E2001",
       "期望类型名",
       token.span,
-      "可用类型：Int、Float、String、Bool、Void"
+      "可用类型：Int、Float、String、Bool、Void 与 [T] 列表"
     )
     return ""
   }
@@ -929,6 +1019,17 @@ class Parser {
     return false
   }
 
+  #consumeLBracket(message: string): boolean {
+    if (this.#check("LBracket")) {
+      this.#advance()
+      this.#bracketDepth += 1
+      return true
+    }
+
+    this.#report("E2001", message, this.#peek().span)
+    return false
+  }
+
   #expectRParen(hadOpen: boolean, message: string): Token | null {
     if (this.#check("RParen")) {
       const token = this.#advance()
@@ -947,6 +1048,28 @@ class Parser {
 
     if (hadOpen) {
       this.#parenDepth = Math.max(0, this.#parenDepth - 1)
+    }
+    return null
+  }
+
+  #expectRBracket(hadOpen: boolean, message: string): Token | null {
+    if (this.#check("RBracket")) {
+      const token = this.#advance()
+      if (hadOpen) {
+        this.#bracketDepth = Math.max(0, this.#bracketDepth - 1)
+      }
+      return token
+    }
+
+    const token = this.#peek()
+    if (token.kind === "EOF") {
+      this.#report("E2004", `${message}，缺少 ]`, token.span)
+    } else {
+      this.#report("E2001", `${message}，期望 ]`, token.span)
+    }
+
+    if (hadOpen) {
+      this.#bracketDepth = Math.max(0, this.#bracketDepth - 1)
     }
     return null
   }
@@ -970,7 +1093,7 @@ class Parser {
   }
 
   #reportOperatorLineBreak(operator: Token): void {
-    if (this.#parenDepth > 0) {
+    if (this.#isInsideDelimiter()) {
       return
     }
 
@@ -994,7 +1117,7 @@ class Parser {
   }
 
   #reportUnaryLineBreak(operator: Token): void {
-    if (this.#parenDepth > 0) {
+    if (this.#isInsideDelimiter()) {
       return
     }
 
@@ -1047,6 +1170,7 @@ class Parser {
       token.kind === "Minus" ||
       token.kind === "Plus" ||
       token.kind === "LParen" ||
+      token.kind === "LBracket" ||
       token.kind === "FutureKeyword"
     )
   }
@@ -1064,9 +1188,50 @@ class Parser {
 
   #isLineBreakBeforeCurrent(): boolean {
     return (
-      this.#parenDepth === 0 &&
+      !this.#isInsideDelimiter() &&
       tokenHasLineBreakBefore(this.#peek())
     )
+  }
+
+  #isInsideDelimiter(): boolean {
+    return this.#parenDepth > 0 || this.#bracketDepth > 0
+  }
+
+  #isIndexAssignStart(): boolean {
+    if (
+      this.#peek(1).kind !== "LBracket" ||
+      tokenHasLineBreakBefore(this.#peek(1))
+    ) {
+      return false
+    }
+
+    let depth = 0
+    for (let offset = 1; ; offset += 1) {
+      const token = this.#peek(offset)
+      if (token.kind === "EOF") {
+        return false
+      }
+
+      if (token.kind === "LBracket") {
+        depth += 1
+        continue
+      }
+
+      if (token.kind !== "RBracket") {
+        continue
+      }
+
+      depth -= 1
+      if (depth !== 0) {
+        continue
+      }
+
+      const next = this.#peek(offset + 1)
+      return (
+        next.kind === "Equal" &&
+        !tokenHasLineBreakBefore(next)
+      )
+    }
   }
 
   #errorExpression(token: Token): Ident {

@@ -25,17 +25,17 @@ const VERSION = "0.5.0"
 
 function helpText(): string {
   return [
-    `WLing ${VERSION}`,
+    `Do ${VERSION}`,
     "",
     "用法：",
-    "  wling check <file> [--json] [--deny-warnings]",
-    "  wling run <file> [--json] [--deny-warnings]",
-    "  wling test <file> [--json] [--deny-warnings]",
-    "  wling parse <file> [--json] [--types]",
-    "  wling fmt <file> [--check]",
-    "  wling fmt --check <file>",
-    "  wling --help",
-    "  wling --version",
+    "  do check <file> [--json] [--deny-warnings]",
+    "  do run <file> [--json] [--deny-warnings]",
+    "  do test <file> [--json] [--deny-warnings]",
+    "  do parse <file> [--json] [--types]",
+    "  do fmt <file> [--check]",
+    "  do fmt --check <file>",
+    "  do --help",
+    "  do --version",
     ""
   ].join("\n")
 }
@@ -49,7 +49,7 @@ function usageDiagnostic(message: string): Diagnostic {
     line: 1,
     column: 1,
     length: 0,
-    hint: "运行 wling --help 查看用法"
+    hint: "运行 do --help 查看用法"
   }
 }
 
@@ -424,7 +424,7 @@ export function runCli(argv: string[]): CliResult {
   if (invocation.kind === "version") {
     return {
       exitCode: 0,
-      stdout: `wling ${VERSION}\n`,
+      stdout: `do ${VERSION}\n`,
       stderr: ""
     }
   }

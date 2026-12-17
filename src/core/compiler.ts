@@ -7,7 +7,11 @@ import type {
 } from "./ast.ts"
 import {
   BUILTIN_ASSERT,
-  BUILTIN_PRINT
+  BUILTIN_LEN,
+  BUILTIN_POP,
+  BUILTIN_PRINT,
+  BUILTIN_PUSH,
+  BUILTIN_RANGE
 } from "./bytecode.ts"
 import type {
   CompiledProgram,
@@ -24,7 +28,11 @@ const INT_MAX = 9223372036854775807n
 
 const BUILTIN_IDS: Record<string, number> = {
   print: BUILTIN_PRINT,
-  assert: BUILTIN_ASSERT
+  assert: BUILTIN_ASSERT,
+  len: BUILTIN_LEN,
+  push: BUILTIN_PUSH,
+  pop: BUILTIN_POP,
+  range: BUILTIN_RANGE
 }
 
 const BINARY_OPCODES: Record<string, OpCode> = {
@@ -213,6 +221,8 @@ function tryFoldExpression(
     }
     case "Ident":
     case "CallExpr":
+    case "ListLiteral":
+    case "IndexExpr":
       return undefined
   }
 }
@@ -397,6 +407,13 @@ class Compiler {
         this.#emit("STORE_GLOBAL", global, statement.span)
         return
       }
+      case "IndexAssignStmt": {
+        this.#compileVariableLoad(statement.name.name, statement.name.span)
+        this.#compileExpression(statement.index)
+        this.#compileExpression(statement.value)
+        this.#emit("STORE_INDEX", undefined, statement.span)
+        return
+      }
       case "ExprStmt":
         this.#compileExpression(statement.expression)
         this.#emit("POP", undefined, statement.span)
@@ -494,6 +511,21 @@ class Compiler {
       case "CallExpr":
         this.#compileCall(expression)
         return
+      case "ListLiteral":
+        for (const element of expression.elements) {
+          this.#compileExpression(element)
+        }
+        this.#emit(
+          "MAKE_LIST",
+          expression.elements.length,
+          expression.span
+        )
+        return
+      case "IndexExpr":
+        this.#compileExpression(expression.target)
+        this.#compileExpression(expression.index)
+        this.#emit("LOAD_INDEX", undefined, expression.span)
+        return
       case "IntLiteral":
       case "FloatLiteral":
       case "StringLiteral":
@@ -558,17 +590,21 @@ class Compiler {
   }
 
   #compileIdent(ident: Extract<Expression, { kind: "Ident" }>): void {
-    const local = this.#lookupLocal(ident.name)
+    this.#compileVariableLoad(ident.name, ident.span)
+  }
+
+  #compileVariableLoad(name: string, span: Span): void {
+    const local = this.#lookupLocal(name)
     if (local !== undefined) {
-      this.#emit("LOAD_LOCAL", local, ident.span)
+      this.#emit("LOAD_LOCAL", local, span)
       return
     }
 
-    const global = this.#globalSlots.get(ident.name)
+    const global = this.#globalSlots.get(name)
     if (global === undefined) {
-      throw new Error(`内部错误：未找到变量 ${ident.name}`)
+      throw new Error(`内部错误：未找到变量 ${name}`)
     }
-    this.#emit("LOAD_GLOBAL", global, ident.span)
+    this.#emit("LOAD_GLOBAL", global, span)
   }
 
   #lookupLocal(name: string): number | undefined {

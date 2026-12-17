@@ -9,6 +9,9 @@ export type OpCode =
   | "STORE_LOCAL"
   | "LOAD_GLOBAL"
   | "STORE_GLOBAL"
+  | "MAKE_LIST"
+  | "LOAD_INDEX"
+  | "STORE_INDEX"
   | "POP"
   | "DUP"
   | "ADD"
@@ -61,3 +64,7 @@ export interface CompiledProgram {
 
 export const BUILTIN_PRINT = 0
 export const BUILTIN_ASSERT = 1
+export const BUILTIN_LEN = 2
+export const BUILTIN_PUSH = 3
+export const BUILTIN_POP = 4
+export const BUILTIN_RANGE = 5

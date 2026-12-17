@@ -1,6 +1,10 @@
 import {
   BUILTIN_ASSERT,
-  BUILTIN_PRINT
+  BUILTIN_LEN,
+  BUILTIN_POP,
+  BUILTIN_PRINT,
+  BUILTIN_PUSH,
+  BUILTIN_RANGE
 } from "./bytecode.ts"
 import type {
   CompiledProgram,
@@ -10,11 +14,17 @@ import type {
 import type { Diagnostic, StackFrame } from "./diagnostics.ts"
 import type { Span } from "./span.ts"
 
+export interface RuntimeList {
+  kind: "list"
+  elements: RuntimeValue[]
+}
+
 export type RuntimeValue =
   | bigint
   | number
   | string
   | boolean
+  | RuntimeList
   | undefined
 
 export interface ExecutionResult {
@@ -83,7 +93,27 @@ function formatFloat(value: number): string {
   return text
 }
 
-function formatValue(value: RuntimeValue): string {
+function isRuntimeList(value: RuntimeValue): value is RuntimeList {
+  return (
+    value !== undefined &&
+    typeof value === "object" &&
+    value.kind === "list"
+  )
+}
+
+function formatStringLiteral(value: string): string {
+  return `"${value
+    .replaceAll("\\", "\\\\")
+    .replaceAll("\"", "\\\"")
+    .replaceAll("\n", "\\n")
+    .replaceAll("\t", "\\t")
+    .replaceAll("\r", "\\r")}"`
+}
+
+function formatValue(
+  value: RuntimeValue,
+  insideList = false
+): string {
   if (typeof value === "bigint") {
     return value.toString()
   }
@@ -91,10 +121,15 @@ function formatValue(value: RuntimeValue): string {
     return formatFloat(value)
   }
   if (typeof value === "string") {
-    return value
+    return insideList ? formatStringLiteral(value) : value
   }
   if (typeof value === "boolean") {
     return value ? "true" : "false"
+  }
+  if (isRuntimeList(value)) {
+    return `[${value.elements
+      .map((element) => formatValue(element, true))
+      .join(", ")}]`
   }
   return "undefined"
 }
@@ -263,6 +298,39 @@ class VM {
       case "STORE_GLOBAL": {
         const slot = this.#operand(instruction)
         this.#globals[slot] = this.#pop(frame)
+        return
+      }
+      case "MAKE_LIST": {
+        const count = this.#operand(instruction)
+        const elements: RuntimeValue[] = new Array(count)
+        for (let index = count - 1; index >= 0; index -= 1) {
+          elements[index] = this.#pop(frame)
+        }
+        this.#push(frame, {
+          kind: "list",
+          elements
+        })
+        return
+      }
+      case "LOAD_INDEX": {
+        const index = this.#pop(frame)
+        const list = this.#pop(frame)
+        if (!isRuntimeList(list) || typeof index !== "bigint") {
+          throw new Error("内部错误：LOAD_INDEX 操作数类型不匹配")
+        }
+        this.#checkListIndex(list, index, instruction.span)
+        this.#push(frame, list.elements[Number(index)])
+        return
+      }
+      case "STORE_INDEX": {
+        const value = this.#pop(frame)
+        const index = this.#pop(frame)
+        const list = this.#pop(frame)
+        if (!isRuntimeList(list) || typeof index !== "bigint") {
+          throw new Error("内部错误：STORE_INDEX 操作数类型不匹配")
+        }
+        this.#checkListIndex(list, index, instruction.span)
+        list.elements[Number(index)] = value
         return
       }
       case "POP":
@@ -513,7 +581,78 @@ class VM {
       return
     }
 
+    if (builtin === BUILTIN_LEN) {
+      const list = this.#pop(frame)
+      if (!isRuntimeList(list)) {
+        throw new Error("内部错误：len 参数不是列表")
+      }
+      this.#push(frame, BigInt(list.elements.length))
+      return
+    }
+
+    if (builtin === BUILTIN_PUSH) {
+      const value = this.#pop(frame)
+      const list = this.#pop(frame)
+      if (!isRuntimeList(list)) {
+        throw new Error("内部错误：push 参数不是列表")
+      }
+      list.elements.push(value)
+      this.#push(frame, undefined)
+      return
+    }
+
+    if (builtin === BUILTIN_POP) {
+      const list = this.#pop(frame)
+      if (!isRuntimeList(list)) {
+        throw new Error("内部错误：pop 参数不是列表")
+      }
+      if (list.elements.length === 0) {
+        this.#fail(
+          "E4007",
+          "不能对空列表执行 pop",
+          instruction.span,
+          "先检查 len(list) > 0"
+        )
+      }
+      this.#push(frame, list.elements.pop() as RuntimeValue)
+      return
+    }
+
+    if (builtin === BUILTIN_RANGE) {
+      const count = this.#pop(frame)
+      if (typeof count !== "bigint") {
+        throw new Error("内部错误：range 参数不是 Int")
+      }
+      const elements: RuntimeValue[] = []
+      for (let value = 0n; value < count; value += 1n) {
+        elements.push(value)
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements
+      })
+      return
+    }
+
     throw new Error(`内部错误：未知内置函数 ${builtin}`)
+  }
+
+  #checkListIndex(
+    list: RuntimeList,
+    index: bigint,
+    span: Span
+  ): void {
+    if (
+      index < 0n ||
+      index >= BigInt(list.elements.length)
+    ) {
+      this.#fail(
+        "E4006",
+        `列表索引越界：${index.toString()}`,
+        span,
+        `有效索引范围为 0 到 ${list.elements.length - 1}`
+      )
+    }
   }
 
   #returnFromFrame(value: RuntimeValue): void {

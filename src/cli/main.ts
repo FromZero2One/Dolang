@@ -1,3 +1,5 @@
+#!/usr/bin/env node
+
 import { runCli } from "./app.ts"
 
 const result = runCli(process.argv.slice(2))

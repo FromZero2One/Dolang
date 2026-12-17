@@ -4,7 +4,7 @@ import { lex } from "../src/core/lexer.ts"
 import { tokenHasLineBreakBefore, triviaHasNewline } from "../src/core/token.ts"
 
 function lexSource(source: string) {
-  return lex(source, "test.wling")
+  return lex(source, "test.do")
 }
 
 function tokenKinds(source: string): string[] {
@@ -329,4 +329,35 @@ test("文件开头 BOM 被忽略", () => {
   assert.equal(result.tokens[0].kind, "Identifier")
   assert.equal(result.tokens[0].value, "print")
   assert.equal(result.tokens[0].span.column, 1)
+})
+
+test("识别列表与索引方括号", () => {
+  const result = lexSource("let xs: [Int] = [1, 2]\nprint(xs[0])")
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.deepEqual(
+    result.tokens.map((token) => token.kind),
+    [
+      "Let",
+      "Identifier",
+      "Colon",
+      "LBracket",
+      "Identifier",
+      "RBracket",
+      "Equal",
+      "LBracket",
+      "IntLiteral",
+      "Comma",
+      "IntLiteral",
+      "RBracket",
+      "Identifier",
+      "LParen",
+      "Identifier",
+      "LBracket",
+      "IntLiteral",
+      "RBracket",
+      "RParen",
+      "EOF"
+    ]
+  )
 })

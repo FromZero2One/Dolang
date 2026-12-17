@@ -7,7 +7,7 @@ import type { Instruction } from "../src/core/bytecode.ts"
 import { execute, executeTests } from "../src/core/vm.ts"
 
 function compileSource(source: string) {
-  const parsed = parse(source, "test.wling")
+  const parsed = parse(source, "test.do")
   assert.equal(
     parsed.diagnostics.filter(
       (diagnostic) => diagnostic.severity === "error"
@@ -248,7 +248,7 @@ test("assert 成功与失败", () => {
 
   const topLevel = runSource("assert(false)")
   assert.equal(topLevel.diagnostics[0].code, "E4003")
-  assert.match(topLevel.diagnostics[0].message, /^assert 失败：test\.wling:1:/)
+  assert.match(topLevel.diagnostics[0].message, /^assert 失败：test\.do:1:/)
   assert.deepEqual(
     topLevel.diagnostics[0].stack?.map((frame) => frame.function),
     ["<main>"]
@@ -547,4 +547,95 @@ test("常量折叠结果在运行时正确", () => {
 
   assert.equal(result.diagnostics.length, 0)
   assert.equal(result.stdout, "3\nNaN\nfalse\n")
+})
+
+test("列表字面量、索引、内建函数与引用语义", () => {
+  const result = runSource(
+    "let xs = [3, 1, 2]\n" +
+      "let ys = xs\n" +
+      "push(xs, 4)\n" +
+      "print(ys)\n" +
+      "xs[0] = 9\n" +
+      "print(ys[0])\n" +
+      "print(pop(ys))\n" +
+      "print(len(xs))\n" +
+      "print(range(3))\n" +
+      "print(range(0))\n" +
+      "print(range(-2))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "[3, 1, 2, 4]\n" +
+      "9\n" +
+      "4\n" +
+      "3\n" +
+      "[0, 1, 2]\n" +
+      "[]\n" +
+      "[]\n"
+  )
+})
+
+test("let 列表仍可通过索引和内建函数修改内容", () => {
+  const result = runSource(
+    "let xs = [1]\n" +
+      "xs[0] = 2\n" +
+      "push(xs, 3)\n" +
+      "print(xs)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "[2, 3]\n")
+})
+
+test("函数参数共享列表引用", () => {
+  const result = runSource(
+    "fn append(xs: [Int]) -> Void { push(xs, 4) }\n" +
+      "let xs = [1, 2, 3]\n" +
+      "append(xs)\n" +
+      "print(xs)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "[1, 2, 3, 4]\n")
+})
+
+test("print 递归格式化嵌套列表与字符串", () => {
+  const result = runSource(
+    "let xs: [[String]] = [[\"a\\n\", \"b\\\"c\"], []]\n" +
+      "print(xs)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "[[\"a\\n\", \"b\\\"c\"], []]\n")
+})
+
+test("列表索引越界与空列表 pop 报运行时错误", () => {
+  const outOfRange = runSource(
+    "let xs = [1]\nprint(xs[1])"
+  )
+  assert.equal(outOfRange.diagnostics[0]?.code, "E4006")
+  assert.equal(outOfRange.stdout, "")
+
+  const negative = runSource(
+    "let xs = [1]\nprint(xs[-1])"
+  )
+  assert.equal(negative.diagnostics[0]?.code, "E4006")
+
+  const emptyPop = runSource(
+    "let xs: [Int] = []\nprint(pop(xs))"
+  )
+  assert.equal(emptyPop.diagnostics[0]?.code, "E4007")
+
+  const nested = runSource(
+    "fn first(xs: [Int]) -> Int { return xs[1] }\n" +
+      "let xs = [1]\n" +
+      "print(first(xs))"
+  )
+  assert.equal(nested.diagnostics[0]?.code, "E4006")
+  assert.deepEqual(
+    nested.diagnostics[0].stack?.map((frame) => frame.function),
+    ["first", "<main>"]
+  )
 })

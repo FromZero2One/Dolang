@@ -3,10 +3,16 @@ import test from "node:test"
 import { parse } from "../src/core/parser.ts"
 import { checkProgram } from "../src/core/checker.ts"
 import { compile } from "../src/core/compiler.ts"
+import {
+  BUILTIN_LEN,
+  BUILTIN_POP,
+  BUILTIN_PUSH,
+  BUILTIN_RANGE
+} from "../src/core/bytecode.ts"
 import type { CompiledProgram } from "../src/core/bytecode.ts"
 
 function compileSource(source: string): CompiledProgram {
-  const parsed = parse(source, "test.wling")
+  const parsed = parse(source, "test.do")
   assert.equal(
     parsed.diagnostics.filter(
       (diagnostic) => diagnostic.severity === "error"
@@ -294,4 +300,51 @@ test("函数提升后可在声明前调用", () => {
 
   assert.ok(call)
   assert.equal(call.operand, 0)
+})
+
+test("列表字面量、索引与内建函数生成对应指令", () => {
+  const program = compileSource(
+    "let xs = [1, 2]\n" +
+      "let x = xs[0]\n" +
+      "xs[0] = 3\n" +
+      "let n = len(xs)\n" +
+      "push(xs, 4)\n" +
+      "let last = pop(xs)\n" +
+      "let nums = range(3)"
+  )
+  const ops = mainOps(program)
+
+  assert.ok(ops.includes("MAKE_LIST"))
+  assert.ok(ops.includes("LOAD_INDEX"))
+  assert.ok(ops.includes("STORE_INDEX"))
+  assert.equal(
+    program.main.code.find(
+      (instruction) => instruction.op === "MAKE_LIST"
+    )?.operand,
+    2
+  )
+  assert.deepEqual(
+    program.main.code
+      .filter((instruction) => instruction.op === "CALL_BUILTIN")
+      .map((instruction) => instruction.operand),
+    [
+      BUILTIN_LEN,
+      BUILTIN_PUSH,
+      BUILTIN_POP,
+      BUILTIN_RANGE
+    ]
+  )
+})
+
+test("局部列表索引赋值使用局部槽位", () => {
+  const program = compileSource(
+    "fn f() -> Void { let xs = [1]\nxs[0] = 2 }"
+  )
+  const fn = program.functions[0]
+  const ops = fn.code.map((instruction) => instruction.op)
+
+  assert.ok(ops.includes("MAKE_LIST"))
+  assert.ok(ops.includes("LOAD_LOCAL"))
+  assert.ok(ops.includes("STORE_INDEX"))
+  assert.equal(fn.localCount, 1)
 })
