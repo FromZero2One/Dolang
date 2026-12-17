@@ -11,11 +11,14 @@ import type {
   BinaryOperator,
   Block,
   BoolLiteral,
+  BreakStmt,
   CallExpr,
+  ContinueStmt,
   ExprStmt,
   Expression,
   FloatLiteral,
   FnDecl,
+  ForStmt,
   Ident,
   IfStmt,
   IndexAssignStmt,
@@ -110,6 +113,12 @@ class Parser {
         return this.#parseIfStmt()
       case "While":
         return this.#parseWhileStmt()
+      case "For":
+        return this.#parseForStmt()
+      case "Break":
+        return this.#parseBreakStmt()
+      case "Continue":
+        return this.#parseContinueStmt()
       case "Return":
         return this.#parseReturnStmt()
       case "Test":
@@ -299,6 +308,38 @@ class Parser {
       span: this.#spanFrom(start, this.#previous ?? start),
       condition,
       body
+    }
+  }
+
+  #parseForStmt(): ForStmt {
+    const start = this.#advance()
+    const variable = this.#parseIdentifier("循环变量名")
+    this.#expect("In", "for 语句缺少 in")
+    const iterable = this.#parseExpression()
+    const body = this.#parseBlockWithBraceRule("for 头部")
+
+    return {
+      kind: "ForStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      variable,
+      iterable,
+      body
+    }
+  }
+
+  #parseBreakStmt(): BreakStmt {
+    const start = this.#advance()
+    return {
+      kind: "BreakStmt",
+      span: this.#spanFrom(start, start)
+    }
+  }
+
+  #parseContinueStmt(): ContinueStmt {
+    const start = this.#advance()
+    return {
+      kind: "ContinueStmt",
+      span: this.#spanFrom(start, start)
     }
   }
 

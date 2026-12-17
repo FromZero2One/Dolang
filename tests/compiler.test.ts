@@ -348,3 +348,32 @@ test("局部列表索引赋值使用局部槽位", () => {
   assert.ok(ops.includes("STORE_INDEX"))
   assert.equal(fn.localCount, 1)
 })
+
+test("for、break 与 continue 生成快照和有效跳转", () => {
+  const program = compileSource(
+    "let xs = [1, 2, 3]\n" +
+      "for item in xs {\n" +
+      "    if item == 2 { continue }\n" +
+      "    if item == 3 { break }\n" +
+      "    print(item)\n" +
+      "}"
+  )
+  const ops = mainOps(program)
+
+  assert.ok(ops.includes("LIST_SNAPSHOT"))
+  assert.ok(ops.includes("LOAD_INDEX"))
+  assert.ok(ops.includes("CALL_BUILTIN"))
+  assert.ok(ops.includes("JUMP"))
+
+  for (const instruction of program.main.code) {
+    if (
+      instruction.op === "JUMP" ||
+      instruction.op === "JUMP_IF_FALSE" ||
+      instruction.op === "JUMP_IF_TRUE"
+    ) {
+      assert.ok(instruction.operand !== undefined)
+      assert.ok(instruction.operand >= 0)
+      assert.ok(instruction.operand <= program.main.code.length)
+    }
+  }
+})

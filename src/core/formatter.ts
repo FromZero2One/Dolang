@@ -390,6 +390,22 @@ class Formatter {
         this.#printBlock(statement.body, true)
         return
       }
+      case "ForStmt": {
+        const startIndex = this.#startTokenIndex(statement)
+        const bodyOpenIndex = this.#startTokenIndex(
+          statement.body
+        )
+        this.#printTokenRange(startIndex, bodyOpenIndex)
+        this.#printBlock(statement.body, true)
+        return
+      }
+      case "BreakStmt":
+      case "ContinueStmt": {
+        const startIndex = this.#startTokenIndex(statement)
+        const endIndex = this.#endTokenIndex(statement)
+        this.#printTokenRange(startIndex, endIndex)
+        return
+      }
       case "IfStmt":
         this.#printIfStatement(statement)
         return

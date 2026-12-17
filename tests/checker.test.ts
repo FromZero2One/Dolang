@@ -6,6 +6,7 @@ import type {
   BinaryExpr,
   CallExpr,
   FnDecl,
+  ForStmt,
   ReturnStmt,
   VarDecl
 } from "../src/core/ast.ts"
@@ -548,4 +549,51 @@ test("列表内建函数与保留名", () => {
   assert.deepEqual(codes("let len = 1"), ["E3013"])
   assert.deepEqual(codes("fn push() -> Void {}"), ["E3013"])
   assert.deepEqual(codes("let range = 1"), ["E3013"])
+})
+
+test("for 循环类型、作用域与 break/continue 检查", () => {
+  const valid = checkSource(
+    "let xs = [1, 2, 3]\n" +
+      "for item in xs {\n" +
+      "    if item == 2 { continue }\n" +
+      "    print(item)\n" +
+      "}\n" +
+      "while false { break }"
+  )
+  assert.equal(valid.diagnostics.length, 0)
+  const forStmt = valid.program.statements[1] as ForStmt
+  assert.equal(forStmt.kind, "ForStmt")
+  assert.equal(forStmt.variable.type, "Int")
+
+  assert.deepEqual(codes("for item in 1 {}"), ["E3008"])
+  assert.deepEqual(codes("for item in print(1) {}"), ["E3010"])
+  assert.deepEqual(
+    codes("let item = 1\nfor item in [1] {}"),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes("for item in [1] { item = 2 }"),
+    ["E3004"]
+  )
+  assert.deepEqual(codes("for item in [1] {}\nprint(item)"), [
+    "E3002"
+  ])
+  assert.deepEqual(
+    codes("for item in [1] { for item in [2] {} }"),
+    ["E3003"]
+  )
+  assert.deepEqual(codes("break"), ["E3015"])
+  assert.deepEqual(codes("continue"), ["E3015"])
+  assert.deepEqual(
+    codes("while true { break\nprint(1) }"),
+    ["W1003"]
+  )
+  assert.deepEqual(
+    codes("for item in [1] { continue\nprint(item) }"),
+    ["W1003"]
+  )
+  assert.deepEqual(
+    codes("fn f() -> Int { while true { break } }"),
+    ["E3006"]
+  )
 })

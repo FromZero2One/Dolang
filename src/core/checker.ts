@@ -4,10 +4,13 @@ import type {
   AssignStmt,
   BinaryExpr,
   Block,
+  BreakStmt,
   CallExpr,
+  ContinueStmt,
   ExprStmt,
   Expression,
   FnDecl,
+  ForStmt,
   Ident,
   IfStmt,
   IndexAssignStmt,
@@ -127,10 +130,20 @@ function blockAlwaysReturns(block: Block): boolean {
   return block.statements.some(statementAlwaysReturns)
 }
 
+function blockAlwaysTerminates(block: Block): boolean {
+  return block.statements.some(statementAlwaysTerminates)
+}
+
 function branchAlwaysReturns(branch: Block | IfStmt): boolean {
   return branch.kind === "Block"
     ? blockAlwaysReturns(branch)
     : statementAlwaysReturns(branch)
+}
+
+function branchAlwaysTerminates(branch: Block | IfStmt): boolean {
+  return branch.kind === "Block"
+    ? blockAlwaysTerminates(branch)
+    : statementAlwaysTerminates(branch)
 }
 
 function statementAlwaysReturns(statement: Statement): boolean {
@@ -152,12 +165,34 @@ function statementAlwaysReturns(statement: Statement): boolean {
   }
 }
 
+function statementAlwaysTerminates(statement: Statement): boolean {
+  switch (statement.kind) {
+    case "ReturnStmt":
+    case "BreakStmt":
+    case "ContinueStmt":
+      return true
+    case "Block":
+      return blockAlwaysTerminates(statement)
+    case "IfStmt":
+      if (statement.elseBranch === undefined) {
+        return false
+      }
+      return (
+        blockAlwaysTerminates(statement.thenBranch) &&
+        branchAlwaysTerminates(statement.elseBranch)
+      )
+    default:
+      return false
+  }
+}
+
 class Checker {
   readonly diagnostics: Diagnostic[] = []
   #functions = new Map<string, FunctionSymbol>()
   #testNames = new Set<string>()
   #globalScope = new Scope(null)
   #currentFunction: FunctionSymbol | null = null
+  #loopDepth = 0
 
   check(program: Program): void {
     this.#collectFunctions(program)
@@ -211,14 +246,15 @@ class Checker {
     topLevel: boolean
   ): boolean {
     let guaranteedReturn = false
+    let terminated = false
 
     for (const statement of statements) {
-      if (guaranteedReturn) {
+      if (terminated) {
         this.#report(
           "W1003",
           "不可达代码",
           statement.span,
-          "删除 return 之后的语句"
+          "删除不可达代码"
         )
       }
 
@@ -226,6 +262,9 @@ class Checker {
 
       if (statementAlwaysReturns(statement)) {
         guaranteedReturn = true
+      }
+      if (statementAlwaysTerminates(statement)) {
+        terminated = true
       }
     }
 
@@ -252,6 +291,15 @@ class Checker {
         return
       case "WhileStmt":
         this.#checkWhileStmt(statement, scope)
+        return
+      case "ForStmt":
+        this.#checkForStmt(statement, scope)
+        return
+      case "BreakStmt":
+        this.#checkBreakStmt(statement)
+        return
+      case "ContinueStmt":
+        this.#checkContinueStmt(statement)
         return
       case "ReturnStmt":
         this.#checkReturnStmt(statement, scope)
@@ -463,7 +511,9 @@ class Checker {
     }
 
     const previousFunction = this.#currentFunction
+    const previousLoopDepth = this.#loopDepth
     this.#currentFunction = functionSymbol
+    this.#loopDepth = 0
     const functionScope = new Scope(this.#globalScope)
 
     for (const param of fn.params) {
@@ -491,6 +541,7 @@ class Checker {
 
     this.#setType(fn, functionSymbol.returnType)
     this.#currentFunction = previousFunction
+    this.#loopDepth = previousLoopDepth
   }
 
   #checkParam(
@@ -584,10 +635,13 @@ class Checker {
     }
 
     const previousFunction = this.#currentFunction
+    const previousLoopDepth = this.#loopDepth
     this.#currentFunction = null
+    this.#loopDepth = 0
     const testScope = new Scope(this.#globalScope)
     this.#checkStatements(test.body.statements, testScope, false)
     this.#currentFunction = previousFunction
+    this.#loopDepth = previousLoopDepth
   }
 
   #checkBlock(block: Block, parentScope: Scope): boolean {
@@ -612,7 +666,111 @@ class Checker {
 
   #checkWhileStmt(stmt: WhileStmt, scope: Scope): void {
     this.#checkCondition(stmt.condition, scope)
+    const previousLoopDepth = this.#loopDepth
+    this.#loopDepth += 1
     this.#checkBlock(stmt.body, scope)
+    this.#loopDepth = previousLoopDepth
+  }
+
+  #checkForStmt(stmt: ForStmt, scope: Scope): void {
+    const iterableType = this.#checkExpression(
+      stmt.iterable,
+      scope
+    )
+    let elementType: Type = ERROR_TYPE
+
+    if (iterableType === ERROR_TYPE) {
+      elementType = ERROR_TYPE
+    } else if (iterableType === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能用于 for 遍历",
+        stmt.iterable.span
+      )
+    } else if (!isListType(iterableType)) {
+      this.#report(
+        "E3008",
+        `for 遍历目标必须为列表，实际得到 ${formatType(iterableType)}`,
+        stmt.iterable.span,
+        "for 只能遍历 [T] 列表",
+        undefined,
+        formatType(iterableType)
+      )
+    } else {
+      elementType = iterableType.args[0]
+    }
+
+    const name = stmt.variable.name
+    const reserved = RESERVED_NAMES.has(name)
+
+    if (reserved) {
+      this.#report(
+        "E3013",
+        `不能重定义保留名：${name}`,
+        stmt.variable.span
+      )
+    } else {
+      this.#checkName(name, stmt.variable.span)
+    }
+
+    if (scope.lookupVariable(name) !== undefined) {
+      this.#report(
+        "E3003",
+        `循环变量 ${name} 遮蔽了外层变量`,
+        stmt.variable.span
+      )
+    }
+
+    const functionConflict =
+      !reserved &&
+      (this.#functions.has(name) ||
+        this.#currentFunction?.name === name)
+    if (functionConflict) {
+      this.#report(
+        "E3003",
+        `循环变量 ${name} 与函数名冲突`,
+        stmt.variable.span
+      )
+    }
+
+    this.#setType(stmt.variable, elementType)
+    const loopScope = new Scope(scope)
+    if (!reserved) {
+      loopScope.declare({
+        name,
+        type: elementType,
+        mutable: false,
+        kind: "variable",
+        span: stmt.variable.span
+      })
+    }
+
+    const previousLoopDepth = this.#loopDepth
+    this.#loopDepth += 1
+    this.#checkBlock(stmt.body, loopScope)
+    this.#loopDepth = previousLoopDepth
+  }
+
+  #checkBreakStmt(stmt: BreakStmt): void {
+    if (this.#loopDepth === 0) {
+      this.#report(
+        "E3015",
+        "break 只能出现在循环内",
+        stmt.span,
+        "在 while 或 for 循环内使用 break"
+      )
+    }
+  }
+
+  #checkContinueStmt(stmt: ContinueStmt): void {
+    if (this.#loopDepth === 0) {
+      this.#report(
+        "E3015",
+        "continue 只能出现在循环内",
+        stmt.span,
+        "在 while 或 for 循环内使用 continue"
+      )
+    }
   }
 
   #checkCondition(expr: Expression, scope: Scope): void {

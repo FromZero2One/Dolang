@@ -69,6 +69,27 @@ export interface WhileStmt {
   body: Block
 }
 
+export interface ForStmt {
+  kind: "ForStmt"
+  span: Span
+  type?: string
+  variable: Ident
+  iterable: Expression
+  body: Block
+}
+
+export interface BreakStmt {
+  kind: "BreakStmt"
+  span: Span
+  type?: string
+}
+
+export interface ContinueStmt {
+  kind: "ContinueStmt"
+  span: Span
+  type?: string
+}
+
 export interface ReturnStmt {
   kind: "ReturnStmt"
   span: Span
@@ -195,6 +216,9 @@ export type Statement =
   | FnDecl
   | IfStmt
   | WhileStmt
+  | ForStmt
+  | BreakStmt
+  | ContinueStmt
   | ReturnStmt
   | AssignStmt
   | IndexAssignStmt

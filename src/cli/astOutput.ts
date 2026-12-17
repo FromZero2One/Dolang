@@ -16,6 +16,11 @@ function childrenOf(node: AstNode): AstNode[] {
         : [node.condition, node.thenBranch, node.elseBranch]
     case "WhileStmt":
       return [node.condition, node.body]
+    case "ForStmt":
+      return [node.variable, node.iterable, node.body]
+    case "BreakStmt":
+    case "ContinueStmt":
+      return []
     case "ReturnStmt":
       return node.value === undefined ? [] : [node.value]
     case "AssignStmt":

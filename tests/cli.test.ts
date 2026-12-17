@@ -15,7 +15,7 @@ test("无参数与 --help 输出帮助并退出 0", () => {
   for (const argv of [[], ["--help"]]) {
     const result = runCli(argv)
     assert.equal(result.exitCode, 0)
-    assert.match(result.stdout, /Do 0\.5\.0/)
+    assert.match(result.stdout, /Do 0\.6\.0/)
     assert.match(result.stdout, /do test <file>/)
     assert.match(result.stdout, /do fmt <file>/)
     assert.match(result.stdout, /--version/)
@@ -27,7 +27,7 @@ test("--version 输出版本并退出 0", () => {
   const result = runCli(["--version"])
 
   assert.equal(result.exitCode, 0)
-  assert.equal(result.stdout, "do 0.5.0\n")
+  assert.equal(result.stdout, "do 0.6.0\n")
   assert.equal(result.stderr, "")
 })
 
@@ -844,7 +844,7 @@ test("Node 入口可直接运行", () => {
   )
 
   assert.equal(result.status, 0)
-  assert.equal(result.stdout, "do 0.5.0\n")
+  assert.equal(result.stdout, "do 0.6.0\n")
   assert.equal(result.stderr, "")
 })
 

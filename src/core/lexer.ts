@@ -18,6 +18,10 @@ const KEYWORDS: Record<string, TokenKind> = {
   if: "If",
   else: "Else",
   while: "While",
+  for: "For",
+  in: "In",
+  break: "Break",
+  continue: "Continue",
   return: "Return",
   true: "True",
   false: "False",
@@ -28,9 +32,6 @@ const KEYWORDS: Record<string, TokenKind> = {
 }
 
 const FUTURE_KEYWORDS = new Set([
-  "break",
-  "continue",
-  "for",
   "match",
   "switch",
   "null",

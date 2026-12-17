@@ -13,7 +13,7 @@ function tokenKinds(source: string): string[] {
 
 test("识别关键字、标识符与未来关键字", () => {
   const result = lexSource(
-    "fn let var if else while return true false and or not test assert print Int break"
+    "fn let var if else while for in break continue return true false and or not test assert print Int match"
   )
 
   assert.deepEqual(
@@ -25,6 +25,10 @@ test("识别关键字、标识符与未来关键字", () => {
       "If",
       "Else",
       "While",
+      "For",
+      "In",
+      "Break",
+      "Continue",
       "Return",
       "True",
       "False",
@@ -40,10 +44,10 @@ test("识别关键字、标识符与未来关键字", () => {
     ]
   )
   assert.equal(result.diagnostics.length, 0)
-  assert.equal(result.tokens[13].value, "assert")
-  assert.equal(result.tokens[14].value, "print")
-  assert.equal(result.tokens[15].value, "Int")
-  assert.equal(result.tokens[16].value, "break")
+  assert.equal(result.tokens[17].value, "assert")
+  assert.equal(result.tokens[18].value, "print")
+  assert.equal(result.tokens[19].value, "Int")
+  assert.equal(result.tokens[20].value, "match")
 })
 
 test("关键字区分大小写", () => {

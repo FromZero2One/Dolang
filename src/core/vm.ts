@@ -312,6 +312,17 @@ class VM {
         })
         return
       }
+      case "LIST_SNAPSHOT": {
+        const list = this.#pop(frame)
+        if (!isRuntimeList(list)) {
+          throw new Error("内部错误：LIST_SNAPSHOT 操作数不是列表")
+        }
+        this.#push(frame, {
+          kind: "list",
+          elements: list.elements.slice()
+        })
+        return
+      }
       case "LOAD_INDEX": {
         const index = this.#pop(frame)
         const list = this.#pop(frame)

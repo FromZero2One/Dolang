@@ -49,6 +49,11 @@ const BINARY_OPCODES: Record<string, OpCode> = {
   ">=": "GE"
 }
 
+interface LoopContext {
+  breakJumps: number[]
+  continueJumps: number[]
+}
+
 function inIntRange(value: bigint): boolean {
   return value >= INT_MIN && value <= INT_MAX
 }
@@ -237,6 +242,7 @@ class Compiler {
   #code: Instruction[] = []
   #localScopes: Map<string, number>[] = []
   #localCount = 0
+  #loopStack: LoopContext[] = []
 
   compile(program: Program): CompiledProgram {
     this.#collectFunctions(program)
@@ -273,6 +279,7 @@ class Compiler {
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
+    this.#loopStack = []
 
     for (const statement of program.statements) {
       if (statement.kind === "FnDecl") {
@@ -311,10 +318,12 @@ class Compiler {
     const savedCode = this.#code
     const savedScopes = this.#localScopes
     const savedLocalCount = this.#localCount
+    const savedLoopStack = this.#loopStack
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
+    this.#loopStack = []
 
     for (const param of fn.params) {
       const slot = this.#localCount
@@ -340,16 +349,19 @@ class Compiler {
     this.#code = savedCode
     this.#localScopes = savedScopes
     this.#localCount = savedLocalCount
+    this.#loopStack = savedLoopStack
   }
 
   #compileTest(test: TestDecl): void {
     const savedCode = this.#code
     const savedScopes = this.#localScopes
     const savedLocalCount = this.#localCount
+    const savedLoopStack = this.#loopStack
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
+    this.#loopStack = []
 
     for (const statement of test.body.statements) {
       this.#compileStatement(statement, false)
@@ -373,6 +385,7 @@ class Compiler {
     this.#code = savedCode
     this.#localScopes = savedScopes
     this.#localCount = savedLocalCount
+    this.#loopStack = savedLoopStack
   }
 
   #compileStatement(statement: Statement, topLevel: boolean): void {
@@ -455,9 +468,117 @@ class Compiler {
           undefined,
           statement.span
         )
+        const loopContext: LoopContext = {
+          breakJumps: [],
+          continueJumps: []
+        }
+        this.#loopStack.push(loopContext)
         this.#compileBlock(statement.body)
+        this.#loopStack.pop()
         this.#emit("JUMP", loopStart, statement.span)
-        this.#patch(jumpFalse, this.#code.length)
+        const loopEnd = this.#code.length
+        this.#patch(jumpFalse, loopEnd)
+        for (const jump of loopContext.breakJumps) {
+          this.#patch(jump, loopEnd)
+        }
+        for (const jump of loopContext.continueJumps) {
+          this.#patch(jump, loopStart)
+        }
+        return
+      }
+      case "ForStmt": {
+        const snapshotSlot = this.#localCount
+        this.#localCount += 1
+        const indexSlot = this.#localCount
+        this.#localCount += 1
+        const variableSlot = this.#localCount
+        this.#localCount += 1
+
+        this.#compileExpression(statement.iterable)
+        this.#emit(
+          "LIST_SNAPSHOT",
+          undefined,
+          statement.iterable.span
+        )
+        this.#emit("STORE_LOCAL", snapshotSlot, statement.span)
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(0n),
+          statement.span
+        )
+        this.#emit("STORE_LOCAL", indexSlot, statement.span)
+
+        const loopStart = this.#code.length
+        this.#emit("LOAD_LOCAL", indexSlot, statement.span)
+        this.#emit("LOAD_LOCAL", snapshotSlot, statement.span)
+        this.#emit("CALL_BUILTIN", BUILTIN_LEN, statement.span)
+        this.#emit("LT", undefined, statement.span)
+        const jumpFalse = this.#emit(
+          "JUMP_IF_FALSE",
+          undefined,
+          statement.span
+        )
+
+        this.#emit("LOAD_LOCAL", snapshotSlot, statement.span)
+        this.#emit("LOAD_LOCAL", indexSlot, statement.span)
+        this.#emit("LOAD_INDEX", undefined, statement.span)
+        this.#emit("STORE_LOCAL", variableSlot, statement.span)
+
+        this.#localScopes.push(new Map())
+        this.#currentScope().set(
+          statement.variable.name,
+          variableSlot
+        )
+        const loopContext: LoopContext = {
+          breakJumps: [],
+          continueJumps: []
+        }
+        this.#loopStack.push(loopContext)
+        this.#compileBlock(statement.body)
+        this.#loopStack.pop()
+        this.#localScopes.pop()
+
+        const incrementStart = this.#code.length
+        this.#emit("LOAD_LOCAL", indexSlot, statement.span)
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(1n),
+          statement.span
+        )
+        this.#emit("ADD", undefined, statement.span)
+        this.#emit("STORE_LOCAL", indexSlot, statement.span)
+        this.#emit("JUMP", loopStart, statement.span)
+
+        const loopEnd = this.#code.length
+        this.#patch(jumpFalse, loopEnd)
+        for (const jump of loopContext.breakJumps) {
+          this.#patch(jump, loopEnd)
+        }
+        for (const jump of loopContext.continueJumps) {
+          this.#patch(jump, incrementStart)
+        }
+        return
+      }
+      case "BreakStmt": {
+        const loopContext =
+          this.#loopStack[this.#loopStack.length - 1]
+        if (loopContext === undefined) {
+          throw new Error("内部错误：break 不在循环内")
+        }
+        loopContext.breakJumps.push(
+          this.#emit("JUMP", undefined, statement.span)
+        )
+        return
+      }
+      case "ContinueStmt": {
+        const loopContext =
+          this.#loopStack[this.#loopStack.length - 1]
+        if (loopContext === undefined) {
+          throw new Error("内部错误：continue 不在循环内")
+        }
+        loopContext.continueJumps.push(
+          this.#emit("JUMP", undefined, statement.span)
+        )
         return
       }
       case "ReturnStmt":

@@ -21,7 +21,7 @@ export interface CliResult {
   stderr: string
 }
 
-const VERSION = "0.5.0"
+const VERSION = "0.6.0"
 
 function helpText(): string {
   return [

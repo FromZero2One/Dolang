@@ -639,3 +639,101 @@ test("列表索引越界与空列表 pop 报运行时错误", () => {
     ["first", "<main>"]
   )
 })
+
+test("for 遍历列表并支持 break 与 continue", () => {
+  const result = runSource(
+    "let xs = [1, 2, 3, 4]\n" +
+      "for item in xs {\n" +
+      "    if item == 2 { continue }\n" +
+      "    if item == 4 { break }\n" +
+      "    print(item)\n" +
+      "}"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "1\n3\n")
+})
+
+test("while 中的 continue 回到条件检查", () => {
+  const result = runSource(
+    "var i = 0\n" +
+      "while i < 5 {\n" +
+      "    i = i + 1\n" +
+      "    if i == 2 { continue }\n" +
+      "    if i == 4 { break }\n" +
+      "    print(i)\n" +
+      "}"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "1\n3\n")
+})
+
+test("嵌套循环的 break 与 continue 作用于最内层", () => {
+  const result = runSource(
+    "let rows = [[1, 2], [3, 4]]\n" +
+      "for row in rows {\n" +
+      "    for item in row {\n" +
+      "        if item == 2 { continue }\n" +
+      "        if item == 4 { break }\n" +
+      "        print(item)\n" +
+      "    }\n" +
+      "}"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "1\n3\n")
+})
+
+test("for 使用浅快照遍历，不受循环内列表增删影响", () => {
+  const result = runSource(
+    "let xs = [1, 2, 3]\n" +
+      "for item in xs {\n" +
+      "    if item == 1 { push(xs, 4) }\n" +
+      "    if item == 2 { pop(xs) }\n" +
+      "    print(item)\n" +
+      "}\n" +
+      "print(xs)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "1\n2\n3\n[1, 2, 3]\n")
+})
+
+test("for 浅快照仍共享嵌套列表引用", () => {
+  const result = runSource(
+    "let inner = [1]\n" +
+      "let xs = [inner]\n" +
+      "for item in xs {\n" +
+      "    push(item, 2)\n" +
+      "    push(xs, [3])\n" +
+      "}\n" +
+      "print(inner)\n" +
+      "print(xs)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "[1, 2]\n[[1, 2], [3]]\n"
+  )
+})
+
+test("for 可遍历 range 与空列表", () => {
+  const indexed = runSource(
+    "let xs = [10, 20]\n" +
+      "for i in range(len(xs)) {\n" +
+      "    print(xs[i])\n" +
+      "}"
+  )
+  assert.equal(indexed.diagnostics.length, 0)
+  assert.equal(indexed.stdout, "10\n20\n")
+
+  const empty = runSource(
+    "let xs: [Int] = []\n" +
+      "for item in xs { print(item) }\n" +
+      "print(\"done\")"
+  )
+  assert.equal(empty.diagnostics.length, 0)
+  assert.equal(empty.stdout, "done\n")
+})

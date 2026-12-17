@@ -10,6 +10,7 @@ export type OpCode =
   | "LOAD_GLOBAL"
   | "STORE_GLOBAL"
   | "MAKE_LIST"
+  | "LIST_SNAPSHOT"
   | "LOAD_INDEX"
   | "STORE_INDEX"
   | "POP"

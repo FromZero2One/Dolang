@@ -402,3 +402,28 @@ test("格式化列表类型、字面量、索引与索引赋值", () => {
   assert.equal(second.text, result.text)
   assert.equal(second.changed, false)
 })
+
+test("格式化 for、break 与 continue", () => {
+  const result = format(
+    "for item in [1,2,3]{\n" +
+      "if item==2{continue}\n" +
+      "if item==3{break}\n" +
+      "print(item)\n" +
+      "}"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "for item in [1, 2, 3] {\n" +
+      "    if item == 2 {\n" +
+      "        continue\n" +
+      "    }\n" +
+      "    if item == 3 {\n" +
+      "        break\n" +
+      "    }\n" +
+      "    print(item)\n" +
+      "}\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+})

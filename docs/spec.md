@@ -1,6 +1,6 @@
-# Do 语言规范（v0.6 草案）
+# Do 语言规范（v0.6）
 
-> 状态：v0.5 已实现；v0.6 动态列表部分已实现，`for` / `break` / `continue` 仍为待实现设计。
+> 状态：v0.6 已实现，包含动态列表、索引、内置函数与 `for` / `break` / `continue`。
 > 日期：2026-12-17
 > 实现：TypeScript 编写，零 npm 依赖，Node 24 原生运行 TS。
 
@@ -228,7 +228,7 @@ test "fib 前几项" {
 - 条件表达式（`if`、`while`）必须为 `Bool`，没有 truthiness。
 - 变量声明：有类型标注时，初始值必须可赋给该类型；无标注时由初始值推断。
 - 作用域规则：
-  - 块 `{}` 引入新作用域；`if` 与 `while` 的块是作用域；顶层块不是全局作用域。
+  - 块 `{}` 引入新作用域；`if`、`while` 与 `for` 的块是作用域；顶层块不是全局作用域。
   - 函数参数与函数体同属函数作用域。
   - 变量初始值中的同名引用尚未生效（`let x = x + 1` 报 `E3002`）。
   - 同作用域重复声明报错；内层作用域禁止遮蔽外层变量（`E3003`）。
@@ -448,11 +448,11 @@ do --version
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
 - `do parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
 - `do parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
-- AST 节点 `kind`（MVP）：`Program`、`VarDecl`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ReturnStmt`、`AssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
+- AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
 - `do parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
 - `do fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
 - `do fmt <file>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。
-- `do` 无参数时打印帮助并退出 0；`--help` 列出全部子命令与退出码；`--version` 输出 `do <major>.<minor>.<patch>`（如 `do 0.5.0`），退出 0。
+- `do` 无参数时打印帮助并退出 0；`--help` 列出全部子命令与退出码；`--version` 输出 `do <major>.<minor>.<patch>`（如 `do 0.6.0`），退出 0。
 - 由于 `do` 在部分 shell 中是保留字：PowerShell 使用 `& do ...`，bash 使用 `command do ...` 或完整路径；也可直接运行 `node src/cli/main.ts`。
 - 未知 flag 或缺参数报 `E5002`，退出 2。
 - MVP 只接受单个源文件。
@@ -538,8 +538,7 @@ do --version
 - 结构化诊断与 `--json` 输出（含错误恢复）
 - `test` 块与 `do test`
 - `do fmt` 与 `docs/llms.txt`
-- v0.6 已实现：动态列表、索引、`len` / `push` / `pop` / `range`（见第 14 节）
-- v0.6 规划：`for` / `break` / `continue`
+- v0.6 已实现：动态列表、索引、`len` / `push` / `pop` / `range`、`for` / `break` / `continue`（见第 14 节）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -559,14 +558,14 @@ do --version
 
 ## 12. 里程碑
 
-- **M0** 规范 v0.5 定稿（v0.6 草案在此基础上扩展）
+- **M0** 规范 v0.6 定稿（在 v0.5 基线上扩展 M9 列表与循环）
 - **M1** 词法 + 语法 + 错误恢复 + JSON 诊断
 - **M2** 类型检查（返回路径、遮蔽检查、命名警告）
 - **M3** 字节码编译器 + 栈式 VM
 - **M4** `do fmt` + `docs/llms.txt` + 示例集
 - **M5** `test` 块 + 一致性测试
 - **M9-List（v0.6 已实现）** 动态列表、索引、`len` / `push` / `pop` / `range`
-- **M9-Loop（v0.6 规划）** `for` / `break` / `continue`
+- **M9-Loop（v0.6 已实现）** `for` / `break` / `continue`
 
 ## 13. 变更记录
 
@@ -580,10 +579,11 @@ do --version
 - 2026-12-17：项目由 WLing 更名为 Do，CLI 改为 `do`，源码扩展名改为 `.do`，代码块标记改为 `do` / `do-fail`。
 - 2026-12-17：v0.6 草案：新增 M9「列表与循环」设计，定义 `[T]` 动态列表、索引、`len`/`push`/`pop`/`range`、`for`/`break`/`continue` 与错误码 `E3015`/`E3016`/`E4006`/`E4007`；尚未实现。
 - 2026-12-17：v0.6 列表实现：动态列表、索引读写、`len`/`push`/`pop`/`range`、列表 `print` 格式、`E3016`/`E4006`/`E4007` 与通用冒泡排序示例已落地；`for`/`break`/`continue` 仍待实现。
+- 2026-12-17：v0.6 循环实现：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、循环内不可达代码检查、格式化器与 AST 输出落地；`docs/llms.txt` 同步到 v0.6。
 
-## 14. M9 设计草案：列表与循环（v0.6）
+## 14. M9 设计：列表与循环（v0.6）
 
-> 本节记录 M9 的设计与实现状态。动态列表部分已实现；`for` / `break` / `continue` 仍为待实现设计。`docs/llms.txt` 待列表与循环全部完成后统一同步；本节示例使用 `text` / `ebnf` 代码块，避免被 `do` 代码块提取器误执行。
+> 本节记录 M9 的设计与实现状态。动态列表与循环均已实现，`docs/llms.txt` 已同步；本节示例使用 `text` / `ebnf` 代码块，避免被 `do` 代码块提取器误执行。
 
 ### 14.1 目标与非目标
 
@@ -713,11 +713,11 @@ for index in range(len(numbers)) {
 ### 14.7 实现设计
 
 - **类型系统**：内部 `Type` 从字符串联合扩展为结构化类型 `PrimitiveType | TypeApp | ErrorType`；`TypeApp` 为 `{ name: string, args: Type[] }`，`[T]` 内部表示为 `TypeApp("List", [T])`，用于统一表示嵌套列表和未来用户泛型类型。AST 的 `type` 字段和诊断中的类型文本仍序列化为 `"[Int]"` 形式。
-- **AST**：已新增 `ListLiteral`、`IndexExpr`、`IndexAssignStmt`；`ForStmt`、`BreakStmt`、`ContinueStmt` 待实现。`typeAnnotation` / `returnType` 保留规范字符串形式，例如 `"[Int]"`。
-- **解析器**：已支持 `[` / `]` 括号深度（内部换行忽略）、列表字面量、索引表达式、索引赋值；索引赋值通过向前看 `IDENT "[" expression "]" "="` 区分普通表达式。`for` / `in` / `break` / `continue` 待实现。
-- **类型检查器**：已使用期望类型传播处理空列表；对 `len` / `push` / `pop` 做内建多态检查，而不是引入用户泛型。`for` 循环变量作用域、`break` / `continue` 位置检查与不可达代码扩展待实现。
-- **编译器与 VM**：运行时已增加 `RuntimeList`（包含元素数组的引用对象）；新增 `MAKE_LIST`、`LOAD_INDEX`、`STORE_INDEX` 指令，`len` / `push` / `pop` / `range` 通过 `CALL_BUILTIN` 调用；VM 已负责 `E4006` / `E4007` 检查和列表 `print` 格式化。`for` 快照遍历与 `break` / `continue` 跳转待实现。
-- **格式化器与测试**：已增加列表字面量、索引与索引赋值的格式规则，并补齐词法、解析、类型检查、编译器、VM、格式化器与一致性测试；循环相关格式规则待实现。
+- **AST**：已新增 `ListLiteral`、`IndexExpr`、`IndexAssignStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`。`typeAnnotation` / `returnType` 保留规范字符串形式，例如 `"[Int]"`。
+- **解析器**：已支持 `[` / `]` 括号深度（内部换行忽略）、列表字面量、索引表达式、索引赋值；索引赋值通过向前看 `IDENT "[" expression "]" "="` 区分普通表达式。已支持 `for` / `in` / `break` / `continue`。
+- **类型检查器**：已使用期望类型传播处理空列表；对 `len` / `push` / `pop` 做内建多态检查，而不是引入用户泛型。已实现 `for` 循环变量作用域、`break` / `continue` 位置检查与不可达代码扩展。
+- **编译器与 VM**：运行时已增加 `RuntimeList`（包含元素数组的引用对象）；新增 `MAKE_LIST`、`LIST_SNAPSHOT`、`LOAD_INDEX`、`STORE_INDEX` 指令，`len` / `push` / `pop` / `range` 通过 `CALL_BUILTIN` 调用；VM 已负责 `E4006` / `E4007` 检查和列表 `print` 格式化。已实现 `for` 浅快照遍历与 `break` / `continue` 跳转。
+- **格式化器与测试**：已增加列表字面量、索引、索引赋值、`for`、`break`、`continue` 的格式规则，并补齐词法、解析、类型检查、编译器、VM、格式化器与一致性测试。
 
 ### 14.8 未来泛型与自定义类型扩展路径
 
@@ -735,4 +735,4 @@ for index in range(len(numbers)) {
 ### 14.9 实现状态
 
 - **M9-List（已实现）**：`[` / `]`、列表类型与字面量、索引表达式、索引赋值、空列表上下文推断、`len` / `push` / `pop` / `range`、运行时越界与空列表 `pop` 检查、列表 `print` 格式、格式化器、AST 输出、测试，以及通用列表版 `examples/bubble_sort.do`。
-- **M9-Loop（待实现）**：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、不可达代码扩展与相关测试；完成后再统一更新 `docs/llms.txt`。
+- **M9-Loop（已实现）**：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、不可达代码扩展、格式化器、AST 输出与相关测试；`docs/llms.txt` 已同步。

@@ -6,6 +6,7 @@ import type {
   BinaryExpr,
   CallExpr,
   FnDecl,
+  ForStmt,
   IfStmt,
   IndexAssignStmt,
   IndexExpr,
@@ -205,24 +206,57 @@ test("比较运算不可连写与一元加", () => {
 })
 
 test("未来关键字报 E2002 并带 hint", () => {
-  const statement = parseSource("break")
+  const statement = parseSource("match")
   assert.equal(statement.diagnostics[0].code, "E2002")
   assert.equal(statement.diagnostics[0].hint, "MVP 不支持该特性")
 
-  const expression = parseSource("let x = break")
+  const expression = parseSource("let x = match")
   assert.equal(expression.diagnostics[0].code, "E2002")
   assert.equal(expression.diagnostics[0].hint, "MVP 不支持该特性")
 
-  const testName = parseSource("test break {}")
+  const testName = parseSource("test match {}")
   assert.equal(testName.diagnostics[0].code, "E2002")
   assert.equal(testName.diagnostics[0].hint, "MVP 不支持该特性")
 
-  const separated = parseSource("break; let x = 1")
+  const separated = parseSource("match; let x = 1")
   assert.deepEqual(
     separated.diagnostics.map((diagnostic) => diagnostic.code),
     ["E2002"]
   )
   assert.equal(separated.program.statements.length, 1)
+})
+
+test("for、break 与 continue 解析", () => {
+  const result = parseSource(
+    "for item in xs {\n" +
+      "    print(item)\n" +
+      "    if item == 2 { break }\n" +
+      "    continue\n" +
+      "}"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const forStmt = result.program.statements[0] as ForStmt
+  assert.equal(forStmt.kind, "ForStmt")
+  assert.equal(forStmt.variable.name, "item")
+  assert.equal(forStmt.iterable.kind, "Ident")
+  assert.equal(forStmt.body.statements[0].kind, "ExprStmt")
+  assert.equal(forStmt.body.statements[1].kind, "IfStmt")
+  assert.equal(forStmt.body.statements[2].kind, "ContinueStmt")
+
+  const ifStmt = forStmt.body.statements[1]
+  if (ifStmt.kind === "IfStmt") {
+    assert.equal(ifStmt.thenBranch.statements[0].kind, "BreakStmt")
+  }
+
+  assert.ok(errorCodes("for item xs {}").includes("E2001"))
+  assert.ok(errorCodes("for item in xs\n{}").includes("E2002"))
+  assert.equal(errorCodes("for item in xs {}").length, 0)
+
+  const text = formatAstText(result.program)
+  assert.match(text, /ForStmt/)
+  assert.match(text, /BreakStmt/)
+  assert.match(text, /ContinueStmt/)
 })
 
 test("fn 与 test 只能顶层", () => {
