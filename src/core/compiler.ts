@@ -429,6 +429,20 @@ class Compiler {
         this.#emit("STORE_INDEX", undefined, statement.span)
         return
       }
+      case "FieldAssignStmt": {
+        this.#compileVariableLoad(
+          statement.target.name,
+          statement.target.span
+        )
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(statement.field.name),
+          statement.field.span
+        )
+        this.#compileExpression(statement.value)
+        this.#emit("STORE_FIELD", undefined, statement.span)
+        return
+      }
       case "ExprStmt":
         this.#compileExpression(statement.expression)
         this.#emit("POP", undefined, statement.span)
@@ -596,6 +610,8 @@ class Compiler {
         return
       case "FnDecl":
       case "TestDecl":
+      case "TypeAliasDecl":
+      case "StructDecl":
         return
     }
   }
@@ -648,6 +664,35 @@ class Compiler {
         this.#compileExpression(expression.target)
         this.#compileExpression(expression.index)
         this.#emit("LOAD_INDEX", undefined, expression.span)
+        return
+      case "FieldExpr":
+        this.#compileExpression(expression.target)
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(expression.field.name),
+          expression.field.span
+        )
+        this.#emit("LOAD_FIELD", undefined, expression.span)
+        return
+      case "StructLiteral":
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(expression.typeName.name),
+          expression.typeName.span
+        )
+        for (const field of expression.fields) {
+          this.#emit(
+            "PUSH_CONST",
+            this.#addConstant(field.name.name),
+            field.name.span
+          )
+          this.#compileExpression(field.value)
+        }
+        this.#emit(
+          "MAKE_STRUCT",
+          expression.fields.length,
+          expression.span
+        )
         return
       case "IntLiteral":
       case "FloatLiteral":

@@ -5,6 +5,8 @@ import { formatAstText, serializeAstJson } from "../src/cli/astOutput.ts"
 import type {
   BinaryExpr,
   CallExpr,
+  FieldAssignStmt,
+  FieldExpr,
   FnDecl,
   ForStmt,
   IfStmt,
@@ -13,6 +15,9 @@ import type {
   IntLiteral,
   ListLiteral,
   ReturnStmt,
+  StructDecl,
+  StructLiteral,
+  TypeAliasDecl,
   UnaryExpr,
   VarDecl,
   WhileStmt
@@ -282,6 +287,10 @@ test("fn 与 test 只能顶层", () => {
   const testDecl = parseSource("{ test \"x\" {} }")
   assert.equal(testDecl.diagnostics[0].code, "E2002")
   assert.match(testDecl.diagnostics[0].message, /test 只能出现在顶层/)
+
+  const typeAlias = parseSource("{ type Local = Int }")
+  assert.equal(typeAlias.diagnostics[0].code, "E2002")
+  assert.match(typeAlias.diagnostics[0].message, /type 只能出现在顶层/)
 })
 
 test("花括号必须与声明或条件同行", () => {
@@ -407,7 +416,7 @@ test("未闭合括号与块报 E2004", () => {
 test("尾随逗号与非法类型名", () => {
   assert.ok(errorCodes("fn f(a: Int,) -> Void {}").includes("E2002"))
   assert.ok(errorCodes("f(1,)").includes("E2002"))
-  assert.ok(errorCodes("let x: Foo = 1").includes("E2001"))
+  assert.ok(errorCodes("let x: 123 = 1").includes("E2001"))
 })
 
 test("AST 文本树格式", () => {
@@ -516,6 +525,14 @@ test("列表内部允许换行且拒绝尾随逗号", () => {
       (diagnostic) => diagnostic.code === "E2002"
     )
   )
+
+  const ifBlock = parseSource(
+    "let flag = true\n" +
+      "if flag {\n" +
+      "    print(1)\n" +
+      "}"
+  )
+  assert.equal(ifBlock.diagnostics.length, 0)
 })
 
 test("AST 输出包含列表与索引节点", () => {
@@ -532,18 +549,97 @@ test("AST 输出包含列表与索引节点", () => {
   assert.equal(json.ast.statements[1].index.kind, "IntLiteral")
 })
 
-test("类型节点保留 span 并区分未知类型", () => {
+test("类型节点保留 span 并保留未知类型", () => {
   const result = parseSource(
     "let xs: [Int] = [1]\n" +
       "let bad: Foo = 1"
   )
   const [xs, bad] = result.program.statements as VarDecl[]
 
-  assert.equal(result.diagnostics[0].code, "E2001")
+  assert.equal(result.diagnostics.length, 0)
   assert.equal(xs.typeAnnotation?.kind, "ListType")
   assert.equal(xs.typeAnnotation?.span.length, 5)
   assert.equal(bad.typeAnnotation?.kind, "NamedType")
   if (bad.typeAnnotation?.kind === "NamedType") {
     assert.equal(bad.typeAnnotation.name, "Foo")
   }
+})
+
+test("解析顶层类型别名并输出目标类型", () => {
+  const result = parseSource(
+    "type UserId = Int\n" +
+      "type Scores = [Int]"
+  )
+  const [userId, scores] = result.program
+    .statements as TypeAliasDecl[]
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(userId.kind, "TypeAliasDecl")
+  assert.equal(userId.name.name, "UserId")
+  assert.equal(userId.target.kind, "PrimitiveType")
+  assert.equal(scores.target.kind, "ListType")
+
+  const json = JSON.parse(serializeAstJson(result.program))
+  assert.equal(json.ast.statements[0].target, "Int")
+  assert.equal(json.ast.statements[1].target, "[Int]")
+  assert.match(formatAstText(result.program), /TypeAliasDecl/)
+})
+
+test("解析结构体声明、字面量、字段访问与赋值", () => {
+  const result = parseSource(
+    "struct Point {\n" +
+      "    x: Int\n" +
+      "    y: Int\n" +
+      "}\n" +
+      "let point = Point { x: 1, y: 2 }\n" +
+      "let x = point.x\n" +
+      "point.x = 3\n"
+  )
+  const [decl, point, x, assign] = result.program
+    .statements as [
+      StructDecl,
+      VarDecl,
+      VarDecl,
+      FieldAssignStmt
+    ]
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(decl.kind, "StructDecl")
+  assert.equal(decl.fields.length, 2)
+  assert.equal(decl.fields[0].name.name, "x")
+  assert.equal(point.initializer.kind, "StructLiteral")
+  assert.equal(
+    (point.initializer as StructLiteral).fields.length,
+    2
+  )
+  assert.equal(x.initializer.kind, "FieldExpr")
+  assert.equal((x.initializer as FieldExpr).field.name, "x")
+  assert.equal(assign.kind, "FieldAssignStmt")
+  assert.equal(assign.field.name, "x")
+
+  const json = JSON.parse(serializeAstJson(result.program))
+  assert.equal(json.ast.statements[0].kind, "StructDecl")
+  assert.equal(
+    json.ast.statements[0].fields[0].typeAnnotation,
+    "Int"
+  )
+  assert.equal(
+    json.ast.statements[1].initializer.kind,
+    "StructLiteral"
+  )
+})
+
+test("结构体只能顶层声明且字面量不支持尾随逗号", () => {
+  const nested = parseSource("{ struct Local { x: Int } }")
+  assert.equal(nested.diagnostics[0].code, "E2002")
+  assert.match(nested.diagnostics[0].message, /struct 只能出现在顶层/)
+
+  const trailing = parseSource(
+    "let point = Point { x: 1, }"
+  )
+  assert.ok(
+    trailing.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
 })

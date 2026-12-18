@@ -427,3 +427,58 @@ test("格式化 for、break 与 continue", () => {
   )
   assert.equal(result.diagnostics.length, 0)
 })
+
+test("格式化顶层类型别名", () => {
+  const result = format(
+    "type UserId=Int\n" +
+      "type Scores=[Int]\n" +
+      "let x:UserId=1\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "type UserId = Int\n" +
+      "\n" +
+      "type Scores = [Int]\n" +
+      "\n" +
+      "let x: UserId = 1\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})
+
+test("格式化结构体声明、字面量与字段访问", () => {
+  const result = format(
+    "struct Point{x:Int\n" +
+      "y:Int}\n" +
+      "let point=Point{x:1,y:2}\n" +
+      "let x=point . x\n" +
+      "point . x=3\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "struct Point {\n" +
+      "    x: Int\n" +
+      "    y: Int\n" +
+      "}\n" +
+      "\n" +
+      "let point = Point { x: 1, y: 2 }\n" +
+      "\n" +
+      "let x = point.x\n" +
+      "\n" +
+      "point.x = 3\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})

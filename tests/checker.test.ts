@@ -62,6 +62,152 @@ test("变量推断、显式类型与赋值", () => {
   )
 })
 
+test("类型别名解析与透明语义", () => {
+  const valid = checkSource(
+    "type UserId = Int\n" +
+      "type Scores = [Int]\n" +
+      "type Grid = [[Int]]\n" +
+      "type Forward = Later\n" +
+      "type Later = Int\n" +
+      "type Nested = [Later]\n" +
+      "let id: UserId = 1\n" +
+      "let same: Int = id\n" +
+      "let scores: Scores = [90, 80]\n" +
+      "let grid: Grid = [[1]]\n" +
+      "let forward: Forward = 2\n" +
+      "let nested: Nested = [3]\n" +
+      "fn first(xs: Scores) -> UserId { return xs[0] }"
+  )
+
+  assert.equal(valid.diagnostics.length, 0)
+  assert.equal((valid.program.statements[6] as VarDecl).type, "Int")
+  assert.equal((valid.program.statements[8] as VarDecl).type, "[Int]")
+  assert.equal((valid.program.statements[9] as VarDecl).type, "[[Int]]")
+  assert.equal((valid.program.statements[10] as VarDecl).type, "Int")
+  assert.equal((valid.program.statements[11] as VarDecl).type, "[Int]")
+  assert.equal((valid.program.statements[12] as FnDecl).type, "Int")
+
+  assert.deepEqual(codes("let x: Missing = 1"), ["E3017"])
+  assert.deepEqual(codes("type Bad = Missing"), ["E3017"])
+  assert.deepEqual(codes("type A = B\ntype B = A"), ["E3018"])
+  assert.deepEqual(codes("type A = A"), ["E3018"])
+  assert.deepEqual(codes("type A = Int\ntype A = String"), ["E3003"])
+  assert.deepEqual(codes("type Int = String"), ["E3013"])
+  assert.deepEqual(codes("type user_id = Int"), ["W1001"])
+  assert.deepEqual(
+    codes("type Scores = [Int]\nlet xs: Scores = [\"a\"]"),
+    ["E3001"]
+  )
+})
+
+test("结构体声明、构造与字段访问类型检查", () => {
+  const valid = checkSource(
+    "struct Point {\n" +
+      "    x: Int\n" +
+      "    y: Int\n" +
+      "}\n" +
+      "type PointAlias = Point\n" +
+      "fn point_x(point: Point) -> Int { return point.x }\n" +
+      "let point = Point { x: 1, y: 2 }\n" +
+      "let alias = point\n" +
+      "let x = point.x\n" +
+      "point.x = 3\n" +
+      "let points: [Point] = [Point { x: 1, y: 2 }]\n" +
+      "let alias_point: PointAlias = PointAlias { x: 4, y: 5 }\n" +
+      "let reordered = Point { y: 2, x: 1 }"
+  )
+
+  assert.equal(valid.diagnostics.length, 0)
+  assert.equal((valid.program.statements[3] as VarDecl).type, "Point")
+  assert.equal((valid.program.statements[4] as VarDecl).type, "Point")
+  assert.equal((valid.program.statements[5] as VarDecl).type, "Int")
+  assert.equal((valid.program.statements[7] as VarDecl).type, "[Point]")
+  assert.equal((valid.program.statements[8] as VarDecl).type, "Point")
+  assert.equal((valid.program.statements[9] as VarDecl).type, "Point")
+  assert.equal((valid.program.statements[2] as FnDecl).type, "Int")
+
+  assert.deepEqual(
+    codes(
+      "struct Point {\n" +
+        "    x: Int\n" +
+        "    x: Int\n" +
+        "}"
+    ),
+    ["E3003"]
+  )
+  assert.deepEqual(codes("struct Empty {}"), ["E3020"])
+  assert.deepEqual(
+    codes("struct Node { children: [Node] }"),
+    ["E3018"]
+  )
+  assert.deepEqual(
+    codes(
+      "type NodeList = [Node]\n" +
+        "struct Node { children: NodeList }"
+    ),
+    ["E3018"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Point { x: Int }\n" +
+        "let point = Point { x: 1 }\n" +
+        "let value = point.y"
+    ),
+    ["E3019"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Point {\n" +
+        "    x: Int\n" +
+        "    y: Int\n" +
+        "}\n" +
+        "let point = Point { x: 1 }"
+    ),
+    ["E3020"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Point { x: Int }\n" +
+        "let point = Point { x: 1, x: 2 }"
+    ),
+    ["E3020"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Point { x: Int }\n" +
+        "let point = Point { x: 1, y: 2 }"
+    ),
+    ["E3019"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Point { x: Int }\n" +
+        "let point = Point { x: 1 }\n" +
+        "point.x = \"a\""
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Point { x: Int }\n" +
+        "let point = Point { x: 1 }\n" +
+        "let same = point == point"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(codes("struct Bad { x: Void }"), ["E3010"])
+  assert.deepEqual(
+    codes("type Point = Int\nstruct Point { x: Int }"),
+    ["E3003"]
+  )
+  assert.deepEqual(codes("struct point { x: Int }"), ["W1001"])
+  assert.deepEqual(codes("struct Point { X: Int }"), ["W1002"])
+  assert.deepEqual(
+    codes("struct Point { x: Int }\nlet value = Point"),
+    ["E3002"]
+  )
+})
+
 test("函数提升、递归与顶层变量可见性", () => {
   assert.equal(
     codes("let x = 1\nfn f() -> Int { return x }\nlet y = f()").length,

@@ -36,6 +36,37 @@ function mainOps(program: CompiledProgram): string[] {
   return program.main.code.map((instruction) => instruction.op)
 }
 
+test("类型别名不生成运行时指令", () => {
+  const withAlias = compileSource(
+    "type UserId = Int\n" +
+      "let id: UserId = 1\n" +
+      "print(id)"
+  )
+  const direct = compileSource(
+    "let id: Int = 1\n" +
+      "print(id)"
+  )
+
+  assert.deepEqual(mainOps(withAlias), mainOps(direct))
+})
+
+test("结构体声明、字面量与字段访问生成对应指令", () => {
+  const program = compileSource(
+    "struct Point {\n" +
+      "    x: Int\n" +
+      "    y: Int\n" +
+      "}\n" +
+      "let point = Point { x: 1, y: 2 }\n" +
+      "let x = point.x\n" +
+      "point.x = 3"
+  )
+  const ops = mainOps(program)
+
+  assert.ok(ops.includes("MAKE_STRUCT"))
+  assert.ok(ops.includes("LOAD_FIELD"))
+  assert.ok(ops.includes("STORE_FIELD"))
+})
+
 test("常量折叠安全运算", () => {
   const arithmetic = compileSource("print(1 + 2)")
   assert.ok(

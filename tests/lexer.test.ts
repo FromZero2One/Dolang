@@ -13,7 +13,7 @@ function tokenKinds(source: string): string[] {
 
 test("识别关键字、标识符与未来关键字", () => {
   const result = lexSource(
-    "fn let var if else while for in break continue return true false and or not test assert print Int match"
+    "fn let var if else while for in break continue return true false and or not test type assert print Int match"
   )
 
   assert.deepEqual(
@@ -36,6 +36,7 @@ test("识别关键字、标识符与未来关键字", () => {
       "Or",
       "Not",
       "Test",
+      "Type",
       "Identifier",
       "Identifier",
       "Identifier",
@@ -44,10 +45,10 @@ test("识别关键字、标识符与未来关键字", () => {
     ]
   )
   assert.equal(result.diagnostics.length, 0)
-  assert.equal(result.tokens[17].value, "assert")
-  assert.equal(result.tokens[18].value, "print")
-  assert.equal(result.tokens[19].value, "Int")
-  assert.equal(result.tokens[20].value, "match")
+  assert.equal(result.tokens[18].value, "assert")
+  assert.equal(result.tokens[19].value, "print")
+  assert.equal(result.tokens[20].value, "Int")
+  assert.equal(result.tokens[21].value, "match")
 })
 
 test("关键字区分大小写", () => {
@@ -58,6 +59,16 @@ test("关键字区分大小写", () => {
     ["Identifier", "Identifier", "Identifier", "EOF"]
   )
   assert.equal(result.diagnostics.length, 0)
+})
+
+test("识别结构体关键字与字段点号", () => {
+  assert.deepEqual(tokenKinds("struct point.x"), [
+    "Struct",
+    "Identifier",
+    "Dot",
+    "Identifier",
+    "EOF"
+  ])
 })
 
 test("识别全部运算符与标点", () => {

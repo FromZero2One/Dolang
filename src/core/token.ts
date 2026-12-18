@@ -23,6 +23,8 @@ export type TokenKind =
   | "Or"
   | "Not"
   | "Test"
+  | "Type"
+  | "Struct"
   | "LParen"
   | "RParen"
   | "LBracket"
@@ -45,6 +47,7 @@ export type TokenKind =
   | "LessEqual"
   | "Greater"
   | "GreaterEqual"
+  | "Dot"
   | "Invalid"
   | "EOF"
 

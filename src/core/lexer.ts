@@ -28,7 +28,9 @@ const KEYWORDS: Record<string, TokenKind> = {
   and: "And",
   or: "Or",
   not: "Not",
-  test: "Test"
+  test: "Test",
+  type: "Type",
+  struct: "Struct"
 }
 
 const FUTURE_KEYWORDS = new Set([
@@ -378,10 +380,7 @@ class Lexer {
         this.#scanNumber()
         return
       }
-      this.#emitIllegalCharacter(
-        "非法字符：.",
-        "小数点只能用于浮点字面量"
-      )
+      this.#scanFixedToken("Dot")
       return
     }
 

@@ -68,7 +68,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 ### 3.2 关键字
 
 ```text
-fn let var if else while for in break continue return true false and or not test
+fn let var if else while for in break continue return true false and or not test type struct
 ```
 
 保留关键字（MVP 不支持，使用时报 `E2002` 并提示“MVP 不支持该特性”）：
@@ -128,12 +128,13 @@ match switch null const import
 - 顶层变量按声明顺序生效，先声明后使用。
 - 函数体内只能引用该函数声明之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
 - `test` 块内只能引用该 `test` 块之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
+- `type` 类型别名只能声明在顶层；类型别名在检查前统一收集，允许前向引用。
 - 顶层块（`if` / `while` / `for` / `{}`）不是全局作用域：块内声明的变量在块外不可见。
 - 顶层不允许 `return`（`E3011`）。
 
 ```ebnf
 program   = { statement } ;
-statement = varDecl | fnDecl | ifStmt | whileStmt | returnStmt
+statement = varDecl | typeAliasDecl | structDecl | fnDecl | ifStmt | whileStmt | returnStmt
           | forStmt | breakStmt | continueStmt
           | assignStmt | exprStmt | block | testDecl ;
 ```
@@ -142,10 +143,13 @@ statement = varDecl | fnDecl | ifStmt | whileStmt | returnStmt
 
 ```ebnf
 varDecl    = ("let" | "var") IDENT [ ":" type ] "=" expression ;
+typeAliasDecl = "type" IDENT "=" type ;
+structDecl = "struct" IDENT "{" { structField } "}" ;
+structField = IDENT ":" type ;
 fnDecl     = "fn" IDENT "(" [ param { "," param } ] ")" "->" type block ;
 param      = IDENT ":" type ;
 type       = "Int" | "Float" | "String" | "Bool" | "Void"
-           | "[" type "]" ;
+           | "[" type "]" | IDENT ;
 ifStmt     = "if" expression block [ "else" ( ifStmt | block ) ] ;
 whileStmt  = "while" expression block ;
 forStmt    = "for" IDENT "in" expression block ;
@@ -153,7 +157,8 @@ breakStmt  = "break" ;
 continueStmt = "continue" ;
 returnStmt = "return" [ expression ] ;
 assignStmt = IDENT "=" expression
-           | IDENT "[" expression "]" "=" expression ;
+           | IDENT "[" expression "]" "=" expression
+           | IDENT "." IDENT "=" expression ;
 exprStmt   = expression ;
 block      = "{" { statement } "}" ;
 testDecl   = "test" STRING block ;
@@ -162,6 +167,8 @@ testDecl   = "test" STRING block ;
 - `let` 声明不可变变量；`var` 声明可变变量。
 - 变量声明必须带初始值；类型标注可省略，由初始值推断。这是有意的实用性例外：`llms.txt` 约定局部变量默认省略标注，需要显式约束时才写。
 - 函数参数与返回类型必须显式书写；无返回值时写 `Void`。
+- 类型别名声明只能出现在顶层；块内使用报 `E2002`。
+- 结构体声明只能出现在顶层；块内使用报 `E2002`。
 - 函数参数不可变；对参数赋值报 `E3004`。
 - 参数名与函数名同名报 `E3003`（遮蔽）。
 - 函数与 `test` 只能顶层声明；`return` 只能出现在函数体内。
@@ -183,10 +190,13 @@ comparison     = additive [ ("==" | "!=" | "<" | "<=" | ">" | ">=") additive ] ;
 additive       = multiplicative { ("+" | "-") multiplicative } ;
 multiplicative = unary { ("*" | "/" | "%") unary } ;
 unary          = "-" unary | postfix ;
-postfix        = primary { "(" [ arguments ] ")" | "[" expression "]" } ;
+postfix        = primary { "(" [ arguments ] ")" | "[" expression "]" | "." IDENT } ;
 arguments      = expression { "," expression } ;
 primary        = INT | FLOAT | STRING | "true" | "false" | IDENT
-               | "(" expression ")" | "[" [ expression { "," expression } ] "]" ;
+               | "(" expression ")" | "[" [ expression { "," expression } ] "]"
+               | structLiteral ;
+structLiteral  = IDENT "{" structFieldInit { "," structFieldInit } "}" ;
+structFieldInit = IDENT ":" expression ;
 ```
 
 - 比较运算不可连写（`a < b < c` 是语法错误）。
@@ -198,7 +208,48 @@ primary        = INT | FLOAT | STRING | "true" | "false" | IDENT
 
 ### 4.4 类型
 
-内置类型：`Int`、`Float`、`String`、`Bool`、`Void`、`[T]`（动态列表，可嵌套，例如 `[[Int]]`）。MVP 不支持用户自定义类型。
+内置类型：`Int`、`Float`、`String`、`Bool`、`Void`、`[T]`（动态列表，可嵌套，例如 `[[Int]]`）。
+
+支持顶层类型别名：
+
+```do
+type UserId = Int
+type Scores = [Int]
+
+let id: UserId = 1
+let scores: Scores = [90, 80]
+assert(id == 1)
+assert(len(scores) == 2)
+```
+
+- 类型别名是透明别名，不是新的名义类型；`UserId` 与 `Int` 可以互相赋值。
+- 类型别名只能顶层声明，允许引用后文声明的别名。
+- 暂不支持泛型别名；`enum`、接口和泛型留待后续阶段。
+- 类型别名在运行时完全擦除，不生成字节码。
+
+支持顶层结构体：
+
+```do
+struct Point {
+    x: Int
+    y: Int
+}
+
+let point = Point { x: 1, y: 2 }
+let alias = point
+alias.x = 3
+assert(point.x == 3)
+assert(point.y == 2)
+```
+
+- 结构体是名义类型；即使两个结构体字段相同，也不能互相赋值。
+- 结构体是引用值；`let` 只冻结变量绑定，不冻结字段内容。
+- 结构体字段至少一个，字段之间使用换行或 `;` 分隔。
+- 结构体字面量使用 `Point { x: 1, y: 2 }`，字段之间使用逗号分隔，不支持尾随逗号。
+- 字面量必须提供全部字段，不能缺少、重复或提供额外字段；字段顺序可以不同。
+- T5 暂不支持递归结构体；直接或间接类型循环报 `E3018`。
+- 结构体暂不支持 `==` / `!=`；需要比较时逐字段比较。
+- `print(point)` 输出 `Point { x: 1, y: 2 }`，字段顺序按字面量书写顺序。
 
 ### 4.5 完整示例
 
@@ -241,6 +292,13 @@ test "fib 前几项" {
 - 类型名只能用于类型位置；作为值使用报 `E3002`。
 - 顶层函数与变量共享命名空间；重复定义报 `E3003`。
 - 重定义内置函数或类型名报 `E3013`（任何作用域）。
+- 类型别名名称使用 `PascalCase`，不符合时报 `W1001`；重复类型别名报 `E3003`。
+- 类型别名目标中的未知类型报 `E3017`；直接或间接循环引用报 `E3018`。
+- 类型别名只参与类型检查，不产生运行时值。
+- 结构体名称使用 `PascalCase`，字段名使用 `snake_case`；重复结构体或别名报 `E3003`。
+- 结构体字段至少一个；字段重复报 `E3003`，字段类型不能为 `Void` 或包含 `Void`。
+- 访问或赋值不存在的字段报 `E3019`；结构体字面量字段缺失、重复或多余报 `E3020`。
+- 对非结构体使用 `.` 报 `E3008`；结构体不支持 `==` / `!=`。
 - 函数名只能用于调用；作为值使用报 `E3014`；对函数名赋值报 `E3004`。
 - 函数可以读写顶层变量，也可以修改顶层 `var` 变量；但只能引用函数声明之前已声明的顶层变量（见 4.1）。
 - `test` 块只能引用该块之前已声明的顶层变量（见 4.1）。
@@ -253,13 +311,14 @@ test "fib 前几项" {
 | `+` | `Int`+`Int` / `Float`+`Float` / `String`+`String` | 同操作数 |
 | `-` `*` `/` | `Int` 或 `Float`（同类型） | 同操作数 |
 | `%` | `Int` | `Int` |
-| `==` `!=` | 任意同类型非 `Void` 值（不含列表） | `Bool` |
+| `==` `!=` | 任意同类型非 `Void` 值（不含列表和结构体） | `Bool` |
 | `<` `<=` `>` `>=` | `Int` 或 `Float`（同类型） | `Bool` |
 | `and` `or` | `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
 | 一元 `-` | `Int` 或 `Float` | 同操作数 |
+| `.` | 结构体 | 字段类型 |
 
-`String` 的 `==` / `!=` 按内容比较。列表不支持 `==` / `!=`，使用时报 `E3008`；需要比较时逐元素比较。
+`String` 的 `==` / `!=` 按内容比较。列表和结构体不支持 `==` / `!=`，使用时报 `E3008`；需要比较时逐元素或逐字段比较。
 
 错误码映射：操作数类型不匹配报 `E3001`（带 `expected` / `actual`）；运算符不支持该类型报 `E3008`（如 `%` 用于 `Float`、`-` 用于 `String`）。
 
@@ -337,6 +396,9 @@ assert(result == text)
 - 求值顺序：二元运算先左后右；函数参数从左到右；`and`/`or` 短路。
 - 列表是引用值；`push`、`pop` 和索引赋值修改同一列表；索引越界报 `E4006`，空列表 `pop` 报 `E4007`。
 - `for item in xs` 在开始时对列表做浅快照；循环体内对原列表的 `push` / `pop` 不影响本次遍历；嵌套列表元素仍共享引用。
+- 结构体是引用值；赋值和传参不复制结构体，字段赋值会修改共享对象。
+- 结构体字面量按字段书写顺序求值；`print` 按字面量字段顺序输出 `Type { field: value }`。
+- 结构体不支持 `for` 遍历、索引、`len` 和 `to_string`。
 - 字符串索引和遍历按 Unicode 码点处理；字符串不可变，不提供原地修改。
 - `for ch in text` 每次产出一个单码点 `String`；字符串遍历不做字素簇切分。
 - `to_string` 对基础标量使用与 `print` 相同的标量格式化规则，不提供隐式转换。
@@ -434,7 +496,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配 |
 | `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
@@ -566,6 +628,8 @@ dolang --version
 - `test` 块与 `dolang test`
 - `dolang fmt` 与 `docs/llms.txt`
 - v0.6 已实现：动态列表、索引、`len` / `push` / `pop` / `range`、`for` / `break` / `continue`（见第 14 节）
+- 类型别名：`type Name = Type`，透明解析并支持前向引用
+- 结构体：`struct` 声明、字段访问、字段赋值、结构体字面量与引用语义
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -573,7 +637,7 @@ dolang --version
 - `null`、映射等复合数据结构
 - 字符串插值、切片语法和标准库字符串函数
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
-- `const`（`let` 即不可变，已预留为关键字）、用户自定义类型（`W1001` 在 MVP 实际不会触发）
+- `const`（`let` 即不可变，已预留为关键字）、`enum` 等名义类型
 - 泛型、代数数据类型、闭包与一等函数
 - 模块与导入（`import` 已预留为关键字）、多文件、程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
@@ -609,6 +673,8 @@ dolang --version
 - 2026-12-17：v0.6 循环实现：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、循环内不可达代码检查、格式化器与 AST 输出落地；`docs/llms.txt` 同步到 v0.6。
 - 2026-12-18：CLI 命令由 `do` 更名为 `dolang`，避免 shell 保留字冲突；语言名 Do 与 `.do` 扩展名不变。
 - 2026-12-18：T3 字符串基础语义落地：`to_string`、`len(String)`、Unicode 码点索引与遍历；字符串索引越界复用 `E4006`，字符串索引赋值报 `E3008`。
+- 2026-12-18：T4 类型别名落地：新增顶层 `type Name = Type`、透明别名解析、前向引用和循环检测；新增 `E3017` / `E3018`，类型别名不生成运行时指令。
+- 2026-12-18：T5 结构体基础能力落地：新增顶层 `struct`、结构体字面量、字段访问与字段赋值；结构体采用引用语义，新增 `E3019` / `E3020`，暂不支持递归结构体和结构体相等比较。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -626,7 +692,7 @@ dolang --version
 非目标：
 
 - 不同时引入 Go 的固定数组和切片两套概念；先只做动态列表。
-- 暂不支持映射、结构体、泛型、用户自定义类型和 `Option` / `Result`；字符串基础语义见 5.5。
+- 暂不支持映射、枚举、泛型和 `Option` / `Result`；字符串基础语义见 5.5。
 - 暂不支持列表 `==` / `!=`、切片语法和列表推导式。
 
 已确认的语义决策：
@@ -751,14 +817,14 @@ for index in range(len(numbers)) {
 ### 14.8 未来泛型与自定义类型扩展路径
 
 - `[T]` 是内置类型构造器 `TypeApp("List", [T])` 的语法糖；未来 `Box[T]`、`Option[T]`、`Result[T, E]` 使用同一套 `TypeApp` 表示，不需要为列表保留特殊类型分支。
-- 运行时使用类型擦除：`RuntimeList` 只保存 `RuntimeValue[]`，不保存元素类型；检查器负责静态类型安全。未来增加 `RuntimeStruct`、`RuntimeEnum` 时，列表、`push`、`pop`、`len`、`for` 不需要改动。
+- 运行时使用类型擦除：`RuntimeList` 只保存 `RuntimeValue[]`，`RuntimeStruct` 只保存类型名和字段值；检查器负责静态类型安全。
 - 扩展顺序建议：
-  1. `struct` / 记录类型与字段访问，例如 `Point`、`[Point]`。
+  1. `struct` / 记录类型与字段访问，例如 `Point`、`[Point]`（T5 已实现）。
   2. `enum` / ADT 与 `match`，例如 `Option[T]`、`[Option[Int]]`。
   3. 用户自定义泛型，例如 `struct Box[T]`、`fn first[T](xs: [T]) -> T`。
   4. 约束/接口，或一等函数/闭包；泛型排序等算法需要比较能力，不能只靠 `T` 本身。
   5. `Map[K, V]`；需要先定义 key 的相等与 hash 规则。
-- 在实现用户自定义泛型前，建议把 AST 的类型标注从字符串升级为结构化 `TypeNode`，避免继续解析 `"[Int]"`、`"Box[[Int]]"` 这类字符串。
+- AST 的类型标注已升级为结构化 `TypeNode`，后续用户自定义泛型继续复用该表示。
 - 若未来增加原生编译后端，可在编译器阶段做单态化；M9 的 VM 阶段保持类型擦除，避免过早引入运行时类型字典。
 
 ### 14.9 实现状态

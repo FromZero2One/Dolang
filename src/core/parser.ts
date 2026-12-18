@@ -18,6 +18,8 @@ import type {
   ContinueStmt,
   ExprStmt,
   Expression,
+  FieldAssignStmt,
+  FieldExpr,
   FloatLiteral,
   FnDecl,
   ForStmt,
@@ -32,7 +34,12 @@ import type {
   ReturnStmt,
   Statement,
   StringLiteral,
+  StructDecl,
+  StructField,
+  StructFieldInit,
+  StructLiteral,
   TestDecl,
+  TypeAliasDecl,
   UnaryExpr,
   VarDecl,
   WhileStmt
@@ -52,6 +59,7 @@ class Parser {
   #previous: Token | null = null
   #parenDepth = 0
   #bracketDepth = 0
+  #structLiteralDepth = 0
 
   constructor(tokens: Token[], source: string, file: string) {
     this.#tokens = tokens
@@ -109,6 +117,26 @@ class Parser {
           )
         }
         return this.#parseFnDecl()
+      case "Type":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "type 只能出现在顶层",
+            token.span,
+            "把类型别名声明移到顶层"
+          )
+        }
+        return this.#parseTypeAliasDecl()
+      case "Struct":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "struct 只能出现在顶层",
+            token.span,
+            "把结构体声明移到顶层"
+          )
+        }
+        return this.#parseStructDecl()
       case "If":
         return this.#parseIfStmt()
       case "While":
@@ -142,6 +170,9 @@ class Parser {
         }
         if (this.#isIndexAssignStart()) {
           return this.#parseIndexAssignStmt()
+        }
+        if (this.#isFieldAssignStart()) {
+          return this.#parseFieldAssignStmt()
         }
         return this.#parseExprStmt()
       case "FutureKeyword":
@@ -267,6 +298,88 @@ class Parser {
       params,
       returnType,
       body
+    }
+  }
+
+  #parseTypeAliasDecl(): TypeAliasDecl {
+    const start = this.#advance()
+    const name = this.#parseIdentifier("类型别名名")
+    this.#expect("Equal", "类型别名声明缺少 =")
+    const target = this.#parseTypeName()
+
+    return {
+      kind: "TypeAliasDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      target
+    }
+  }
+
+  #parseStructDecl(): StructDecl {
+    const start = this.#advance()
+    const name = this.#parseIdentifier("结构体名")
+
+    if (!this.#check("LBrace")) {
+      this.#report(
+        "E2001",
+        "结构体声明缺少 {",
+        this.#peek().span,
+        "结构体字段必须放在 { } 中"
+      )
+      return {
+        kind: "StructDecl",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        name,
+        fields: []
+      }
+    }
+
+    this.#advance()
+    const fields: StructField[] = []
+
+    while (!this.#isAtEnd() && !this.#check("RBrace")) {
+      this.#skipSemicolons()
+      if (this.#check("RBrace")) {
+        break
+      }
+
+      const before = this.#index
+      const fieldStart = this.#peek()
+      const fieldName = this.#parseIdentifier("字段名")
+      this.#expect("Colon", "结构体字段缺少 :")
+      const typeAnnotation = this.#parseTypeName()
+      fields.push({
+        kind: "StructField",
+        span: this.#spanFrom(
+          fieldStart,
+          this.#previous ?? fieldStart
+        ),
+        name: fieldName,
+        typeAnnotation
+      })
+
+      this.#consumeStructFieldSeparator()
+      if (this.#index === before) {
+        this.#advance()
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "结构体未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    return {
+      kind: "StructDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      fields
     }
   }
 
@@ -397,6 +510,23 @@ class Parser {
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
       index,
+      value
+    }
+  }
+
+  #parseFieldAssignStmt(): FieldAssignStmt {
+    const start = this.#peek()
+    const target = this.#parseIdentifier("变量名")
+    this.#expect("Dot", "字段赋值缺少 .")
+    const field = this.#parseIdentifier("字段名")
+    this.#expect("Equal", "字段赋值缺少 =")
+    const value = this.#parseExpression()
+
+    return {
+      kind: "FieldAssignStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      target,
+      field,
       value
     }
   }
@@ -694,6 +824,18 @@ class Parser {
     let expression = this.#parsePrimary()
 
     while (!this.#isLineBreakBeforeCurrent()) {
+      if (
+        expression.kind === "Ident" &&
+        this.#check("LBrace") &&
+        this.#isStructLiteralStart()
+      ) {
+        expression = this.#parseStructLiteral(
+          start,
+          expression
+        )
+        continue
+      }
+
       if (this.#check("LParen")) {
         const opened = this.#consumeLParen("函数调用缺少 (")
         const args: Expression[] = []
@@ -745,10 +887,93 @@ class Parser {
         continue
       }
 
+      if (this.#check("Dot")) {
+        this.#advance()
+        const field = this.#parseIdentifier("字段名")
+        expression = {
+          kind: "FieldExpr",
+          span: this.#spanFrom(start, this.#previous ?? start),
+          target: expression,
+          field
+        }
+        continue
+      }
+
       break
     }
 
     return expression
+  }
+
+  #parseStructLiteral(
+    start: Token,
+    typeName: Ident
+  ): StructLiteral {
+    this.#advance()
+    this.#structLiteralDepth += 1
+    const fields: StructFieldInit[] = []
+
+    if (this.#check("RBrace")) {
+      this.#report(
+        "E2002",
+        "结构体字面量至少需要一个字段",
+        this.#peek().span,
+        "在 { } 中填写字段名和值"
+      )
+    } else {
+      while (!this.#isAtEnd() && !this.#check("RBrace")) {
+        const fieldStart = this.#peek()
+        const name = this.#parseIdentifier("字段名")
+        this.#expect("Colon", "结构体字段初始化缺少 :")
+        const value = this.#parseExpression()
+        fields.push({
+          kind: "StructFieldInit",
+          span: this.#spanFrom(
+            fieldStart,
+            this.#previous ?? fieldStart
+          ),
+          name,
+          value
+        })
+
+        if (!this.#match("Comma")) {
+          break
+        }
+
+        if (this.#check("RBrace")) {
+          this.#report(
+            "E2002",
+            "结构体字面量不支持尾随逗号",
+            this.#peek().span,
+            "删除逗号或补充下一个字段"
+          )
+          break
+        }
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "结构体字面量未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    this.#structLiteralDepth = Math.max(
+      0,
+      this.#structLiteralDepth - 1
+    )
+
+    return {
+      kind: "StructLiteral",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      typeName,
+      fields
+    }
   }
 
   #parsePrimary(): Expression {
@@ -978,12 +1203,6 @@ class Parser {
         }
       }
 
-      this.#report(
-        "E2001",
-        `未知类型名：${token.lexeme}`,
-        token.span,
-        "MVP 支持 Int、Float、String、Bool、Void 与 [T] 列表"
-      )
       return {
         kind: "NamedType",
         span: token.span,
@@ -1007,7 +1226,7 @@ class Parser {
       "E2001",
       "期望类型名",
       token.span,
-      "可用类型：Int、Float、String、Bool、Void 与 [T] 列表"
+      "可用类型：Int、Float、String、Bool、Void、[T] 列表或类型别名"
     )
     return {
       kind: "ErrorType",
@@ -1039,6 +1258,33 @@ class Parser {
       "缺少语句结束符（换行或 ;）",
       next.span,
       "两条语句之间必须有换行或分号"
+    )
+  }
+
+  #consumeStructFieldSeparator(): void {
+    if (this.#isAtEnd()) {
+      return
+    }
+
+    const next = this.#peek()
+    if (next.kind === "RBrace") {
+      return
+    }
+
+    if (next.kind === "Semicolon") {
+      this.#skipSemicolons()
+      return
+    }
+
+    if (tokenHasLineBreakBefore(next)) {
+      return
+    }
+
+    this.#report(
+      "E2003",
+      "结构体字段之间必须有换行或 ;",
+      next.span,
+      "每个字段单独一行，或使用分号分隔"
     )
   }
 
@@ -1256,7 +1502,30 @@ class Parser {
   }
 
   #isInsideDelimiter(): boolean {
-    return this.#parenDepth > 0 || this.#bracketDepth > 0
+    return (
+      this.#parenDepth > 0 ||
+      this.#bracketDepth > 0 ||
+      this.#structLiteralDepth > 0
+    )
+  }
+
+  #isStructLiteralStart(): boolean {
+    return (
+      this.#peek().kind === "LBrace" &&
+      this.#peek(1).kind === "Identifier" &&
+      this.#peek(2).kind === "Colon"
+    )
+  }
+
+  #isFieldAssignStart(): boolean {
+    return (
+      this.#peek(1).kind === "Dot" &&
+      !tokenHasLineBreakBefore(this.#peek(1)) &&
+      this.#peek(2).kind === "Identifier" &&
+      !tokenHasLineBreakBefore(this.#peek(2)) &&
+      this.#peek(3).kind === "Equal" &&
+      !tokenHasLineBreakBefore(this.#peek(3))
+    )
   }
 
   #isIndexAssignStart(): boolean {

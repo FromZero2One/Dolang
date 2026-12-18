@@ -7,6 +7,12 @@ function childrenOf(node: AstNode): AstNode[] {
       return node.statements
     case "VarDecl":
       return [node.name, node.initializer]
+    case "TypeAliasDecl":
+      return [node.name]
+    case "StructDecl":
+      return [node.name, ...node.fields]
+    case "StructField":
+      return [node.name]
     case "FnDecl":
       return [node.name, ...node.params, node.body]
     case "Param":
@@ -28,6 +34,8 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.name, node.value]
     case "IndexAssignStmt":
       return [node.name, node.index, node.value]
+    case "FieldAssignStmt":
+      return [node.target, node.field, node.value]
     case "ExprStmt":
       return [node.expression]
     case "Block":
@@ -44,6 +52,12 @@ function childrenOf(node: AstNode): AstNode[] {
       return node.elements
     case "IndexExpr":
       return [node.target, node.index]
+    case "FieldExpr":
+      return [node.target, node.field]
+    case "StructLiteral":
+      return [node.typeName, ...node.fields]
+    case "StructFieldInit":
+      return [node.name, node.value]
     case "Ident":
     case "IntLiteral":
     case "FloatLiteral":
@@ -74,11 +88,8 @@ export function formatAstText(
   return `${lines.join("\n")}\n`
 }
 
-function toJsonValue(value: unknown, key?: string): unknown {
-  if (
-    (key === "typeAnnotation" || key === "returnType") &&
-    isTypeNode(value)
-  ) {
+function toJsonValue(value: unknown): unknown {
+  if (isTypeNode(value)) {
     return formatTypeNode(value)
   }
 
@@ -94,7 +105,7 @@ function toJsonValue(value: unknown, key?: string): unknown {
     const result: Record<string, unknown> = {}
     for (const [childKey, child] of Object.entries(value)) {
       if (child !== undefined) {
-        result[childKey] = toJsonValue(child, childKey)
+        result[childKey] = toJsonValue(child)
       }
     }
     return result

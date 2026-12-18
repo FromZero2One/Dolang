@@ -20,12 +20,19 @@ export interface RuntimeList {
   elements: RuntimeValue[]
 }
 
+export interface RuntimeStruct {
+  kind: "struct"
+  typeName: string
+  fields: Map<string, RuntimeValue>
+}
+
 export type RuntimeValue =
   | bigint
   | number
   | string
   | boolean
   | RuntimeList
+  | RuntimeStruct
   | undefined
 
 export interface ExecutionResult {
@@ -102,6 +109,16 @@ function isRuntimeList(value: RuntimeValue): value is RuntimeList {
   )
 }
 
+function isRuntimeStruct(
+  value: RuntimeValue
+): value is RuntimeStruct {
+  return (
+    value !== undefined &&
+    typeof value === "object" &&
+    value.kind === "struct"
+  )
+}
+
 function stringCodePoints(value: string): string[] {
   return Array.from(value)
 }
@@ -135,6 +152,15 @@ function formatValue(
     return `[${value.elements
       .map((element) => formatValue(element, true))
       .join(", ")}]`
+  }
+  if (isRuntimeStruct(value)) {
+    const fields = [...value.fields.entries()]
+      .map(
+        ([name, fieldValue]) =>
+          `${name}: ${formatValue(fieldValue, true)}`
+      )
+      .join(", ")
+    return `${value.typeName} { ${fields} }`
   }
   return "undefined"
 }
@@ -380,6 +406,78 @@ class VM {
           "列表"
         )
         list.elements[Number(index)] = value
+        return
+      }
+      case "MAKE_STRUCT": {
+        const count = this.#operand(instruction)
+        const entries = new Array<
+          [string, RuntimeValue]
+        >(count)
+        for (let index = count - 1; index >= 0; index -= 1) {
+          const value = this.#pop(frame)
+          const name = this.#pop(frame)
+          if (typeof name !== "string") {
+            throw new Error(
+              "内部错误：MAKE_STRUCT 字段名不是字符串"
+            )
+          }
+          entries[index] = [name, value]
+        }
+
+        const typeName = this.#pop(frame)
+        if (typeof typeName !== "string") {
+          throw new Error(
+            "内部错误：MAKE_STRUCT 类型名不是字符串"
+          )
+        }
+
+        this.#push(frame, {
+          kind: "struct",
+          typeName,
+          fields: new Map(entries)
+        })
+        return
+      }
+      case "LOAD_FIELD": {
+        const fieldName = this.#pop(frame)
+        const target = this.#pop(frame)
+        if (
+          !isRuntimeStruct(target) ||
+          typeof fieldName !== "string"
+        ) {
+          throw new Error(
+            "内部错误：LOAD_FIELD 操作数类型不匹配"
+          )
+        }
+        if (!target.fields.has(fieldName)) {
+          throw new Error(
+            `内部错误：结构体 ${target.typeName} 缺少字段 ${fieldName}`
+          )
+        }
+        this.#push(
+          frame,
+          target.fields.get(fieldName) as RuntimeValue
+        )
+        return
+      }
+      case "STORE_FIELD": {
+        const value = this.#pop(frame)
+        const fieldName = this.#pop(frame)
+        const target = this.#pop(frame)
+        if (
+          !isRuntimeStruct(target) ||
+          typeof fieldName !== "string"
+        ) {
+          throw new Error(
+            "内部错误：STORE_FIELD 操作数类型不匹配"
+          )
+        }
+        if (!target.fields.has(fieldName)) {
+          throw new Error(
+            `内部错误：结构体 ${target.typeName} 缺少字段 ${fieldName}`
+          )
+        }
+        target.fields.set(fieldName, value)
         return
       }
       case "POP":

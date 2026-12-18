@@ -611,6 +611,64 @@ test("print 递归格式化嵌套列表与字符串", () => {
   assert.equal(result.stdout, "[[\"a\\n\", \"b\\\"c\"], []]\n")
 })
 
+test("结构体构造、字段访问、赋值与引用语义", () => {
+  const result = runSource(
+    "struct Point {\n" +
+      "    x: Int\n" +
+      "    y: Int\n" +
+      "}\n" +
+      "struct Segment {\n" +
+      "    start: Point\n" +
+      "    end: Point\n" +
+      "}\n" +
+      "type PointAlias = Point\n" +
+      "fn move_x(point: Point) -> Void {\n" +
+      "    point.x = 9\n" +
+      "}\n" +
+      "let point = Point { x: 1, y: 2 }\n" +
+      "let alias = point\n" +
+      "alias.x = 3\n" +
+      "print(point.x)\n" +
+      "print(point.y)\n" +
+      "move_x(point)\n" +
+      "print(point.x)\n" +
+      "let segment = Segment {\n" +
+      "    start: point,\n" +
+      "    end: Point { x: 4, y: 5 }\n" +
+      "}\n" +
+      "print(segment.start.x)\n" +
+      "print(segment.end.y)\n" +
+      "print(segment)\n" +
+      "let alias_point: PointAlias = PointAlias { x: 6, y: 7 }\n" +
+      "let points: [Point] = [alias_point, Point { x: 8, y: 9 }]\n" +
+      "print(points[1].x)\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "3\n" +
+      "2\n" +
+      "9\n" +
+      "9\n" +
+      "5\n" +
+      "Segment { start: Point { x: 9, y: 2 }, end: Point { x: 4, y: 5 } }\n" +
+      "8\n"
+  )
+})
+
+test("结构体 print 对字符串字段使用引号", () => {
+  const result = runSource(
+    "struct User {\n" +
+      "    name: String\n" +
+      "}\n" +
+      "print(User { name: \"Ada\" })"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "User { name: \"Ada\" }\n")
+})
+
 test("to_string 按 print 标量规则格式化", () => {
   const result = runSource(
     "print(to_string(42))\n" +

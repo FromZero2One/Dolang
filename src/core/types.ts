@@ -74,6 +74,13 @@ export function listType(elementType: Type): TypeApp {
   }
 }
 
+export function structType(name: string): TypeApp {
+  return {
+    name,
+    args: []
+  }
+}
+
 export function isNumericType(type: Type): boolean {
   return type === "Int" || type === "Float"
 }
@@ -105,19 +112,11 @@ export function formatType(type: Type): string {
     return `[${formatType(type.args[0])}]`
   }
 
-  return `${type.name}[${type.args.map(formatType).join(", ")}]`
-}
-
-export function typeNodeToType(node: TypeNode): Type {
-  switch (node.kind) {
-    case "PrimitiveType":
-      return node.name
-    case "ListType":
-      return listType(typeNodeToType(node.element))
-    case "NamedType":
-    case "ErrorType":
-      return ERROR_TYPE
+  if (type.args.length === 0) {
+    return type.name
   }
+
+  return `${type.name}[${type.args.map(formatType).join(", ")}]`
 }
 
 export function formatTypeNode(node: TypeNode): string {

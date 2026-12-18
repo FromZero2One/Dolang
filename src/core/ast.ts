@@ -35,6 +35,30 @@ export interface VarDecl {
   initializer: Expression
 }
 
+export interface TypeAliasDecl {
+  kind: "TypeAliasDecl"
+  span: Span
+  type?: string
+  name: Ident
+  target: TypeNode
+}
+
+export interface StructField {
+  kind: "StructField"
+  span: Span
+  type?: string
+  name: Ident
+  typeAnnotation: TypeNode
+}
+
+export interface StructDecl {
+  kind: "StructDecl"
+  span: Span
+  type?: string
+  name: Ident
+  fields: StructField[]
+}
+
 export interface FnDecl {
   kind: "FnDecl"
   span: Span
@@ -115,6 +139,15 @@ export interface IndexAssignStmt {
   value: Expression
 }
 
+export interface FieldAssignStmt {
+  kind: "FieldAssignStmt"
+  span: Span
+  type?: string
+  target: Ident
+  field: Ident
+  value: Expression
+}
+
 export interface ExprStmt {
   kind: "ExprStmt"
   span: Span
@@ -170,6 +203,30 @@ export interface IndexExpr {
   index: Expression
 }
 
+export interface FieldExpr {
+  kind: "FieldExpr"
+  span: Span
+  type?: string
+  target: Expression
+  field: Ident
+}
+
+export interface StructFieldInit {
+  kind: "StructFieldInit"
+  span: Span
+  type?: string
+  name: Ident
+  value: Expression
+}
+
+export interface StructLiteral {
+  kind: "StructLiteral"
+  span: Span
+  type?: string
+  typeName: Ident
+  fields: StructFieldInit[]
+}
+
 export interface ListLiteral {
   kind: "ListLiteral"
   span: Span
@@ -214,6 +271,8 @@ export interface BoolLiteral {
 
 export type Statement =
   | VarDecl
+  | TypeAliasDecl
+  | StructDecl
   | FnDecl
   | IfStmt
   | WhileStmt
@@ -223,6 +282,7 @@ export type Statement =
   | ReturnStmt
   | AssignStmt
   | IndexAssignStmt
+  | FieldAssignStmt
   | ExprStmt
   | Block
   | TestDecl
@@ -232,6 +292,8 @@ export type Expression =
   | UnaryExpr
   | CallExpr
   | IndexExpr
+  | FieldExpr
+  | StructLiteral
   | ListLiteral
   | Ident
   | IntLiteral
@@ -239,4 +301,10 @@ export type Expression =
   | StringLiteral
   | BoolLiteral
 
-export type AstNode = Program | Statement | Param | Expression
+export type AstNode =
+  | Program
+  | Statement
+  | Param
+  | StructField
+  | StructFieldInit
+  | Expression

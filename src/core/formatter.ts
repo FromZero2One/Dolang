@@ -2,7 +2,8 @@ import type {
   Block,
   IfStmt,
   Program,
-  Statement
+  Statement,
+  StructDecl
 } from "./ast.ts"
 import { checkProgram } from "./checker.ts"
 import { DiagnosticBag } from "./diagnostics.ts"
@@ -336,14 +337,19 @@ class Formatter {
   #printStatement(statement: Statement): void {
     switch (statement.kind) {
       case "VarDecl":
+      case "TypeAliasDecl":
       case "AssignStmt":
       case "IndexAssignStmt":
+      case "FieldAssignStmt":
       case "ExprStmt": {
         const startIndex = this.#startTokenIndex(statement)
         const endIndex = this.#endTokenIndex(statement)
         this.#printTokenRange(startIndex, endIndex)
         return
       }
+      case "StructDecl":
+        this.#printStructDecl(statement)
+        return
       case "ReturnStmt": {
         const startIndex = this.#startTokenIndex(statement)
         const endIndex = this.#endTokenIndex(statement)
@@ -534,6 +540,59 @@ class Formatter {
       this.#writer.append(comment.text.trim())
       this.#writer.space()
     }
+  }
+
+  #printStructDecl(statement: StructDecl): void {
+    const startIndex = this.#startTokenIndex(statement)
+    const closeIndex = this.#endTokenIndex(statement)
+    let openIndex = -1
+
+    for (
+      let index = startIndex;
+      index <= closeIndex;
+      index += 1
+    ) {
+      if (this.#tokens[index]?.kind === "LBrace") {
+        openIndex = index
+        break
+      }
+    }
+
+    if (openIndex < 0) {
+      throw new Error("内部错误：结构体声明缺少 {")
+    }
+
+    this.#printTokenRange(startIndex, openIndex)
+    this.#writer.indentLevel += 1
+
+    const firstFieldIndex =
+      statement.fields.length > 0
+        ? this.#startTokenIndex(statement.fields[0])
+        : closeIndex
+    this.#consumeLeadingComments(firstFieldIndex)
+    this.#writer.ensureNewline()
+
+    for (
+      let index = 0;
+      index < statement.fields.length;
+      index += 1
+    ) {
+      const field = statement.fields[index]
+      const fieldStart = this.#startTokenIndex(field)
+      if (index > 0) {
+        this.#consumeLeadingComments(fieldStart)
+        this.#writer.ensureNewline()
+      }
+      this.#printTokenRange(
+        fieldStart,
+        this.#endTokenIndex(field)
+      )
+    }
+
+    this.#consumeLeadingComments(closeIndex)
+    this.#writer.ensureNewline()
+    this.#writer.indentLevel -= 1
+    this.#printToken(closeIndex)
   }
 
   #printBlock(block: Block, openAlreadyPrinted: boolean): void {
@@ -727,8 +786,10 @@ class Formatter {
       case "RBracket":
       case "Comma":
       case "Colon":
-      case "RBrace":
+      case "Dot":
         return false
+      case "RBrace":
+        return this.#lastToken.kind !== "LBrace"
       case "LBrace":
         return true
       case "LBracket":
@@ -764,6 +825,10 @@ class Formatter {
     }
 
     if (this.#lastToken.kind === "LBracket") {
+      return false
+    }
+
+    if (this.#lastToken.kind === "Dot") {
       return false
     }
 
