@@ -5,8 +5,10 @@ import { checkProgram } from "../src/core/checker.ts"
 import type {
   BinaryExpr,
   CallExpr,
+  EnumPattern,
   FnDecl,
   ForStmt,
+  MatchExpr,
   ReturnStmt,
   VarDecl
 } from "../src/core/ast.ts"
@@ -779,5 +781,291 @@ test("for 循环类型、作用域与 break/continue 检查", () => {
   assert.deepEqual(
     codes("fn f() -> Int { while true { break } }"),
     ["E3006"]
+  )
+})
+
+test("枚举声明、构造、别名与 match 类型检查", () => {
+  const valid = checkSource(
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Rectangle(Float, Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "type S = Shape\n" +
+      "let shape: S = Shape.Circle(3.0)\n" +
+      "let alias_shape = S.Empty\n" +
+      "let area = match shape {\n" +
+      "    S.Circle(radius) => 3.14 * radius * radius\n" +
+      "    S.Rectangle(width, height) => width * height\n" +
+      "    S.Empty => 0.0\n" +
+      "}\n" +
+      "fn area_of(value: Shape) -> Float {\n" +
+      "    return match value {\n" +
+      "        Shape.Circle(radius) => 3.14 * radius * radius\n" +
+      "        Shape.Rectangle(width, height) => width * height\n" +
+      "        Shape.Empty => 0.0\n" +
+      "    }\n" +
+      "}\n" +
+      "let shapes: [Shape] = [Shape.Empty, S.Empty]"
+  )
+
+  assert.equal(valid.diagnostics.length, 0)
+  assert.equal((valid.program.statements[2] as VarDecl).type, "Shape")
+  assert.equal((valid.program.statements[3] as VarDecl).type, "Shape")
+  assert.equal((valid.program.statements[4] as VarDecl).type, "Float")
+  assert.equal((valid.program.statements[5] as FnDecl).type, "Float")
+  assert.equal((valid.program.statements[6] as VarDecl).type, "[Shape]")
+
+  const area = (valid.program.statements[4] as VarDecl)
+    .initializer as MatchExpr
+  const circlePattern = area.branches[0]
+    .pattern as EnumPattern
+  assert.equal(area.type, "Float")
+  assert.equal(area.branches[0].type, "Float")
+  assert.equal(area.branches[0].pattern.type, "Shape")
+  assert.equal(circlePattern.bindings[0].type, "Float")
+
+  assert.deepEqual(codes("enum Empty {}"), ["E3022"])
+  assert.deepEqual(
+    codes("enum Shape {\n" + "    Empty\n" + "    Empty\n" + "}"),
+    ["E3003"]
+  )
+  assert.deepEqual(codes("enum Bad { Value(Void) }"), ["E3010"])
+  assert.deepEqual(codes("enum Node { Next(Node) }"), ["E3018"])
+  assert.deepEqual(
+    codes("enum Shape { Empty }\nlet x = Shape.Missing"),
+    ["E3021"]
+  )
+  assert.deepEqual(
+    codes("enum Shape { Value(Int) }\nlet x = Shape.Value"),
+    ["E3022"]
+  )
+  assert.deepEqual(
+    codes("enum Shape { Empty }\nlet x = Shape.Empty(1)"),
+    ["E3022"]
+  )
+  assert.deepEqual(
+    codes("enum Shape { Value(Int) }\nlet x = Shape.Value(1.0)"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "enum Shape { Pair(Int, Int) }\n" +
+        "let x = Shape.Pair(1)"
+    ),
+    ["E3022"]
+  )
+  assert.deepEqual(
+    codes(
+      "enum Shape { Empty }\n" +
+        "let a = Shape.Empty\n" +
+        "let b = a == a"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes("type Count = Int\nlet x = Count.Empty"),
+    ["E3022"]
+  )
+  assert.deepEqual(
+    codes("type Shape = Int\nenum Shape { Empty }"),
+    ["E3003"]
+  )
+})
+
+test("match 穷尽性、分支类型与不可达检查", () => {
+  const shape =
+    "enum Shape {\n" +
+    "    Circle(Float)\n" +
+    "    Empty\n" +
+    "}\n" +
+    "let s = Shape.Empty\n"
+
+  assert.equal(
+    codes(
+      shape +
+        "match s {\n" +
+        "    Shape.Empty => print(1)\n" +
+        "    Shape.Circle(radius) => print(2)\n" +
+        "}"
+    ).length,
+    0
+  )
+  assert.equal(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    _ => 0.0\n" +
+        "}"
+    ).length,
+    0
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(radius) => radius\n" +
+        "}"
+    ),
+    ["E3023"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(radius) => radius\n" +
+        "    Shape.Circle(radius) => radius\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3022"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(radius) => radius + \"x\"\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Empty => print(1)\n" +
+        "    _ => 1\n" +
+        "}"
+    ),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Empty => print(1)\n" +
+        "    Shape.Circle(radius) => print(2)\n" +
+        "}"
+    ),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    _ => 0.0\n" +
+        "    Shape.Empty => 1.0\n" +
+        "}"
+    ),
+    ["W1003"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    _ => 0.0\n" +
+        "    _ => 1.0\n" +
+        "}"
+    ),
+    ["E3022", "W1003"]
+  )
+  assert.deepEqual(
+    codes("let x = match 1 { _ => 1 }"),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes("let x = match print(1) { _ => 1 }"),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes(shape + "let x = match s {}"),
+    ["E3023"]
+  )
+
+  const wrongEnum = codes(
+    "enum A { X }\n" +
+      "enum B { Y }\n" +
+      "let a = A.X\n" +
+      "let x = match a { B.Y => 1 }"
+  )
+  assert.ok(wrongEnum.includes("E3022"))
+  assert.ok(wrongEnum.includes("E3023"))
+
+  const unknownVariant = codes(
+    shape +
+      "let x = match s {\n" +
+      "    Shape.Missing => 1\n" +
+      "}"
+  )
+  assert.ok(unknownVariant.includes("E3021"))
+  assert.ok(unknownVariant.includes("E3023"))
+})
+
+test("match 分支绑定数量、类型与名称规则", () => {
+  const shape =
+    "enum Shape {\n" +
+    "    Circle(Float)\n" +
+    "    Rectangle(Float, Float)\n" +
+    "    Empty\n" +
+    "}\n" +
+    "let s = Shape.Empty\n"
+
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Circle() => 0.0\n" +
+        "    Shape.Rectangle(width, height) => width + height\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3022"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(radius) => radius\n" +
+        "    Shape.Rectangle(width, width) => width\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes(
+      "let radius = 1.0\n" +
+        shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(radius) => radius\n" +
+        "    Shape.Rectangle(width, height) => width\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes(
+      shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(print) => 1.0\n" +
+        "    Shape.Rectangle(width, height) => width\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3013"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn radius() -> Void {}\n" +
+        shape +
+        "let x = match s {\n" +
+        "    Shape.Circle(radius) => 1.0\n" +
+        "    Shape.Rectangle(width, height) => width\n" +
+        "    Shape.Empty => 0.0\n" +
+        "}"
+    ),
+    ["E3003"]
   )
 })

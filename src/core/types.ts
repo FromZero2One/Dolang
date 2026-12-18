@@ -81,6 +81,13 @@ export function structType(name: string): TypeApp {
   }
 }
 
+export function enumType(name: string): TypeApp {
+  return {
+    name,
+    args: []
+  }
+}
+
 export function isNumericType(type: Type): boolean {
   return type === "Int" || type === "Float"
 }

@@ -1,7 +1,7 @@
 # Do 语言规范（v0.6）
 
-> 状态：v0.6 已实现，包含动态列表、索引、内置函数与 `for` / `break` / `continue`。
-> 日期：2026-12-17
+> 状态：v0.6 已实现，包含动态列表、索引、内置函数、循环、类型别名、结构体、枚举与 `match`。
+> 日期：2026-12-18
 > 实现：TypeScript 编写，零 npm 依赖，Node 24 原生运行 TS。
 
 ## 1. 定位与设计目标
@@ -34,7 +34,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
   - 违反时默认给 warning（`W1001` / `W1002`），`--deny-warnings` 时升级为 error
 - 禁止变量遮蔽：内层作用域不得声明与外层同名的变量
 - 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void` 在**任何作用域**都不可重定义
-- 未来关键字：`match`、`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
+- 未来关键字：`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
 
 ## 3. 词法
 
@@ -68,13 +68,13 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 ### 3.2 关键字
 
 ```text
-fn let var if else while for in break continue return true false and or not test type struct
+fn let var if else while for in break continue return true false and or not test type struct enum match
 ```
 
 保留关键字（MVP 不支持，使用时报 `E2002` 并提示“MVP 不支持该特性”）：
 
 ```text
-match switch null const import
+switch null const import
 ```
 
 `assert`、`len`、`push`、`pop`、`range`、`to_string` 是内置函数，不是关键字。
@@ -128,13 +128,13 @@ match switch null const import
 - 顶层变量按声明顺序生效，先声明后使用。
 - 函数体内只能引用该函数声明之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
 - `test` 块内只能引用该 `test` 块之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
-- `type` 类型别名只能声明在顶层；类型别名在检查前统一收集，允许前向引用。
+- `type` 类型别名、`struct` 结构体与 `enum` 枚举只能声明在顶层；类型声明在检查前统一收集，允许前向引用。
 - 顶层块（`if` / `while` / `for` / `{}`）不是全局作用域：块内声明的变量在块外不可见。
 - 顶层不允许 `return`（`E3011`）。
 
 ```ebnf
 program   = { statement } ;
-statement = varDecl | typeAliasDecl | structDecl | fnDecl | ifStmt | whileStmt | returnStmt
+statement = varDecl | typeAliasDecl | structDecl | enumDecl | fnDecl | ifStmt | whileStmt | returnStmt
           | forStmt | breakStmt | continueStmt
           | assignStmt | exprStmt | block | testDecl ;
 ```
@@ -146,6 +146,8 @@ varDecl    = ("let" | "var") IDENT [ ":" type ] "=" expression ;
 typeAliasDecl = "type" IDENT "=" type ;
 structDecl = "struct" IDENT "{" { structField } "}" ;
 structField = IDENT ":" type ;
+enumDecl   = "enum" IDENT "{" { enumVariant } "}" ;
+enumVariant = IDENT [ "(" type { "," type } ")" ] ;
 fnDecl     = "fn" IDENT "(" [ param { "," param } ] ")" "->" type block ;
 param      = IDENT ":" type ;
 type       = "Int" | "Float" | "String" | "Bool" | "Void"
@@ -169,6 +171,9 @@ testDecl   = "test" STRING block ;
 - 函数参数与返回类型必须显式书写；无返回值时写 `Void`。
 - 类型别名声明只能出现在顶层；块内使用报 `E2002`。
 - 结构体声明只能出现在顶层；块内使用报 `E2002`。
+- 枚举声明只能出现在顶层；块内使用报 `E2002`。
+- 枚举分支至少一个，分支名使用 `PascalCase`，载荷类型按位置排列；分支之间使用换行或 `;` 分隔，载荷列表不支持尾随逗号。
+- 枚举分支载荷不能为 `Void` 或包含 `Void`；分支名重复报 `E3003`。
 - 函数参数不可变；对参数赋值报 `E3004`。
 - 参数名与函数名同名报 `E3003`（遮蔽）。
 - 函数与 `test` 只能顶层声明；`return` 只能出现在函数体内。
@@ -194,9 +199,12 @@ postfix        = primary { "(" [ arguments ] ")" | "[" expression "]" | "." IDEN
 arguments      = expression { "," expression } ;
 primary        = INT | FLOAT | STRING | "true" | "false" | IDENT
                | "(" expression ")" | "[" [ expression { "," expression } ] "]"
-               | structLiteral ;
+               | structLiteral | matchExpr ;
 structLiteral  = IDENT "{" structFieldInit { "," structFieldInit } "}" ;
 structFieldInit = IDENT ":" expression ;
+matchExpr      = "match" expression "{" { matchBranch } "}" ;
+matchBranch    = pattern "=>" expression ;
+pattern        = "_" | IDENT "." IDENT [ "(" IDENT { "," IDENT } ")" ] ;
 ```
 
 - 比较运算不可连写（`a < b < c` 是语法错误）。
@@ -205,6 +213,8 @@ structFieldInit = IDENT ":" expression ;
 - 一元 `+` 不支持（`+1` 是语法错误）。
 - 列表字面量中的表达式从左到右求值；非空列表的所有元素必须同类型。
 - 索引表达式 `target[i]` 的 `i` 必须为 `Int`；`target` 可以是列表或 `String`，索引从 0 开始，负索引不合法。
+- `match` 是表达式；`{` 必须与 `match` 同行，分支之间使用换行或 `;` 分隔，分支绑定列表不支持尾随逗号。
+- `match` 分支模式为 `Enum.Variant(binding, ...)` 或 `_`；分支结果类型必须一致。
 
 ### 4.4 类型
 
@@ -224,7 +234,7 @@ assert(len(scores) == 2)
 
 - 类型别名是透明别名，不是新的名义类型；`UserId` 与 `Int` 可以互相赋值。
 - 类型别名只能顶层声明，允许引用后文声明的别名。
-- 暂不支持泛型别名；`enum`、接口和泛型留待后续阶段。
+- 暂不支持泛型别名、泛型枚举和递归枚举；接口和泛型留待后续阶段。
 - 类型别名在运行时完全擦除，不生成字节码。
 
 支持顶层结构体：
@@ -250,6 +260,38 @@ assert(point.y == 2)
 - T5 暂不支持递归结构体；直接或间接类型循环报 `E3018`。
 - 结构体暂不支持 `==` / `!=`；需要比较时逐字段比较。
 - `print(point)` 输出 `Point { x: 1, y: 2 }`，字段顺序按字面量书写顺序。
+
+支持顶层枚举与 `match`：
+
+```do
+enum Shape {
+    Circle(Float)
+    Rectangle(Float, Float)
+    Empty
+}
+
+let shape = Shape.Circle(3.0)
+let area = match shape {
+    Shape.Circle(radius) => 3.14 * radius * radius
+    Shape.Rectangle(width, height) => width * height
+    Shape.Empty => 0.0
+}
+
+assert(area > 28.0)
+```
+
+- 枚举是名义类型；只能顶层声明，分支至少一个，分支名使用 `PascalCase`。
+- 分支载荷按位置声明，例如 `Rectangle(Float, Float)`；载荷不能为 `Void` 或包含 `Void`。
+- 构造使用 `Shape.Circle(3.0)` 或 `Shape.Empty`；不支持把构造器作为一等函数值。
+- 类型别名可以透明指向枚举；`type S = Shape` 后可以使用 `S.Circle(...)`、`S.Empty` 和 `S.Circle(radius) => ...`。
+- `match` 是表达式，只支持枚举值；分支模式支持 `Shape.Variant(binding, ...)` 与 `_`。
+- 模式绑定不可变，作用域限于对应分支；重复绑定、遮蔽外层变量或使用保留名会报错。
+- 所有 `match` 分支的结果类型必须一致；全部分支为 `Void` 时，`match` 只能作为语句使用。
+- 枚举匹配必须穷尽，或由 `_` 覆盖剩余分支；缺少分支报 `E3023`，重复分支、错误枚举、绑定或载荷数量不匹配报 `E3022`，未知分支报 `E3021`。
+- 通配分支之后的分支不可达，报 `W1003`。
+- 枚举不可变，暂不支持 `==` / `!=`；需要判断分支时使用 `match`。
+- 暂不支持泛型枚举和递归枚举；递归类型循环报 `E3018`。
+- `print(Shape.Empty)` 输出 `Shape.Empty`；`print(Shape.Circle(3.0))` 输出 `Shape.Circle(3.0)`，字符串载荷带双引号。
 
 ### 4.5 完整示例
 
@@ -299,6 +341,15 @@ test "fib 前几项" {
 - 结构体字段至少一个；字段重复报 `E3003`，字段类型不能为 `Void` 或包含 `Void`。
 - 访问或赋值不存在的字段报 `E3019`；结构体字面量字段缺失、重复或多余报 `E3020`。
 - 对非结构体使用 `.` 报 `E3008`；结构体不支持 `==` / `!=`。
+- 枚举名称与分支名使用 `PascalCase`，不符合时报 `W1001`；重复枚举或分支报 `E3003`。
+- 枚举分支至少一个；载荷不能为 `Void` 或包含 `Void`，分支载荷数量或类型不匹配报 `E3022`。
+- 枚举构造必须使用已知分支；未知分支报 `E3021`，无载荷分支构造使用括号或带载荷分支构造省略括号报 `E3022`。
+- 枚举是名义类型；不同枚举不能互相赋值，类型别名可以透明指向枚举。
+- 枚举暂不支持递归类型和 `==` / `!=`；递归类型循环报 `E3018`，相等比较报 `E3008`。
+- `match` 只支持枚举值；非枚举待匹配值报 `E3008`，`Void` 待匹配值报 `E3010`。
+- `match` 分支结果类型必须一致；`Void` 分支只能全部为 `Void`，与其他类型混用报 `E3010`。
+- `match` 必须穷尽枚举分支或使用 `_`；缺少分支报 `E3023`，重复分支或错误枚举报 `E3022`，未知分支报 `E3021`。
+- 通配分支之后的不可达分支报 `W1003`；模式绑定重复、遮蔽外层变量或与函数名冲突报 `E3003`，使用保留名报 `E3013`。
 - 函数名只能用于调用；作为值使用报 `E3014`；对函数名赋值报 `E3004`。
 - 函数可以读写顶层变量，也可以修改顶层 `var` 变量；但只能引用函数声明之前已声明的顶层变量（见 4.1）。
 - `test` 块只能引用该块之前已声明的顶层变量（见 4.1）。
@@ -311,14 +362,14 @@ test "fib 前几项" {
 | `+` | `Int`+`Int` / `Float`+`Float` / `String`+`String` | 同操作数 |
 | `-` `*` `/` | `Int` 或 `Float`（同类型） | 同操作数 |
 | `%` | `Int` | `Int` |
-| `==` `!=` | 任意同类型非 `Void` 值（不含列表和结构体） | `Bool` |
+| `==` `!=` | 任意同类型非 `Void` 值（不含列表、结构体和枚举） | `Bool` |
 | `<` `<=` `>` `>=` | `Int` 或 `Float`（同类型） | `Bool` |
 | `and` `or` | `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
 | 一元 `-` | `Int` 或 `Float` | 同操作数 |
-| `.` | 结构体 | 字段类型 |
+| `.` | 结构体或枚举类型名 | 字段类型或枚举值 |
 
-`String` 的 `==` / `!=` 按内容比较。列表和结构体不支持 `==` / `!=`，使用时报 `E3008`；需要比较时逐元素或逐字段比较。
+`String` 的 `==` / `!=` 按内容比较。列表、结构体和枚举不支持 `==` / `!=`，使用时报 `E3008`；需要比较时逐元素、逐字段或使用 `match`。
 
 错误码映射：操作数类型不匹配报 `E3001`（带 `expected` / `actual`）；运算符不支持该类型报 `E3008`（如 `%` 用于 `Float`、`-` 用于 `String`）。
 
@@ -334,6 +385,8 @@ test "fib 前几项" {
 - `Void` 函数的 `return` 不得带值；非 `Void` 函数不得裸 `return`（`E3001`）。
 - `Void` 值不能赋给变量、不能作为参数、不能参与运算，也不能作为列表元素；`[Void]` 报 `E3010`。
 - `Void` 函数作为表达式使用（如 `let x = print(1)`）报 `E3010`；作为 `if` / `while` 条件时统一报 `E3007`（条件必须为 Bool），不叠加 `E3010`。
+- `match` 的所有分支都为 `Void` 时，整个 `match` 也是 `Void`，可以作为语句使用；赋给变量或作为参数仍报 `E3010`。
+- `match` 的 `Void` 分支不能与非 `Void` 分支混用，否则报 `E3010`。
 
 ### 5.4 内置函数
 
@@ -354,6 +407,7 @@ test "fib 前几项" {
 - `Bool`：`true` / `false`。
 - `String`：原样输出，不带引号。
 - `[T]`：输出 `[elem1, elem2, ...]`；空列表输出 `[]`；字符串元素带双引号并转义；嵌套列表递归输出。
+- 枚举：输出 `Shape.Empty` 或 `Shape.Circle(3.0)`；字符串载荷带双引号并转义。
 
 `assert` 可在任意位置使用；失败消息格式为 `assert 失败：<file>:<line>:<column>`。
 
@@ -496,7 +550,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽 |
 | `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
@@ -537,7 +591,7 @@ dolang --version
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
 - `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
 - `dolang parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
-- AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
+- AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`TypeAliasDecl`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`FieldExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
 - `dolang parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
 - `dolang fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
 - `dolang fmt <file>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。
@@ -553,7 +607,7 @@ dolang --version
 - `src/core/`：纯 TypeScript，不 import 任何 `node:*`，可移植到其他运行时。
 - `src/cli/`：Node 适配层，负责文件读写、参数解析、输出。
 - 工具链零依赖：Node 24 原生 TS + `node --test`，不引入 parser generator、测试框架、构建工具。
-- Node 24 类型擦除限制：不使用 `enum`、`namespace`、参数属性等非擦除语法；相对 import 必须带 `.ts` 扩展名。
+- Node 24 类型擦除限制：不使用 TypeScript 的 `enum`、`namespace`、参数属性等非擦除语法；相对 import 必须带 `.ts` 扩展名。
 - stdout / stderr 统一 UTF-8 输出；Windows 控制台编码在实现层处理。
 
 ### 9.2 执行管线
@@ -599,6 +653,9 @@ dolang --version
 - 索引写成 `xs[0]`：方括号内外不加空格。
 - `{` 与声明、条件或 `for` 头同行；`} else {` 同行。
 - `for item in xs {`、`break`、`continue` 各占一行；块内不保留空行。
+- 枚举分支与 `match` 分支各占一行并缩进 4 空格；嵌套 `match` 继续增加一级缩进。
+- `=>` 两侧各一个空格；分支载荷与绑定列表使用 `, ` 分隔，不支持尾随逗号。
+- `match` 分支的行尾注释保留在分支行末，分支前注释按分支缩进对齐。
 - 删除 `if` / `while` 条件与 `return` 表达式最外层的冗余括号；其他表达式中的括号保留（有意的保留，避免过度改写）。
 - `else { if ... }` 归一为 `else if`。
 - 块内不保留空行（含注释之间的空行）；顶层每一项（声明或语句）之间恰好一个空行。
@@ -630,15 +687,16 @@ dolang --version
 - v0.6 已实现：动态列表、索引、`len` / `push` / `pop` / `range`、`for` / `break` / `continue`（见第 14 节）
 - 类型别名：`type Name = Type`，透明解析并支持前向引用
 - 结构体：`struct` 声明、字段访问、字段赋值、结构体字面量与引用语义
+- 枚举与 `match`：非泛型枚举、位置载荷、模式绑定、穷尽性检查与通配分支
 
 ### 11.2 本版不包含（后续阶段）
 
-- `switch` / `match`（已预留为关键字）
+- `switch`（已预留为关键字）
 - `null`、映射等复合数据结构
 - 字符串插值、切片语法和标准库字符串函数
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
-- `const`（`let` 即不可变，已预留为关键字）、`enum` 等名义类型
-- 泛型、代数数据类型、闭包与一等函数
+- `const`（`let` 即不可变，已预留为关键字）
+- 泛型、泛型枚举、递归枚举、接口、闭包与一等函数
 - 模块与导入（`import` 已预留为关键字）、多文件、程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
 - 效果系统、并发、所有权
@@ -675,6 +733,7 @@ dolang --version
 - 2026-12-18：T3 字符串基础语义落地：`to_string`、`len(String)`、Unicode 码点索引与遍历；字符串索引越界复用 `E4006`，字符串索引赋值报 `E3008`。
 - 2026-12-18：T4 类型别名落地：新增顶层 `type Name = Type`、透明别名解析、前向引用和循环检测；新增 `E3017` / `E3018`，类型别名不生成运行时指令。
 - 2026-12-18：T5 结构体基础能力落地：新增顶层 `struct`、结构体字面量、字段访问与字段赋值；结构体采用引用语义，新增 `E3019` / `E3020`，暂不支持递归结构体和结构体相等比较。
+- 2026-12-18：T6 枚举与 `match` 落地：新增顶层非泛型 `enum`、位置载荷构造、`match` 表达式、模式绑定、穷尽性与通配分支检查；新增 `E3021` / `E3022` / `E3023`，暂不支持泛型枚举、递归枚举和枚举相等比较。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -692,7 +751,7 @@ dolang --version
 非目标：
 
 - 不同时引入 Go 的固定数组和切片两套概念；先只做动态列表。
-- 暂不支持映射、枚举、泛型和 `Option` / `Result`；字符串基础语义见 5.5。
+- 暂不支持映射、泛型和 `Option` / `Result`；枚举与 `match` 见第 15 节，字符串基础语义见 5.5。
 - 暂不支持列表 `==` / `!=`、切片语法和列表推导式。
 
 已确认的语义决策：
@@ -817,10 +876,10 @@ for index in range(len(numbers)) {
 ### 14.8 未来泛型与自定义类型扩展路径
 
 - `[T]` 是内置类型构造器 `TypeApp("List", [T])` 的语法糖；未来 `Box[T]`、`Option[T]`、`Result[T, E]` 使用同一套 `TypeApp` 表示，不需要为列表保留特殊类型分支。
-- 运行时使用类型擦除：`RuntimeList` 只保存 `RuntimeValue[]`，`RuntimeStruct` 只保存类型名和字段值；检查器负责静态类型安全。
+- 运行时使用类型擦除：`RuntimeList` 只保存 `RuntimeValue[]`，`RuntimeStruct` 只保存类型名和字段值，`RuntimeEnum` 只保存规范枚举名、分支名和载荷；检查器负责静态类型安全。
 - 扩展顺序建议：
   1. `struct` / 记录类型与字段访问，例如 `Point`、`[Point]`（T5 已实现）。
-  2. `enum` / ADT 与 `match`，例如 `Option[T]`、`[Option[Int]]`。
+  2. `enum` / ADT 与 `match`（T6 已实现非泛型版本）；泛型 `Option[T]`、`[Option[Int]]` 留待泛型能力落地。
   3. 用户自定义泛型，例如 `struct Box[T]`、`fn first[T](xs: [T]) -> T`。
   4. 约束/接口，或一等函数/闭包；泛型排序等算法需要比较能力，不能只靠 `T` 本身。
   5. `Map[K, V]`；需要先定义 key 的相等与 hash 规则。
@@ -831,3 +890,79 @@ for index in range(len(numbers)) {
 
 - **M9-List（已实现）**：`[` / `]`、列表类型与字面量、索引表达式、索引赋值、空列表上下文推断、`len` / `push` / `pop` / `range`、运行时越界与空列表 `pop` 检查、列表 `print` 格式、格式化器、AST 输出、测试，以及通用列表版 `examples/bubble_sort.do`。
 - **M9-Loop（已实现）**：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、不可达代码扩展、格式化器、AST 输出与相关测试；`docs/llms.txt` 已同步。
+
+## 15. T6 设计：枚举与 `match`（v0.6）
+
+> 本节记录 T6 的设计与实现状态。枚举与 `match` 已实现；本节示例使用 `text` / `ebnf` 代码块，避免被 `do` 代码块提取器重复执行。
+
+### 15.1 目标与非目标
+
+目标：
+
+- 用 `enum` 表达带位置载荷的 tagged union。
+- 用 `match` 对枚举分支做显式、穷尽的模式匹配。
+- 保持枚举不可变、分支结果类型一致、诊断可指导修复。
+
+非目标：
+
+- 暂不支持泛型枚举、递归枚举和接口约束。
+- 暂不支持枚举的 `==` / `!=`、结构化解构、嵌套模式或守卫条件。
+- 暂不支持把枚举构造器作为一等函数值。
+
+### 15.2 语法
+
+```ebnf
+enumDecl    = "enum" IDENT "{" { enumVariant } "}" ;
+enumVariant = IDENT [ "(" type { "," type } ")" ] ;
+matchExpr   = "match" expression "{" { matchBranch } "}" ;
+matchBranch = pattern "=>" expression ;
+pattern     = "_" | IDENT "." IDENT [ "(" IDENT { "," IDENT } ")" ] ;
+```
+
+```text
+enum Shape {
+    Circle(Float)
+    Rectangle(Float, Float)
+    Empty
+}
+
+let shape = Shape.Circle(3.0)
+let area = match shape {
+    Shape.Circle(radius) => 3.14 * radius * radius
+    Shape.Rectangle(width, height) => width * height
+    Shape.Empty => 0.0
+}
+```
+
+- 枚举只能顶层声明；分支名使用 `PascalCase`，载荷类型按位置排列。
+- 分支之间使用换行或 `;` 分隔；载荷列表和绑定列表不支持尾随逗号。
+- 枚举分支至少一个；载荷不能为 `Void` 或包含 `Void`。
+- 构造使用 `Shape.Circle(3.0)`、`Shape.Empty`；类型别名可以透明指向枚举。
+- `match` 是表达式；`{` 必须与 `match` 同行，分支之间使用换行或 `;` 分隔。
+- 模式绑定为不可变变量，作用域限于对应分支；`_` 只作为通配模式或单个忽略绑定。
+
+### 15.3 类型与穷尽性规则
+
+- 枚举是名义类型；不同枚举不能互相赋值，类型别名保持透明。
+- 枚举构造必须匹配已知分支和载荷数量；未知分支报 `E3021`，载荷数量或类型不匹配报 `E3022`。
+- `match` 的待匹配值必须是枚举；非枚举报 `E3008`，`Void` 报 `E3010`。
+- 所有分支结果类型必须一致；全部分支为 `Void` 时整个 `match` 为 `Void`，只能作为语句使用。
+- 枚举匹配必须穷尽；缺少分支报 `E3023`，重复分支或错误枚举报 `E3022`，未知分支报 `E3021`。
+- 通配分支 `_` 覆盖剩余分支；通配分支之后的分支不可达，报 `W1003`。
+- 模式绑定重复、遮蔽外层变量或与函数名冲突报 `E3003`；使用保留名报 `E3013`。
+- 枚举不可变，不支持 `==` / `!=`；需要判断分支时使用 `match`。
+- 递归枚举报 `E3018`；泛型枚举留待后续阶段。
+
+### 15.4 运行时与实现
+
+- 运行时使用 `RuntimeEnum { kind, enumName, variantName, payload }`，枚举名与分支名均为规范名。
+- 字节码新增 `MAKE_ENUM`、`ENUM_IS`、`LOAD_ENUM_PAYLOAD`；`match` 编译为分支判断、载荷绑定和跳转。
+- 类型别名在编译期规范化为目标枚举名，运行时不会保留别名身份。
+- `print` 输出 `Shape.Empty` 或 `Shape.Circle(3.0)`；字符串载荷带双引号并转义。
+- 格式化器支持枚举声明、`match` 分支、嵌套匹配、通配分支与分支注释。
+- 诊断新增 `E3021`（未知枚举分支）、`E3022`（枚举分支不匹配）、`E3023`（`match` 不穷尽）；不可达分支复用 `W1003`。
+
+### 15.5 实现状态
+
+- **T6（已实现）**：非泛型枚举声明、位置载荷构造、类型别名透明解析、`match` 表达式、模式绑定、穷尽性检查、通配分支、运行时表示、字节码、打印格式、格式化器、AST 输出与专项测试。
+- **后续**：泛型枚举、递归枚举、接口约束、枚举相等语义与更丰富的模式匹配。

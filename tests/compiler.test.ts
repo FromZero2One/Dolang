@@ -411,3 +411,37 @@ test("for、break 与 continue 生成快照和有效跳转", () => {
     }
   }
 })
+
+test("枚举构造与 match 生成对应指令并规范化别名", () => {
+  const program = compileSource(
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "type S = Shape\n" +
+      "let shape = S.Circle(2.0)\n" +
+      "let area = match shape {\n" +
+      "    S.Circle(radius) => radius * radius\n" +
+      "    S.Empty => 0.0\n" +
+      "}"
+  )
+  const ops = mainOps(program)
+
+  assert.ok(ops.includes("MAKE_ENUM"))
+  assert.ok(ops.includes("ENUM_IS"))
+  assert.ok(ops.includes("LOAD_ENUM_PAYLOAD"))
+  assert.ok(ops.includes("JUMP_IF_FALSE"))
+  assert.equal(
+    program.main.code.find(
+      (instruction) => instruction.op === "MAKE_ENUM"
+    )?.operand,
+    1
+  )
+  assert.ok(
+    program.constants.includes("Shape")
+  )
+  assert.equal(
+    program.constants.includes("S"),
+    false
+  )
+})

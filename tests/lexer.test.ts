@@ -40,7 +40,7 @@ test("识别关键字、标识符与未来关键字", () => {
       "Identifier",
       "Identifier",
       "Identifier",
-      "FutureKeyword",
+      "Match",
       "EOF"
     ]
   )
@@ -48,7 +48,8 @@ test("识别关键字、标识符与未来关键字", () => {
   assert.equal(result.tokens[18].value, "assert")
   assert.equal(result.tokens[19].value, "print")
   assert.equal(result.tokens[20].value, "Int")
-  assert.equal(result.tokens[21].value, "match")
+  assert.equal(result.tokens[21].kind, "Match")
+  assert.equal(result.tokens[21].lexeme, "match")
 })
 
 test("关键字区分大小写", () => {
@@ -66,6 +67,17 @@ test("识别结构体关键字与字段点号", () => {
     "Struct",
     "Identifier",
     "Dot",
+    "Identifier",
+    "EOF"
+  ])
+})
+
+test("识别枚举、match 与分支箭头", () => {
+  assert.deepEqual(tokenKinds("enum Shape match => _"), [
+    "Enum",
+    "Identifier",
+    "Match",
+    "FatArrow",
     "Identifier",
     "EOF"
   ])

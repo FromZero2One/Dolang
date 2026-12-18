@@ -18,6 +18,8 @@ import type {
   IndexAssignStmt,
   IndexExpr,
   ListLiteral,
+  MatchBranch,
+  MatchExpr,
   Param,
   Program,
   ReturnStmt,
@@ -42,6 +44,7 @@ import {
   isNumericType,
   isPrimitiveType,
   isTypeApp,
+  enumType,
   listType,
   structType,
   typesEqual
@@ -112,6 +115,20 @@ interface StructSymbol {
   name: string
   fields: StructField[]
   fieldTypes: Map<string, Type>
+  span: Span
+}
+
+interface EnumVariantSymbol {
+  name: string
+  payloadTypeNodes: TypeNode[]
+  payloadTypes: Type[]
+  span: Span
+}
+
+interface EnumSymbol {
+  name: string
+  variants: EnumVariantSymbol[]
+  variantMap: Map<string, EnumVariantSymbol>
   span: Span
 }
 
@@ -220,6 +237,7 @@ class Checker {
   #functions = new Map<string, FunctionSymbol>()
   #typeAliases = new Map<string, TypeAliasSymbol>()
   #structs = new Map<string, StructSymbol>()
+  #enums = new Map<string, EnumSymbol>()
   #resolvedTypes = new Map<string, Type>()
   #resolvingTypes = new Set<string>()
   #typeNodeCache = new WeakMap<TypeNode, Type>()
@@ -245,6 +263,54 @@ class Checker {
         this.#typeAliases.set(statement.name.name, {
           name: statement.name.name,
           target: statement.target,
+          span: statement.name.span
+        })
+        continue
+      }
+
+      if (statement.kind === "EnumDecl") {
+        if (!this.#registerTypeName(statement.name)) {
+          continue
+        }
+
+        const variantNames = new Set<string>()
+        const variants: EnumVariantSymbol[] = []
+        for (const variant of statement.variants) {
+          this.#checkTypeName(
+            variant.name.name,
+            variant.name.span
+          )
+          if (variantNames.has(variant.name.name)) {
+            this.#report(
+              "E3003",
+              `枚举分支重复：${variant.name.name}`,
+              variant.name.span
+            )
+          }
+          variantNames.add(variant.name.name)
+          variants.push({
+            name: variant.name.name,
+            payloadTypeNodes: variant.payloadTypes,
+            payloadTypes: [],
+            span: variant.name.span
+          })
+        }
+
+        if (statement.variants.length === 0) {
+          this.#report(
+            "E3022",
+            "枚举至少需要一个分支",
+            statement.name.span,
+            "在枚举中声明至少一个分支"
+          )
+        }
+
+        this.#enums.set(statement.name.name, {
+          name: statement.name.name,
+          variants,
+          variantMap: new Map(
+            variants.map((variant) => [variant.name, variant])
+          ),
           span: statement.name.span
         })
         continue
@@ -302,7 +368,8 @@ class Checker {
 
     if (
       this.#typeAliases.has(value) ||
-      this.#structs.has(value)
+      this.#structs.has(value) ||
+      this.#enums.has(value)
     ) {
       this.#report(
         "E3003",
@@ -322,6 +389,9 @@ class Checker {
     }
     for (const struct of this.#structs.values()) {
       this.#resolveStruct(struct.name, struct.span)
+    }
+    for (const enumSymbol of this.#enums.values()) {
+      this.#resolveEnum(enumSymbol.name, enumSymbol.span)
     }
   }
 
@@ -407,6 +477,62 @@ class Checker {
     return result
   }
 
+  #resolveEnum(name: string, span: Span): Type {
+    const resolved = this.#resolvedTypes.get(name)
+    if (resolved !== undefined) {
+      return resolved
+    }
+
+    if (this.#resolvingTypes.has(name)) {
+      this.#report(
+        "E3018",
+        `类型循环引用：${name}`,
+        span,
+        "删除直接或间接的类型循环引用"
+      )
+      return ERROR_TYPE
+    }
+
+    const enumSymbol = this.#enums.get(name)
+    if (enumSymbol === undefined) {
+      return ERROR_TYPE
+    }
+
+    this.#resolvingTypes.add(name)
+    for (const variant of enumSymbol.variants) {
+      variant.payloadTypes = variant.payloadTypeNodes.map(
+        (node) => {
+          const payloadType = this.#resolveTypeNode(node)
+          if (payloadType === "Void") {
+            this.#report(
+              "E3010",
+              "枚举分支载荷不能为 Void",
+              variant.span
+            )
+            return ERROR_TYPE
+          }
+          if (
+            payloadType !== ERROR_TYPE &&
+            containsVoidType(payloadType)
+          ) {
+            this.#report(
+              "E3010",
+              "Void 不能作为枚举分支载荷的列表元素",
+              variant.span
+            )
+            return ERROR_TYPE
+          }
+          return payloadType
+        }
+      )
+    }
+    this.#resolvingTypes.delete(name)
+
+    const result = enumType(name)
+    this.#resolvedTypes.set(name, result)
+    return result
+  }
+
   #resolveTypeNode(node: TypeNode): Type {
     const cached = this.#typeNodeCache.get(node)
     if (cached !== undefined) {
@@ -448,11 +574,15 @@ class Checker {
       return this.#resolveStruct(node.name, node.span)
     }
 
+    if (this.#enums.has(node.name)) {
+      return this.#resolveEnum(node.name, node.span)
+    }
+
     this.#report(
       "E3017",
       `未知类型名：${node.name}`,
       node.span,
-      "先声明 type 或 struct，或检查类型名拼写"
+      "先声明 type、struct 或 enum，或检查类型名拼写"
     )
     return ERROR_TYPE
   }
@@ -541,6 +671,8 @@ class Checker {
       case "TypeAliasDecl":
         return
       case "StructDecl":
+        return
+      case "EnumDecl":
         return
       case "FnDecl":
         this.#checkFnDecl(statement)
@@ -1485,6 +1617,8 @@ class Checker {
         return this.#checkFieldExpr(expr, scope)
       case "StructLiteral":
         return this.#checkStructLiteral(expr, scope)
+      case "MatchExpr":
+        return this.#checkMatchExpr(expr, scope)
     }
   }
 
@@ -1635,6 +1769,47 @@ class Checker {
   }
 
   #checkFieldExpr(expr: FieldExpr, scope: Scope): Type {
+    if (
+      expr.target.kind === "Ident" &&
+      (this.#enums.has(expr.target.name) ||
+        this.#typeAliases.has(expr.target.name))
+    ) {
+      const enumSymbol = this.#resolveEnumTypeSymbol(
+        expr.target
+      )
+      if (enumSymbol === undefined) {
+        return ERROR_TYPE
+      }
+
+      const variant = enumSymbol.variantMap.get(
+        expr.field.name
+      )
+      if (variant === undefined) {
+        this.#report(
+          "E3021",
+          `枚举 ${enumSymbol.name} 没有分支：${expr.field.name}`,
+          expr.field.span,
+          "检查分支名拼写或枚举声明"
+        )
+        return ERROR_TYPE
+      }
+
+      if (variant.payloadTypes.length > 0) {
+        this.#report(
+          "E3022",
+          `枚举分支 ${enumSymbol.name}.${variant.name} 需要参数`,
+          expr.span,
+          "使用括号提供分支载荷"
+        )
+        return ERROR_TYPE
+      }
+
+      const result = enumType(enumSymbol.name)
+      this.#setType(expr, result)
+      this.#setType(expr.target, result)
+      return result
+    }
+
     const targetType = this.#checkExpression(expr.target, scope)
 
     if (targetType === ERROR_TYPE) {
@@ -1676,6 +1851,39 @@ class Checker {
 
     this.#setType(expr, fieldType)
     return fieldType
+  }
+
+  #resolveEnumTypeSymbol(
+    typeName: Ident
+  ): EnumSymbol | undefined {
+    const direct = this.#enums.get(typeName.name)
+    if (direct !== undefined) {
+      return direct
+    }
+
+    if (!this.#typeAliases.has(typeName.name)) {
+      return undefined
+    }
+
+    const resolved = this.#resolveAlias(
+      typeName.name,
+      typeName.span
+    )
+    if (resolved === ERROR_TYPE) {
+      return undefined
+    }
+
+    if (this.#isEnumType(resolved)) {
+      return this.#enums.get(resolved.name)
+    }
+
+    this.#report(
+      "E3022",
+      `类型 ${typeName.name} 不是枚举`,
+      typeName.span,
+      "枚举分支访问必须使用枚举类型"
+    )
+    return undefined
   }
 
   #checkStructLiteral(
@@ -1764,6 +1972,339 @@ class Checker {
     this.#setType(expr, result)
     this.#setType(expr.typeName, result)
     return result
+  }
+
+  #checkMatchExpr(expr: MatchExpr, scope: Scope): Type {
+    const scrutineeType = this.#checkExpression(
+      expr.scrutinee,
+      scope
+    )
+    let enumSymbol: EnumSymbol | undefined
+
+    if (scrutineeType === ERROR_TYPE) {
+      enumSymbol = undefined
+    } else if (scrutineeType === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能用于 match",
+        expr.scrutinee.span
+      )
+    } else if (!this.#isEnumType(scrutineeType)) {
+      this.#report(
+        "E3008",
+        `match 只支持枚举类型，实际得到 ${formatType(scrutineeType)}`,
+        expr.scrutinee.span,
+        "match 的待匹配值必须是枚举类型",
+        undefined,
+        formatType(scrutineeType)
+      )
+    } else {
+      enumSymbol = this.#enums.get(scrutineeType.name)
+    }
+
+    if (expr.branches.length === 0) {
+      this.#report(
+        "E3023",
+        "match 至少需要一个分支",
+        expr.span,
+        "添加枚举分支或通配分支"
+      )
+      return ERROR_TYPE
+    }
+
+    const seen = new Set<string>()
+    let wildcardSeen = false
+    let resultType: Type | undefined
+    const voidBranches: MatchBranch[] = []
+    let hasError = false
+
+    for (const branch of expr.branches) {
+      const branchScope = new Scope(scope)
+      let variant: EnumVariantSymbol | undefined
+
+      if (branch.pattern.kind === "WildcardPattern") {
+        if (scrutineeType !== ERROR_TYPE) {
+          this.#setType(branch.pattern, scrutineeType)
+        }
+        if (wildcardSeen) {
+          this.#report(
+            "E3022",
+            "match 重复的通配分支",
+            branch.pattern.span
+          )
+        }
+        if (wildcardSeen) {
+          this.#report(
+            "W1003",
+            "match 分支不可达",
+            branch.span,
+            "删除通配分支之后的不可达分支"
+          )
+        }
+        wildcardSeen = true
+      } else {
+        if (wildcardSeen) {
+          this.#report(
+            "W1003",
+            "match 分支不可达",
+            branch.span,
+            "删除通配分支之后的不可达分支"
+          )
+        }
+
+        const pattern = branch.pattern
+        const patternEnum = this.#resolvePatternEnumSymbol(
+          pattern.enumName
+        )
+        if (patternEnum !== undefined) {
+          this.#setType(
+            pattern,
+            enumType(patternEnum.name)
+          )
+        } else if (scrutineeType !== ERROR_TYPE) {
+          this.#setType(pattern, scrutineeType)
+        }
+
+        if (
+          patternEnum !== undefined &&
+          enumSymbol !== undefined &&
+          patternEnum.name !== enumSymbol.name
+        ) {
+          this.#report(
+            "E3022",
+            `match 分支枚举类型不匹配：期望 ${enumSymbol.name}，实际得到 ${patternEnum.name}`,
+            pattern.enumName.span,
+            "分支必须匹配待匹配值的枚举类型"
+          )
+        } else if (patternEnum !== undefined) {
+          variant = patternEnum.variantMap.get(
+            pattern.variantName.name
+          )
+          if (variant === undefined) {
+            this.#report(
+              "E3021",
+              `枚举 ${patternEnum.name} 没有分支：${pattern.variantName.name}`,
+              pattern.variantName.span,
+              "检查分支名拼写或枚举声明"
+            )
+          } else if (
+            enumSymbol !== undefined &&
+            patternEnum.name === enumSymbol.name
+          ) {
+            if (seen.has(variant.name)) {
+              this.#report(
+                "E3022",
+                `match 分支重复：${variant.name}`,
+                pattern.variantName.span
+              )
+            }
+            seen.add(variant.name)
+
+            if (
+              pattern.bindings.length !==
+              variant.payloadTypes.length
+            ) {
+              this.#report(
+                "E3022",
+                `分支 ${patternEnum.name}.${variant.name} 绑定数量不匹配：期望 ${variant.payloadTypes.length}，实际 ${pattern.bindings.length}`,
+                pattern.span,
+                "检查分支载荷绑定数量",
+                String(variant.payloadTypes.length),
+                String(pattern.bindings.length)
+              )
+            }
+          }
+        }
+
+        const bindingNames = new Set<string>()
+        for (
+          let index = 0;
+          index < pattern.bindings.length;
+          index += 1
+        ) {
+          const binding = pattern.bindings[index]
+          const bindingName = binding.name
+          if (bindingName === "_") {
+            continue
+          }
+
+          const duplicateBinding =
+            bindingNames.has(bindingName)
+          if (duplicateBinding) {
+            this.#report(
+              "E3003",
+              `分支绑定重复：${bindingName}`,
+              binding.span
+            )
+          } else {
+            bindingNames.add(bindingName)
+          }
+
+          if (scope.lookupVariable(bindingName) !== undefined) {
+            this.#report(
+              "E3003",
+              `分支绑定 ${bindingName} 遮蔽了外层变量`,
+              binding.span
+            )
+          }
+
+          const reserved = RESERVED_NAMES.has(bindingName)
+          if (reserved) {
+            this.#report(
+              "E3013",
+              `不能重定义保留名：${bindingName}`,
+              binding.span
+            )
+          } else {
+            this.#checkName(bindingName, binding.span)
+            if (
+              this.#functions.has(bindingName) ||
+              this.#currentFunction?.name === bindingName
+            ) {
+              this.#report(
+                "E3003",
+                `分支绑定 ${bindingName} 与函数名冲突`,
+                binding.span
+              )
+            }
+          }
+
+          const bindingType =
+            variant?.payloadTypes[index] ?? ERROR_TYPE
+          this.#setType(binding, bindingType)
+          if (!reserved && !duplicateBinding) {
+            branchScope.declare({
+              name: bindingName,
+              type: bindingType,
+              mutable: false,
+              kind: "variable",
+              span: binding.span
+            })
+          }
+        }
+      }
+
+      const bodyType = this.#checkExpression(
+        branch.body,
+        branchScope
+      )
+      this.#setType(branch, bodyType)
+      if (bodyType === ERROR_TYPE) {
+        hasError = true
+        continue
+      }
+
+      if (bodyType === "Void") {
+        if (resultType === undefined) {
+          resultType = "Void"
+        }
+        if (resultType === "Void") {
+          voidBranches.push(branch)
+        } else {
+          this.#report(
+            "E3010",
+            "Void 值不能与其他类型的 match 分支混用",
+            branch.body.span
+          )
+          hasError = true
+        }
+        continue
+      }
+
+      if (resultType === "Void") {
+        for (const voidBranch of voidBranches) {
+          this.#report(
+            "E3010",
+            "Void 值不能与其他类型的 match 分支混用",
+            voidBranch.body.span
+          )
+        }
+        voidBranches.length = 0
+        resultType = bodyType
+        continue
+      }
+
+      if (resultType === undefined) {
+        resultType = bodyType
+      } else if (!typesEqual(resultType, bodyType)) {
+        this.#report(
+          "E3001",
+          `match 分支类型不一致：期望 ${formatType(resultType)}，实际得到 ${formatType(bodyType)}`,
+          branch.body.span,
+          "所有 match 分支必须返回相同类型",
+          formatType(resultType),
+          formatType(bodyType)
+        )
+        hasError = true
+      }
+    }
+
+    if (enumSymbol !== undefined && !wildcardSeen) {
+      for (const variant of enumSymbol.variants) {
+        if (!seen.has(variant.name)) {
+          this.#report(
+            "E3023",
+            `match 不穷尽，缺少分支：${variant.name}`,
+            expr.span,
+            "添加缺失分支或使用 _ 通配分支"
+          )
+        }
+      }
+    }
+
+    if (resultType === undefined || hasError) {
+      return ERROR_TYPE
+    }
+
+    this.#setType(expr, resultType)
+    return resultType
+  }
+
+  #resolvePatternEnumSymbol(
+    typeName: Ident
+  ): EnumSymbol | undefined {
+    const direct = this.#enums.get(typeName.name)
+    if (direct !== undefined) {
+      return direct
+    }
+
+    if (this.#typeAliases.has(typeName.name)) {
+      const resolved = this.#resolveAlias(
+        typeName.name,
+        typeName.span
+      )
+      if (resolved === ERROR_TYPE) {
+        return undefined
+      }
+      if (this.#isEnumType(resolved)) {
+        return this.#enums.get(resolved.name)
+      }
+      this.#report(
+        "E3022",
+        `类型 ${typeName.name} 不是枚举`,
+        typeName.span,
+        "match 分支必须使用枚举类型"
+      )
+      return undefined
+    }
+
+    if (this.#isTypeName(typeName.name)) {
+      this.#report(
+        "E3022",
+        `类型 ${typeName.name} 不是枚举`,
+        typeName.span,
+        "match 分支必须使用枚举类型"
+      )
+      return undefined
+    }
+
+    this.#report(
+      "E3021",
+      `未知枚举类型：${typeName.name}`,
+      typeName.span,
+      "先声明 enum，或检查枚举名拼写"
+    )
+    return undefined
   }
 
   #resolveStructLiteralSymbol(
@@ -1960,11 +2501,15 @@ class Checker {
       expr.operator === "==" || expr.operator === "!="
     if (
       disallowedEquality &&
-      (isListType(leftType) || this.#isStructType(leftType))
+      (isListType(leftType) ||
+        this.#isStructType(leftType) ||
+        this.#isEnumType(leftType))
     ) {
       const hint = isListType(leftType)
         ? "列表不支持直接比较，请逐元素比较"
-        : "结构体不支持直接比较，请逐字段比较"
+        : this.#isStructType(leftType)
+          ? "结构体不支持直接比较，请逐字段比较"
+          : "枚举不支持直接比较，请使用 match"
       this.#report(
         "E3008",
         `运算符 ${expr.operator} 不支持 ${formatType(leftType)} 类型`,
@@ -2037,6 +2582,92 @@ class Checker {
   }
 
   #checkCall(call: CallExpr, scope: Scope): Type {
+    if (
+      call.callee.kind === "FieldExpr" &&
+      call.callee.target.kind === "Ident" &&
+      (this.#enums.has(call.callee.target.name) ||
+        this.#typeAliases.has(call.callee.target.name))
+    ) {
+      const enumSymbol = this.#resolveEnumTypeSymbol(
+        call.callee.target
+      )
+      if (enumSymbol === undefined) {
+        this.#checkArgumentExpressions(call, scope)
+        return ERROR_TYPE
+      }
+
+      const variant = enumSymbol.variantMap.get(
+        call.callee.field.name
+      )
+      if (variant === undefined) {
+        this.#report(
+          "E3021",
+          `枚举 ${enumSymbol.name} 没有分支：${call.callee.field.name}`,
+          call.callee.field.span,
+          "检查分支名拼写或枚举声明"
+        )
+        this.#checkArgumentExpressions(call, scope)
+        return ERROR_TYPE
+      }
+
+      const argTypes = this.#checkArgumentExpressions(
+        call,
+        scope,
+        variant.payloadTypes
+      )
+
+      if (variant.payloadTypes.length === 0) {
+        this.#report(
+          "E3022",
+          `枚举分支 ${enumSymbol.name}.${variant.name} 不接受参数`,
+          call.span,
+          "删除括号和参数，直接使用分支名"
+        )
+      } else if (
+        argTypes.length !== variant.payloadTypes.length
+      ) {
+        this.#report(
+          "E3022",
+          `枚举分支 ${enumSymbol.name}.${variant.name} 载荷数量不匹配：期望 ${variant.payloadTypes.length}，实际 ${argTypes.length}`,
+          call.span,
+          "检查分支载荷参数数量",
+          String(variant.payloadTypes.length),
+          String(argTypes.length)
+        )
+      } else {
+        for (
+          let index = 0;
+          index < argTypes.length;
+          index += 1
+        ) {
+          const argType = argTypes[index]
+          const payloadType = variant.payloadTypes[index]
+          if (
+            argType === ERROR_TYPE ||
+            payloadType === ERROR_TYPE
+          ) {
+            continue
+          }
+          if (!typesEqual(argType, payloadType)) {
+            this.#report(
+              "E3001",
+              `类型不匹配：期望 ${formatType(payloadType)}，实际得到 ${formatType(argType)}`,
+              call.arguments[index].span,
+              "检查枚举分支载荷类型",
+              formatType(payloadType),
+              formatType(argType)
+            )
+          }
+        }
+      }
+
+      const result = enumType(enumSymbol.name)
+      this.#setType(call, result)
+      this.#setType(call.callee, result)
+      this.#setType(call.callee.target, result)
+      return result
+    }
+
     if (call.callee.kind === "Ident") {
       const name = call.callee.name
 
@@ -2505,7 +3136,8 @@ class Checker {
     return (
       isPrimitiveType(name) ||
       this.#typeAliases.has(name) ||
-      this.#structs.has(name)
+      this.#structs.has(name) ||
+      this.#enums.has(name)
     )
   }
 
@@ -2514,6 +3146,14 @@ class Checker {
       isTypeApp(type) &&
       type.args.length === 0 &&
       this.#structs.has(type.name)
+    )
+  }
+
+  #isEnumType(type: Type): type is TypeApp {
+    return (
+      isTypeApp(type) &&
+      type.args.length === 0 &&
+      this.#enums.has(type.name)
     )
   }
 

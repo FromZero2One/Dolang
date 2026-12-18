@@ -482,3 +482,87 @@ test("格式化结构体声明、字面量与字段访问", () => {
   assert.equal(second.text, result.text)
   assert.equal(second.changed, false)
 })
+
+test("格式化枚举声明、match 与分支模式", () => {
+  const result = format(
+    "enum Shape{Circle(Float)\n" +
+      "Rectangle(Float,Float)\n" +
+      "Empty}\n" +
+      "type S=Shape\n" +
+      "let shape=S.Circle(3.0)\n" +
+      "let area=match shape{Shape.Circle(radius)=>3.14*radius*radius\n" +
+      "Shape.Rectangle(width,height)=>width*height\n" +
+      "Shape.Empty=>0.0}\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Rectangle(Float, Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "\n" +
+      "type S = Shape\n" +
+      "\n" +
+      "let shape = S.Circle(3.0)\n" +
+      "\n" +
+      "let area = match shape {\n" +
+      "    Shape.Circle(radius) => 3.14 * radius * radius\n" +
+      "    Shape.Rectangle(width, height) => width * height\n" +
+      "    Shape.Empty => 0.0\n" +
+      "}\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})
+
+test("格式化嵌套 match、通配分支与分支注释", () => {
+  const result = format(
+    "enum Shape{Circle(Float)\n" +
+      "Empty}\n" +
+      "fn describe(shape:Shape)->String{\n" +
+      "return match shape{\n" +
+      "// first\n" +
+      "// second\n" +
+      "Shape.Circle(radius)=>\"circle\" // trailing\n" +
+      "Shape.Empty=>match shape{\n" +
+      "_=>\"empty\"\n" +
+      "}\n" +
+      "// before close\n" +
+      "}\n" +
+      "}\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "\n" +
+      "fn describe(shape: Shape) -> String {\n" +
+      "    return match shape {\n" +
+      "        // first\n" +
+      "        // second\n" +
+      "        Shape.Circle(radius) => \"circle\" // trailing\n" +
+      "        Shape.Empty => match shape {\n" +
+      "            _ => \"empty\"\n" +
+      "        }\n" +
+      "        // before close\n" +
+      "    }\n" +
+      "}\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})

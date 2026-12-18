@@ -230,6 +230,7 @@ function tryFoldExpression(
     case "CallExpr":
     case "ListLiteral":
     case "IndexExpr":
+    case "MatchExpr":
       return undefined
   }
 }
@@ -239,6 +240,8 @@ class Compiler {
   #functions: FunctionChunk[] = []
   #tests: TestChunk[] = []
   #functionIndices = new Map<string, number>()
+  #enumNames = new Set<string>()
+  #enumAliases = new Map<string, string>()
   #globalSlots = new Map<string, number>()
   #globalCount = 0
   #code: Instruction[] = []
@@ -247,6 +250,7 @@ class Compiler {
   #loopStack: LoopContext[] = []
 
   compile(program: Program): CompiledProgram {
+    this.#collectEnums(program)
     this.#collectFunctions(program)
     const main = this.#compileMain(program)
 
@@ -257,6 +261,50 @@ class Compiler {
       constants: this.#constants,
       globalCount: this.#globalCount
     }
+  }
+
+  #collectEnums(program: Program): void {
+    const aliasTargets = new Map<string, string>()
+
+    for (const statement of program.statements) {
+      if (statement.kind === "EnumDecl") {
+        this.#enumNames.add(statement.name.name)
+        continue
+      }
+
+      if (
+        statement.kind === "TypeAliasDecl" &&
+        statement.target.kind === "NamedType"
+      ) {
+        aliasTargets.set(
+          statement.name.name,
+          statement.target.name
+        )
+      }
+    }
+
+    for (const [alias, target] of aliasTargets) {
+      let current = target
+      const seen = new Set([alias])
+      while (
+        aliasTargets.has(current) &&
+        !seen.has(current)
+      ) {
+        seen.add(current)
+        current = aliasTargets.get(current) as string
+      }
+
+      if (this.#enumNames.has(current)) {
+        this.#enumAliases.set(alias, current)
+      }
+    }
+  }
+
+  #resolveEnumName(name: string): string | undefined {
+    if (this.#enumNames.has(name)) {
+      return name
+    }
+    return this.#enumAliases.get(name)
   }
 
   #collectFunctions(program: Program): void {
@@ -612,6 +660,7 @@ class Compiler {
       case "TestDecl":
       case "TypeAliasDecl":
       case "StructDecl":
+      case "EnumDecl":
         return
     }
   }
@@ -666,6 +715,20 @@ class Compiler {
         this.#emit("LOAD_INDEX", undefined, expression.span)
         return
       case "FieldExpr":
+        if (expression.target.kind === "Ident") {
+          const enumName = this.#resolveEnumName(
+            expression.target.name
+          )
+          if (enumName !== undefined) {
+            this.#compileEnumVariant(
+              enumName,
+              expression.field.name,
+              [],
+              expression.span
+            )
+            return
+          }
+        }
         this.#compileExpression(expression.target)
         this.#emit(
           "PUSH_CONST",
@@ -694,11 +757,143 @@ class Compiler {
           expression.span
         )
         return
+      case "MatchExpr":
+        this.#compileMatchExpr(expression)
+        return
       case "IntLiteral":
       case "FloatLiteral":
       case "StringLiteral":
       case "BoolLiteral":
         throw new Error("内部错误：字面量未被折叠")
+    }
+  }
+
+  #compileEnumVariant(
+    enumName: string,
+    variantName: string,
+    argumentsValue: Expression[],
+    span: Span
+  ): void {
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(enumName),
+      span
+    )
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(variantName),
+      span
+    )
+    for (const argument of argumentsValue) {
+      this.#compileExpression(argument)
+    }
+    this.#emit(
+      "MAKE_ENUM",
+      argumentsValue.length,
+      span
+    )
+  }
+
+  #compileMatchExpr(
+    expression: Extract<Expression, { kind: "MatchExpr" }>
+  ): void {
+    const scrutineeSlot = this.#localCount
+    this.#localCount += 1
+
+    this.#compileExpression(expression.scrutinee)
+    this.#emit(
+      "STORE_LOCAL",
+      scrutineeSlot,
+      expression.scrutinee.span
+    )
+
+    const endJumps: number[] = []
+
+    for (const branch of expression.branches) {
+      let jumpFalse: number | undefined
+
+      if (branch.pattern.kind === "EnumPattern") {
+        const enumName =
+          this.#resolveEnumName(
+            branch.pattern.enumName.name
+          ) ?? branch.pattern.enumName.name
+        this.#emit(
+          "LOAD_LOCAL",
+          scrutineeSlot,
+          branch.pattern.span
+        )
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(enumName),
+          branch.pattern.enumName.span
+        )
+        this.#emit(
+          "PUSH_CONST",
+          this.#addConstant(branch.pattern.variantName.name),
+          branch.pattern.variantName.span
+        )
+        this.#emit(
+          "ENUM_IS",
+          undefined,
+          branch.pattern.span
+        )
+        jumpFalse = this.#emit(
+          "JUMP_IF_FALSE",
+          undefined,
+          branch.pattern.span
+        )
+      }
+
+      this.#localScopes.push(new Map())
+
+      if (branch.pattern.kind === "EnumPattern") {
+        for (
+          let index = 0;
+          index < branch.pattern.bindings.length;
+          index += 1
+        ) {
+          const binding = branch.pattern.bindings[index]
+          if (binding.name === "_") {
+            continue
+          }
+
+          const slot = this.#localCount
+          this.#localCount += 1
+          this.#emit(
+            "LOAD_LOCAL",
+            scrutineeSlot,
+            binding.span
+          )
+          this.#emit(
+            "PUSH_CONST",
+            this.#addConstant(BigInt(index)),
+            binding.span
+          )
+          this.#emit(
+            "LOAD_ENUM_PAYLOAD",
+            undefined,
+            binding.span
+          )
+          this.#emit("STORE_LOCAL", slot, binding.span)
+          this.#currentScope().set(binding.name, slot)
+        }
+      }
+
+      this.#compileExpression(branch.body)
+      this.#localScopes.pop()
+
+      endJumps.push(
+        this.#emit("JUMP", undefined, branch.span)
+      )
+
+      if (jumpFalse !== undefined) {
+        this.#patch(jumpFalse, this.#code.length)
+      }
+    }
+
+    const end = this.#code.length
+    for (const jump of endJumps) {
+      this.#patch(jump, end)
     }
   }
 
@@ -735,6 +930,24 @@ class Compiler {
   #compileCall(
     expression: Extract<Expression, { kind: "CallExpr" }>
   ): void {
+    if (
+      expression.callee.kind === "FieldExpr" &&
+      expression.callee.target.kind === "Ident"
+    ) {
+      const enumName = this.#resolveEnumName(
+        expression.callee.target.name
+      )
+      if (enumName !== undefined) {
+        this.#compileEnumVariant(
+          enumName,
+          expression.callee.field.name,
+          expression.arguments,
+          expression.span
+        )
+        return
+      }
+    }
+
     if (expression.callee.kind !== "Ident") {
       throw new Error("内部错误：调用目标不是函数名")
     }

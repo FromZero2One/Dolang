@@ -16,6 +16,9 @@ import type {
   BreakStmt,
   CallExpr,
   ContinueStmt,
+  EnumDecl,
+  EnumPattern,
+  EnumVariant,
   ExprStmt,
   Expression,
   FieldAssignStmt,
@@ -29,6 +32,9 @@ import type {
   IndexExpr,
   IntLiteral,
   ListLiteral,
+  MatchBranch,
+  MatchExpr,
+  MatchPattern,
   Param,
   Program,
   ReturnStmt,
@@ -42,7 +48,8 @@ import type {
   TypeAliasDecl,
   UnaryExpr,
   VarDecl,
-  WhileStmt
+  WhileStmt,
+  WildcardPattern
 } from "./ast.ts"
 
 export interface ParseResult {
@@ -137,6 +144,16 @@ class Parser {
           )
         }
         return this.#parseStructDecl()
+      case "Enum":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "enum 只能出现在顶层",
+            token.span,
+            "把枚举声明移到顶层"
+          )
+        }
+        return this.#parseEnumDecl()
       case "If":
         return this.#parseIfStmt()
       case "While":
@@ -380,6 +397,102 @@ class Parser {
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
       fields
+    }
+  }
+
+  #parseEnumDecl(): EnumDecl {
+    const start = this.#advance()
+    const name = this.#parseIdentifier("枚举名")
+
+    if (!this.#check("LBrace")) {
+      this.#report(
+        "E2001",
+        "枚举声明缺少 {",
+        this.#peek().span,
+        "枚举分支必须放在 { } 中"
+      )
+      return {
+        kind: "EnumDecl",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        name,
+        variants: []
+      }
+    }
+
+    this.#advance()
+    const variants: EnumVariant[] = []
+
+    while (!this.#isAtEnd() && !this.#check("RBrace")) {
+      this.#skipSemicolons()
+      if (this.#check("RBrace")) {
+        break
+      }
+
+      const before = this.#index
+      const variantStart = this.#peek()
+      const variantName = this.#parseIdentifier("分支名")
+      const payloadTypes: TypeNode[] = []
+
+      if (this.#check("LParen")) {
+        const opened = this.#consumeLParen("分支载荷缺少 (")
+        if (!this.#check("RParen")) {
+          while (true) {
+            payloadTypes.push(this.#parseTypeName())
+
+            if (!this.#match("Comma")) {
+              break
+            }
+
+            if (this.#check("RParen")) {
+              this.#report(
+                "E2002",
+                "分支载荷不支持尾随逗号",
+                this.#peek().span,
+                "删除逗号或补充下一个类型"
+              )
+              break
+            }
+
+            if (this.#isAtEnd()) {
+              break
+            }
+          }
+        }
+        this.#expectRParen(opened, "分支载荷缺少 )")
+      }
+
+      variants.push({
+        kind: "EnumVariant",
+        span: this.#spanFrom(
+          variantStart,
+          this.#previous ?? variantStart
+        ),
+        name: variantName,
+        payloadTypes
+      })
+
+      this.#consumeEnumVariantSeparator()
+      if (this.#index === before) {
+        this.#advance()
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "枚举未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    return {
+      kind: "EnumDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      variants
     }
   }
 
@@ -976,6 +1089,144 @@ class Parser {
     }
   }
 
+  #parseMatchExpr(): MatchExpr {
+    const start = this.#advance()
+    const scrutinee = this.#parseExpression()
+
+    if (!this.#check("LBrace")) {
+      this.#report(
+        "E2001",
+        "match 表达式缺少 {",
+        this.#peek().span,
+        "match 分支必须放在 { } 中"
+      )
+      return {
+        kind: "MatchExpr",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        scrutinee,
+        branches: []
+      }
+    }
+
+    const open = this.#peek()
+    if (tokenHasLineBreakBefore(open)) {
+      this.#report(
+        "E2002",
+        "{ 必须与 match 表达式同行",
+        open.span,
+        "把 { 放到 match 同一行"
+      )
+    }
+    this.#advance()
+
+    const branches: MatchBranch[] = []
+
+    while (!this.#isAtEnd() && !this.#check("RBrace")) {
+      this.#skipSemicolons()
+      if (this.#check("RBrace")) {
+        break
+      }
+
+      const before = this.#index
+      const branchStart = this.#peek()
+      const pattern = this.#parseMatchPattern()
+      this.#expect("FatArrow", "match 分支缺少 =>")
+      const body = this.#parseExpression()
+      branches.push({
+        kind: "MatchBranch",
+        span: this.#spanFrom(
+          branchStart,
+          this.#previous ?? branchStart
+        ),
+        pattern,
+        body
+      })
+
+      this.#consumeMatchBranchSeparator()
+      if (this.#index === before) {
+        this.#advance()
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "match 表达式未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    return {
+      kind: "MatchExpr",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      scrutinee,
+      branches
+    }
+  }
+
+  #parseMatchPattern(): MatchPattern {
+    const start = this.#peek()
+
+    if (
+      start.kind === "Identifier" &&
+      start.lexeme === "_" &&
+      this.#peek(1).kind !== "Dot" &&
+      this.#peek(1).kind !== "LParen"
+    ) {
+      this.#advance()
+      const pattern: WildcardPattern = {
+        kind: "WildcardPattern",
+        span: start.span
+      }
+      return pattern
+    }
+
+    const enumName = this.#parseIdentifier("枚举名")
+    this.#expect("Dot", "枚举分支模式缺少 .")
+    const variantName = this.#parseIdentifier("分支名")
+    const bindings: Ident[] = []
+
+    if (this.#check("LParen")) {
+      const opened = this.#consumeLParen("分支模式缺少 (")
+      if (!this.#check("RParen")) {
+        while (true) {
+          bindings.push(this.#parseIdentifier("绑定名"))
+
+          if (!this.#match("Comma")) {
+            break
+          }
+
+          if (this.#check("RParen")) {
+            this.#report(
+              "E2002",
+              "分支绑定不支持尾随逗号",
+              this.#peek().span,
+              "删除逗号或补充下一个绑定名"
+            )
+            break
+          }
+
+          if (this.#isAtEnd()) {
+            break
+          }
+        }
+      }
+      this.#expectRParen(opened, "分支模式缺少 )")
+    }
+
+    const pattern: EnumPattern = {
+      kind: "EnumPattern",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      enumName,
+      variantName,
+      bindings
+    }
+    return pattern
+  }
+
   #parsePrimary(): Expression {
     const token = this.#peek()
 
@@ -1050,6 +1301,8 @@ class Parser {
       }
       case "LBracket":
         return this.#parseListLiteral()
+      case "Match":
+        return this.#parseMatchExpr()
       case "FutureKeyword": {
         this.#reportFutureKeyword(token)
         this.#advance()
@@ -1288,6 +1541,60 @@ class Parser {
     )
   }
 
+  #consumeEnumVariantSeparator(): void {
+    if (this.#isAtEnd()) {
+      return
+    }
+
+    const next = this.#peek()
+    if (next.kind === "RBrace") {
+      return
+    }
+
+    if (next.kind === "Semicolon") {
+      this.#skipSemicolons()
+      return
+    }
+
+    if (tokenHasLineBreakBefore(next)) {
+      return
+    }
+
+    this.#report(
+      "E2003",
+      "枚举分支之间必须有换行或 ;",
+      next.span,
+      "每个分支单独一行，或使用分号分隔"
+    )
+  }
+
+  #consumeMatchBranchSeparator(): void {
+    if (this.#isAtEnd()) {
+      return
+    }
+
+    const next = this.#peek()
+    if (next.kind === "RBrace") {
+      return
+    }
+
+    if (next.kind === "Semicolon") {
+      this.#skipSemicolons()
+      return
+    }
+
+    if (tokenHasLineBreakBefore(next)) {
+      return
+    }
+
+    this.#report(
+      "E2003",
+      "match 分支之间必须有换行或 ;",
+      next.span,
+      "每个分支单独一行，或使用分号分隔"
+    )
+  }
+
   #skipSemicolons(): void {
     while (this.#check("Semicolon")) {
       this.#advance()
@@ -1479,6 +1786,7 @@ class Parser {
       token.kind === "Plus" ||
       token.kind === "LParen" ||
       token.kind === "LBracket" ||
+      token.kind === "Match" ||
       token.kind === "FutureKeyword"
     )
   }

@@ -847,3 +847,86 @@ test("for 可遍历 range 与空列表", () => {
   assert.equal(empty.diagnostics.length, 0)
   assert.equal(empty.stdout, "done\n")
 })
+
+test("枚举构造、match 分支与别名运行语义", () => {
+  const result = runSource(
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Rectangle(Float, Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "type S = Shape\n" +
+      "let circle = S.Circle(2.0)\n" +
+      "let area = match circle {\n" +
+      "    S.Circle(radius) => 3.14 * radius * radius\n" +
+      "    S.Rectangle(width, height) => width * height\n" +
+      "    S.Empty => 0.0\n" +
+      "}\n" +
+      "let rectangle = Shape.Rectangle(2.0, 3.0)\n" +
+      "let rect_area = match rectangle {\n" +
+      "    S.Circle(radius) => 3.14 * radius * radius\n" +
+      "    S.Rectangle(width, height) => width * height\n" +
+      "    S.Empty => 0.0\n" +
+      "}\n" +
+      "print(area)\n" +
+      "print(rect_area)\n" +
+      "print(circle)\n" +
+      "print(Shape.Empty)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "12.56\n" +
+      "6.0\n" +
+      "Shape.Circle(2.0)\n" +
+      "Shape.Empty\n"
+  )
+})
+
+test("match 支持通配、嵌套与 Void 分支", () => {
+  const result = runSource(
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "enum Message {\n" +
+      "    Text(String)\n" +
+      "    None\n" +
+      "}\n" +
+      "let shape = Shape.Empty\n" +
+      "let label = match shape {\n" +
+      "    Shape.Circle(radius) => \"circle\"\n" +
+      "    _ => \"other\"\n" +
+      "}\n" +
+      "print(label)\n" +
+      "print(Message.Text(\"hello\"))\n" +
+      "match shape {\n" +
+      "    Shape.Circle(radius) => print(\"circle\")\n" +
+      "    _ => print(\"other\")\n" +
+      "}\n" +
+      "match shape {\n" +
+      "    Shape.Empty => print(\"empty\")\n" +
+      "    Shape.Circle(radius) => print(\"circle\")\n" +
+      "}\n" +
+      "let nested = Message.Text(\"value\")\n" +
+      "let text = match nested {\n" +
+      "    Message.Text(value) => match shape {\n" +
+      "        Shape.Empty => value\n" +
+      "        Shape.Circle(radius) => \"circle\"\n" +
+      "    }\n" +
+      "    Message.None => \"none\"\n" +
+      "}\n" +
+      "print(text)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "other\n" +
+      "Message.Text(\"hello\")\n" +
+      "other\n" +
+      "empty\n" +
+      "value\n"
+  )
+})

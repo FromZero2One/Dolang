@@ -13,6 +13,10 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.name, ...node.fields]
     case "StructField":
       return [node.name]
+    case "EnumDecl":
+      return [node.name, ...node.variants]
+    case "EnumVariant":
+      return [node.name]
     case "FnDecl":
       return [node.name, ...node.params, node.body]
     case "Param":
@@ -58,6 +62,18 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.typeName, ...node.fields]
     case "StructFieldInit":
       return [node.name, node.value]
+    case "MatchExpr":
+      return [node.scrutinee, ...node.branches]
+    case "MatchBranch":
+      return [node.pattern, node.body]
+    case "EnumPattern":
+      return [
+        node.enumName,
+        node.variantName,
+        ...node.bindings
+      ]
+    case "WildcardPattern":
+      return []
     case "Ident":
     case "IntLiteral":
     case "FloatLiteral":

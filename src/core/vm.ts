@@ -26,6 +26,13 @@ export interface RuntimeStruct {
   fields: Map<string, RuntimeValue>
 }
 
+export interface RuntimeEnum {
+  kind: "enum"
+  enumName: string
+  variantName: string
+  payload: RuntimeValue[]
+}
+
 export type RuntimeValue =
   | bigint
   | number
@@ -33,6 +40,7 @@ export type RuntimeValue =
   | boolean
   | RuntimeList
   | RuntimeStruct
+  | RuntimeEnum
   | undefined
 
 export interface ExecutionResult {
@@ -119,6 +127,14 @@ function isRuntimeStruct(
   )
 }
 
+function isRuntimeEnum(value: RuntimeValue): value is RuntimeEnum {
+  return (
+    value !== undefined &&
+    typeof value === "object" &&
+    value.kind === "enum"
+  )
+}
+
 function stringCodePoints(value: string): string[] {
   return Array.from(value)
 }
@@ -161,6 +177,15 @@ function formatValue(
       )
       .join(", ")
     return `${value.typeName} { ${fields} }`
+  }
+  if (isRuntimeEnum(value)) {
+    const payload = value.payload
+      .map((element) => formatValue(element, true))
+      .join(", ")
+    if (payload.length === 0) {
+      return `${value.enumName}.${value.variantName}`
+    }
+    return `${value.enumName}.${value.variantName}(${payload})`
   }
   return "undefined"
 }
@@ -478,6 +503,77 @@ class VM {
           )
         }
         target.fields.set(fieldName, value)
+        return
+      }
+      case "MAKE_ENUM": {
+        const count = this.#operand(instruction)
+        const payload = new Array<RuntimeValue>(count)
+        for (let index = count - 1; index >= 0; index -= 1) {
+          payload[index] = this.#pop(frame)
+        }
+
+        const variantName = this.#pop(frame)
+        const enumName = this.#pop(frame)
+        if (
+          typeof enumName !== "string" ||
+          typeof variantName !== "string"
+        ) {
+          throw new Error(
+            "内部错误：MAKE_ENUM 类型名或分支名不是字符串"
+          )
+        }
+
+        this.#push(frame, {
+          kind: "enum",
+          enumName,
+          variantName,
+          payload
+        })
+        return
+      }
+      case "ENUM_IS": {
+        const variantName = this.#pop(frame)
+        const enumName = this.#pop(frame)
+        const target = this.#pop(frame)
+        if (
+          !isRuntimeEnum(target) ||
+          typeof enumName !== "string" ||
+          typeof variantName !== "string"
+        ) {
+          throw new Error(
+            "内部错误：ENUM_IS 操作数类型不匹配"
+          )
+        }
+        this.#push(
+          frame,
+          target.enumName === enumName &&
+            target.variantName === variantName
+        )
+        return
+      }
+      case "LOAD_ENUM_PAYLOAD": {
+        const index = this.#pop(frame)
+        const target = this.#pop(frame)
+        if (
+          !isRuntimeEnum(target) ||
+          typeof index !== "bigint"
+        ) {
+          throw new Error(
+            "内部错误：LOAD_ENUM_PAYLOAD 操作数类型不匹配"
+          )
+        }
+        if (
+          index < 0n ||
+          index >= BigInt(target.payload.length)
+        ) {
+          throw new Error(
+            "内部错误：LOAD_ENUM_PAYLOAD 索引越界"
+          )
+        }
+        this.#push(
+          frame,
+          target.payload[Number(index)]
+        )
         return
       }
       case "POP":

@@ -5,6 +5,8 @@ import { formatAstText, serializeAstJson } from "../src/cli/astOutput.ts"
 import type {
   BinaryExpr,
   CallExpr,
+  EnumDecl,
+  EnumPattern,
   FieldAssignStmt,
   FieldExpr,
   FnDecl,
@@ -14,6 +16,7 @@ import type {
   IndexExpr,
   IntLiteral,
   ListLiteral,
+  MatchExpr,
   ReturnStmt,
   StructDecl,
   StructLiteral,
@@ -226,19 +229,19 @@ test("比较运算不可连写与一元加", () => {
 })
 
 test("未来关键字报 E2002 并带 hint", () => {
-  const statement = parseSource("match")
+  const statement = parseSource("switch")
   assert.equal(statement.diagnostics[0].code, "E2002")
   assert.equal(statement.diagnostics[0].hint, "MVP 不支持该特性")
 
-  const expression = parseSource("let x = match")
+  const expression = parseSource("let x = switch")
   assert.equal(expression.diagnostics[0].code, "E2002")
   assert.equal(expression.diagnostics[0].hint, "MVP 不支持该特性")
 
-  const testName = parseSource("test match {}")
+  const testName = parseSource("test switch {}")
   assert.equal(testName.diagnostics[0].code, "E2002")
   assert.equal(testName.diagnostics[0].hint, "MVP 不支持该特性")
 
-  const separated = parseSource("match; let x = 1")
+  const separated = parseSource("switch; let x = 1")
   assert.deepEqual(
     separated.diagnostics.map((diagnostic) => diagnostic.code),
     ["E2002"]
@@ -640,6 +643,116 @@ test("结构体只能顶层声明且字面量不支持尾随逗号", () => {
   assert.ok(
     trailing.diagnostics.some(
       (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+})
+
+test("解析枚举声明、match 表达式与模式", () => {
+  const result = parseSource(
+    "enum Shape {\n" +
+      "    Circle(Float)\n" +
+      "    Rectangle(Float, Float)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "let shape = Shape.Circle(3.0)\n" +
+      "let area = match shape {\n" +
+      "    Shape.Circle(radius) => 3.14 * radius * radius\n" +
+      "    Shape.Rectangle(width, height) => width * height\n" +
+      "    Shape.Empty => 0.0\n" +
+      "}\n" +
+      "let fallback = match shape {\n" +
+      "    _ => 0.0\n" +
+      "}"
+  )
+  const [decl, shape, area, fallback] = result.program
+    .statements as [
+      EnumDecl,
+      VarDecl,
+      VarDecl,
+      VarDecl
+    ]
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(decl.kind, "EnumDecl")
+  assert.equal(decl.name.name, "Shape")
+  assert.deepEqual(
+    decl.variants.map((variant) => variant.name.name),
+    ["Circle", "Rectangle", "Empty"]
+  )
+  assert.equal(decl.variants[0].payloadTypes.length, 1)
+  assert.equal(decl.variants[1].payloadTypes.length, 2)
+  assert.equal(decl.variants[2].payloadTypes.length, 0)
+  assert.equal(shape.initializer.kind, "CallExpr")
+
+  const match = area.initializer as MatchExpr
+  assert.equal(match.kind, "MatchExpr")
+  assert.equal(match.branches.length, 3)
+  assert.equal(match.branches[0].pattern.kind, "EnumPattern")
+  assert.equal(
+    (match.branches[0].pattern as EnumPattern).enumName.name,
+    "Shape"
+  )
+  assert.deepEqual(
+    (match.branches[0].pattern as EnumPattern).bindings.map(
+      (binding) => binding.name
+    ),
+    ["radius"]
+  )
+  assert.deepEqual(
+    (match.branches[1].pattern as EnumPattern).bindings.map(
+      (binding) => binding.name
+    ),
+    ["width", "height"]
+  )
+  assert.equal(
+    (fallback.initializer as MatchExpr).branches[0].pattern.kind,
+    "WildcardPattern"
+  )
+
+  const json = JSON.parse(serializeAstJson(result.program))
+  assert.equal(json.ast.statements[0].kind, "EnumDecl")
+  assert.equal(
+    json.ast.statements[0].variants[0].payloadTypes[0],
+    "Float"
+  )
+  assert.equal(
+    json.ast.statements[2].initializer.branches[0].pattern.kind,
+    "EnumPattern"
+  )
+  const text = formatAstText(result.program)
+  assert.match(text, /EnumDecl/)
+  assert.match(text, /MatchExpr/)
+  assert.match(text, /EnumPattern/)
+  assert.match(text, /WildcardPattern/)
+})
+
+test("枚举只能顶层声明且载荷不支持尾随逗号", () => {
+  const nested = parseSource("{ enum Local { Empty } }")
+  assert.equal(nested.diagnostics[0].code, "E2002")
+  assert.match(nested.diagnostics[0].message, /enum 只能出现在顶层/)
+
+  const trailing = parseSource(
+    "enum Shape {\n" +
+      "    Circle(Float,)\n" +
+      "}"
+  )
+  assert.ok(
+    trailing.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+
+  const matchBrace = parseSource(
+    "let value = match shape\n" +
+      "{\n" +
+      "    _ => 1\n" +
+      "}"
+  )
+  assert.ok(
+    matchBrace.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.code === "E2002" &&
+        diagnostic.message.includes("{ 必须与 match 表达式同行")
     )
   )
 })

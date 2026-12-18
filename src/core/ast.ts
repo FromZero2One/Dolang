@@ -59,6 +59,22 @@ export interface StructDecl {
   fields: StructField[]
 }
 
+export interface EnumVariant {
+  kind: "EnumVariant"
+  span: Span
+  type?: string
+  name: Ident
+  payloadTypes: TypeNode[]
+}
+
+export interface EnumDecl {
+  kind: "EnumDecl"
+  span: Span
+  type?: string
+  name: Ident
+  variants: EnumVariant[]
+}
+
 export interface FnDecl {
   kind: "FnDecl"
   span: Span
@@ -227,6 +243,39 @@ export interface StructLiteral {
   fields: StructFieldInit[]
 }
 
+export interface EnumPattern {
+  kind: "EnumPattern"
+  span: Span
+  type?: string
+  enumName: Ident
+  variantName: Ident
+  bindings: Ident[]
+}
+
+export interface WildcardPattern {
+  kind: "WildcardPattern"
+  span: Span
+  type?: string
+}
+
+export type MatchPattern = EnumPattern | WildcardPattern
+
+export interface MatchBranch {
+  kind: "MatchBranch"
+  span: Span
+  type?: string
+  pattern: MatchPattern
+  body: Expression
+}
+
+export interface MatchExpr {
+  kind: "MatchExpr"
+  span: Span
+  type?: string
+  scrutinee: Expression
+  branches: MatchBranch[]
+}
+
 export interface ListLiteral {
   kind: "ListLiteral"
   span: Span
@@ -273,6 +322,7 @@ export type Statement =
   | VarDecl
   | TypeAliasDecl
   | StructDecl
+  | EnumDecl
   | FnDecl
   | IfStmt
   | WhileStmt
@@ -294,6 +344,7 @@ export type Expression =
   | IndexExpr
   | FieldExpr
   | StructLiteral
+  | MatchExpr
   | ListLiteral
   | Ident
   | IntLiteral
@@ -307,4 +358,8 @@ export type AstNode =
   | Param
   | StructField
   | StructFieldInit
+  | EnumVariant
+  | MatchBranch
+  | EnumPattern
+  | WildcardPattern
   | Expression

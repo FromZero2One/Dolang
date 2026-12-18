@@ -9,6 +9,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - 静态类型与显式转换规则：没有隐式类型转换，也没有 truthiness
 - 顶层类型别名 `type Name = Type`：透明解析、支持前向引用
 - 结构体 `struct`：字段访问、字段赋值、结构体字面量与引用语义
+- 枚举 `enum` 与 `match`：位置载荷、模式绑定、穷尽性检查和通配分支
 - 变量、函数、`if` / `else`、`while`
 - 动态列表 `[T]`：列表字面量、嵌套列表、索引读写、引用语义
 - 列表内置函数：`len`、`push`、`pop`、`range`
@@ -120,6 +121,27 @@ let numbers: [Int] = [1, 2, 3]
 
 `let` 不可重新绑定，`var` 可重新绑定。列表是引用值：`let` 只冻结变量绑定，不冻结列表内容。
 
+### 枚举与 `match`
+
+```do
+enum Shape {
+    Circle(Float)
+    Rectangle(Float, Float)
+    Empty
+}
+
+let shape = Shape.Circle(2.0)
+let area = match shape {
+    Shape.Circle(radius) => 3.14 * radius * radius
+    Shape.Rectangle(width, height) => width * height
+    Shape.Empty => 0.0
+}
+
+print(area)
+```
+
+枚举只能顶层声明，分支使用 `PascalCase` 和位置载荷。`match` 是表达式，所有分支结果类型必须一致；枚举匹配必须穷尽，或使用 `_` 覆盖剩余分支。枚举不支持 `==` / `!=`，需要判断分支时使用 `match`。
+
 ### 函数
 
 ```do
@@ -183,10 +205,11 @@ print(indexes)
 | --- | --- | --- |
 | `print` | `(value: 任意非 Void 类型) -> Void` | 输出值并换行 |
 | `assert` | `(condition: Bool) -> Void` | 条件为假时报告 `E4003` |
-| `len` | `(list: [T]) -> Int` | 返回列表长度 |
+| `len` | `(value: [T] 或 String) -> Int` | 返回列表长度或字符串 Unicode 码点数 |
 | `push` | `(list: [T], value: T) -> Void` | 在列表末尾追加元素 |
 | `pop` | `(list: [T]) -> T` | 移除并返回末尾元素 |
 | `range` | `(n: Int) -> [Int]` | 返回 `[0, 1, ..., n - 1]` |
+| `to_string` | `(value: Int / Float / String / Bool) -> String` | 显式转换为字符串 |
 
 ### 测试
 
@@ -257,18 +280,18 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值。
+当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持非泛型声明、位置载荷构造、`match` 模式绑定与穷尽性检查。
 
 当前不包含：
 
 - 固定长度数组与切片
 - 映射
-- 枚举等名义类型
+- 泛型枚举与递归枚举
 - 泛型
-- 列表与结构体 `==` / `!=`
+- 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
 - 字符串插值、切片语法和标准库字符串函数
 - 模块、多文件、文件/网络/环境变量访问
 - JIT 与原生编译后端
 
-`switch`、`match`、`null`、`const`、`import` 目前是预留关键字，使用时报 `E2002`。
+`switch`、`null`、`const`、`import` 目前是预留关键字，使用时报 `E2002`。

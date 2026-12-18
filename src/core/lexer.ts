@@ -30,11 +30,12 @@ const KEYWORDS: Record<string, TokenKind> = {
   not: "Not",
   test: "Test",
   type: "Type",
-  struct: "Struct"
+  struct: "Struct",
+  enum: "Enum",
+  match: "Match"
 }
 
 const FUTURE_KEYWORDS = new Set([
-  "match",
   "switch",
   "null",
   "const",
@@ -434,6 +435,8 @@ class Lexer {
       case "=":
         if (this.#peekCodeUnit(1) === "=") {
           this.#scanFixedToken("EqualEqual", 2)
+        } else if (this.#peekCodeUnit(1) === ">") {
+          this.#scanFixedToken("FatArrow", 2)
         } else {
           this.#scanFixedToken("Equal")
         }

@@ -1,6 +1,8 @@
 import type {
   Block,
+  EnumDecl,
   IfStmt,
+  MatchExpr,
   Program,
   Statement,
   StructDecl
@@ -25,6 +27,7 @@ type CommentPlacement = "trailing" | "inline" | "standalone"
 class Writer {
   #lines: string[] = []
   #current = ""
+  #lineIndent: number | null = null
   indentLevel = 0
 
   get atLineStart(): boolean {
@@ -37,7 +40,8 @@ class Writer {
     }
 
     if (this.#current.length === 0) {
-      this.#current = "    ".repeat(this.indentLevel) + text
+      const indent = this.#lineIndent ?? this.indentLevel
+      this.#current = "    ".repeat(indent) + text
       return
     }
 
@@ -56,6 +60,7 @@ class Writer {
   newline(): void {
     this.#lines.push(this.#current.trimEnd())
     this.#current = ""
+    this.#lineIndent = null
   }
 
   ensureNewline(): void {
@@ -72,6 +77,10 @@ class Writer {
     ) {
       this.#lines.push("")
     }
+  }
+
+  setLineIndent(level: number): void {
+    this.#lineIndent = level
   }
 
   finish(): string {
@@ -262,6 +271,10 @@ class Formatter {
   #lastToken: Token | null = null
   #lastMinusWasUnary = false
   #topLevelItemCount = 0
+  #matchOpenIndices = new Set<number>()
+  #matchCloseIndices = new Set<number>()
+  #matchBranchStartIndices = new Set<number>()
+  #matchDepth = 0
 
   constructor(source: string, tokens: Token[]) {
     this.#source = source
@@ -283,6 +296,7 @@ class Formatter {
   }
 
   format(program: Program): string {
+    this.#collectMatchFormatting(program)
     for (const statement of program.statements) {
       const startIndex = this.#startTokenIndex(statement)
       this.#consumeTopLevelComments(startIndex, true)
@@ -293,6 +307,54 @@ class Formatter {
     const eofIndex = this.#tokens.length - 1
     this.#consumeTopLevelComments(eofIndex, false)
     return this.#writer.finish()
+  }
+
+  #collectMatchFormatting(value: unknown): void {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        this.#collectMatchFormatting(item)
+      }
+      return
+    }
+
+    if (value === null || typeof value !== "object") {
+      return
+    }
+
+    const node = value as { kind?: unknown }
+    if (node.kind === "MatchExpr") {
+      const match = value as MatchExpr
+      const closeIndex = this.#endTokenIndex(match)
+      const scrutineeEnd = this.#endTokenIndex(
+        match.scrutinee
+      )
+      let openIndex = -1
+
+      for (
+        let index = scrutineeEnd + 1;
+        index <= closeIndex;
+        index += 1
+      ) {
+        if (this.#tokens[index]?.kind === "LBrace") {
+          openIndex = index
+          break
+        }
+      }
+
+      if (openIndex >= 0) {
+        this.#matchOpenIndices.add(openIndex)
+        this.#matchCloseIndices.add(closeIndex)
+        for (const branch of match.branches) {
+          this.#matchBranchStartIndices.add(
+            this.#startTokenIndex(branch)
+          )
+        }
+      }
+    }
+
+    for (const child of Object.values(value)) {
+      this.#collectMatchFormatting(child)
+    }
   }
 
   #spanOffsets(span: Span): { start: number; end: number } {
@@ -349,6 +411,9 @@ class Formatter {
       }
       case "StructDecl":
         this.#printStructDecl(statement)
+        return
+      case "EnumDecl":
+        this.#printEnumDecl(statement)
         return
       case "ReturnStmt": {
         const startIndex = this.#startTokenIndex(statement)
@@ -595,6 +660,59 @@ class Formatter {
     this.#printToken(closeIndex)
   }
 
+  #printEnumDecl(statement: EnumDecl): void {
+    const startIndex = this.#startTokenIndex(statement)
+    const closeIndex = this.#endTokenIndex(statement)
+    let openIndex = -1
+
+    for (
+      let index = startIndex;
+      index <= closeIndex;
+      index += 1
+    ) {
+      if (this.#tokens[index]?.kind === "LBrace") {
+        openIndex = index
+        break
+      }
+    }
+
+    if (openIndex < 0) {
+      throw new Error("内部错误：枚举声明缺少 {")
+    }
+
+    this.#printTokenRange(startIndex, openIndex)
+    this.#writer.indentLevel += 1
+
+    const firstVariantIndex =
+      statement.variants.length > 0
+        ? this.#startTokenIndex(statement.variants[0])
+        : closeIndex
+    this.#consumeLeadingComments(firstVariantIndex)
+    this.#writer.ensureNewline()
+
+    for (
+      let index = 0;
+      index < statement.variants.length;
+      index += 1
+    ) {
+      const variant = statement.variants[index]
+      const variantStart = this.#startTokenIndex(variant)
+      if (index > 0) {
+        this.#consumeLeadingComments(variantStart)
+        this.#writer.ensureNewline()
+      }
+      this.#printTokenRange(
+        variantStart,
+        this.#endTokenIndex(variant)
+      )
+    }
+
+    this.#consumeLeadingComments(closeIndex)
+    this.#writer.ensureNewline()
+    this.#writer.indentLevel -= 1
+    this.#printToken(closeIndex)
+  }
+
   #printBlock(block: Block, openAlreadyPrinted: boolean): void {
     const openIndex = this.#startTokenIndex(block)
     const closeIndex = this.#endTokenIndex(block)
@@ -739,7 +857,32 @@ class Formatter {
 
   #printToken(index: number): void {
     const token = this.#tokens[index]
+    const isMatchClose = this.#matchCloseIndices.has(index)
+    const isMatchBranchStart =
+      this.#matchBranchStartIndices.has(index)
+    const isMatchBoundary =
+      isMatchBranchStart || isMatchClose
+    const originalIndent = this.#writer.indentLevel
+    let forcedIndent = originalIndent
+
+    if (isMatchBoundary) {
+      forcedIndent =
+        this.#writer.indentLevel + this.#matchDepth
+      this.#writer.indentLevel = forcedIndent
+    }
+
     this.#consumeLeadingComments(index)
+
+    if (isMatchBoundary) {
+      if (isMatchClose) {
+        this.#matchDepth = Math.max(0, this.#matchDepth - 1)
+        forcedIndent =
+          originalIndent + this.#matchDepth
+      }
+      this.#writer.indentLevel = originalIndent
+      this.#writer.ensureNewline()
+      this.#writer.setLineIndent(forcedIndent)
+    }
 
     const unaryMinus =
       token.kind === "Minus" && this.#isUnaryMinus()
@@ -754,6 +897,10 @@ class Formatter {
     this.#writer.append(token.lexeme)
     this.#lastToken = token
     this.#lastMinusWasUnary = unaryMinus
+
+    if (this.#matchOpenIndices.has(index)) {
+      this.#matchDepth += 1
+    }
   }
 
   #isUnaryMinus(): boolean {
