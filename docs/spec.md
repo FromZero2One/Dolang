@@ -23,7 +23,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 
 - 语言名：Do
 - 源文件扩展名：`.do`
-- 命令行工具名：`do`
+- 命令行工具名：`dolang`
 - 源文件编码：UTF-8（忽略文件开头的 UTF-8 BOM）
 - 关键字与类型名区分大小写
 - 标识符：`[A-Za-z_][A-Za-z0-9_]*`（MVP 仅 ASCII；Unicode 标识符留待后续）
@@ -320,9 +320,9 @@ test "fib 前几项" {
 
 ### 6.1 `test` 模式
 
-- `do run`：跳过 `test` 块。
-- `do check`：只检查，不执行。
-- `do test`：
+- `dolang run`：跳过 `test` 块。
+- `dolang check`：只检查，不执行。
+- `dolang test`：
   - 先按顺序执行顶层语句一次，建立全局状态；顶层 `print` 输出照常出现。
   - 若顶层语句发生运行时错误，立即终止并退出 1，不执行任何 test，也不输出汇总。
   - 再按源码顺序执行每个 `test` 块；`test` 之间共享全局状态，不做隔离。
@@ -416,44 +416,44 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 
 | 命令 | stdout | stderr |
 | --- | --- | --- |
-| `do run` | 程序 `print` 输出 | 诊断（`--json` 时仅 JSON） |
-| `do test` | 测试结果与汇总（文本） | 诊断（`--json` 时仅 JSON） |
-| `do check` | `--json` 时仅 JSON | 非 `--json` 时的文本诊断 |
-| `do parse` | AST（JSON 或文本） | 诊断 |
-| `do fmt` | `--check` 时的 unified diff | 诊断 |
+| `dolang run` | 程序 `print` 输出 | 诊断（`--json` 时仅 JSON） |
+| `dolang test` | 测试结果与汇总（文本） | 诊断（`--json` 时仅 JSON） |
+| `dolang check` | `--json` 时仅 JSON | 非 `--json` 时的文本诊断 |
+| `dolang parse` | AST（JSON 或文本） | 诊断 |
+| `dolang fmt` | `--check` 时的 unified diff | 诊断 |
 
 `--json` 只影响诊断输出格式，不改变程序输出或测试结果。
 
-- `do check --json` 无诊断时输出 `{ "schema_version": 1, "diagnostics": [] }`。
-- `do run --json` / `do test --json` / `do parse --json` 无诊断时 stderr 为空。
+- `dolang check --json` 无诊断时输出 `{ "schema_version": 1, "diagnostics": [] }`。
+- `dolang run --json` / `dolang test --json` / `dolang parse --json` 无诊断时 stderr 为空。
 
 ## 8. 命令行接口
 
 ```text
-do check <file> [--json] [--deny-warnings]
-do run <file> [--json] [--deny-warnings]
-do test <file> [--json] [--deny-warnings]
-do parse <file> [--json] [--types]
-do fmt <file> [--check]
-do fmt --check <file>
-do --help
-do --version
+dolang check <file> [--json] [--deny-warnings]
+dolang run <file> [--json] [--deny-warnings]
+dolang test <file> [--json] [--deny-warnings]
+dolang parse <file> [--json] [--types]
+dolang fmt <file> [--check]
+dolang fmt --check <file>
+dolang --help
+dolang --version
 ```
 
 - 退出码：`0` 成功；`1` 存在 error 级诊断、测试失败或 `fmt --check` 发现需要格式化；`2` 用法错误或文件读取失败。
 - warning 默认不影响退出码；加 `--deny-warnings` 后升级为 error（保留原 `W` 开头 code，`severity` 变为 `error`），影响退出码。
-- `do run` 与 `do test` 在存在 error 级诊断（含升级后的 warning）时不执行。
+- `dolang run` 与 `dolang test` 在存在 error 级诊断（含升级后的 warning）时不执行。
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
 - 文件不存在、不可读、是目录或非 UTF-8 报 `E5001`，退出 2；空文件合法。
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
-- `do parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
-- `do parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
+- `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
+- `dolang parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
 - AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
-- `do parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
-- `do fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
-- `do fmt <file>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。
-- `do` 无参数时打印帮助并退出 0；`--help` 列出全部子命令与退出码；`--version` 输出 `do <major>.<minor>.<patch>`（如 `do 0.6.0`），退出 0。
-- 由于 `do` 在部分 shell 中是保留字：PowerShell 使用 `& do ...`，bash 使用 `command do ...` 或完整路径；也可直接运行 `node src/cli/main.ts`。
+- `dolang parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
+- `dolang fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
+- `dolang fmt <file>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。
+- `dolang` 无参数时打印帮助并退出 0；`--help` 列出全部子命令与退出码；`--version` 输出 `dolang <major>.<minor>.<patch>`（如 `dolang 0.6.0`），退出 0。
+- `dolang` 不是 shell 保留字，可直接使用；未执行 `npm link` 时使用 `node src/cli/main.ts`。
 - 未知 flag 或缺参数报 `E5002`，退出 2。
 - MVP 只接受单个源文件。
 
@@ -489,7 +489,7 @@ do --version
 
 ### 9.4 分发
 
-- 当前：开发期可直接 `node src/cli/main.ts` 运行；执行 `npm link` 后可通过 `do` 命令运行。
+- 当前：开发期可直接 `node src/cli/main.ts` 运行；执行 `npm link` 后可通过 `dolang` 命令运行。
 - 后续：用 Node SEA 打成单文件可执行，用户无需安装 Node。运行时零依赖；构建期需要额外工具（如 `postject`）注入 blob，属于构建期依赖。
 
 ### 9.5 错误恢复策略
@@ -500,7 +500,7 @@ do --version
 
 ## 10. 格式化器与语言卡
 
-### 10.1 `do fmt`
+### 10.1 `dolang fmt`
 
 - 4 空格缩进；一条语句一行；去掉行尾分号与空语句。
 - 运算符两侧单空格；逗号后一个空格、前无空格；`=` 两侧各一个空格。
@@ -536,8 +536,8 @@ do --version
 - 词法、语法、类型检查、字节码编译器、栈式 VM
 - 基本类型、函数、变量、控制流、内置 `print` / `assert`
 - 结构化诊断与 `--json` 输出（含错误恢复）
-- `test` 块与 `do test`
-- `do fmt` 与 `docs/llms.txt`
+- `test` 块与 `dolang test`
+- `dolang fmt` 与 `docs/llms.txt`
 - v0.6 已实现：动态列表、索引、`len` / `push` / `pop` / `range`、`for` / `break` / `continue`（见第 14 节）
 
 ### 11.2 本版不包含（后续阶段）
@@ -562,7 +562,7 @@ do --version
 - **M1** 词法 + 语法 + 错误恢复 + JSON 诊断
 - **M2** 类型检查（返回路径、遮蔽检查、命名警告）
 - **M3** 字节码编译器 + 栈式 VM
-- **M4** `do fmt` + `docs/llms.txt` + 示例集
+- **M4** `dolang fmt` + `docs/llms.txt` + 示例集
 - **M5** `test` 块 + 一致性测试
 - **M9-List（v0.6 已实现）** 动态列表、索引、`len` / `push` / `pop` / `range`
 - **M9-Loop（v0.6 已实现）** `for` / `break` / `continue`
@@ -580,6 +580,7 @@ do --version
 - 2026-12-17：v0.6 草案：新增 M9「列表与循环」设计，定义 `[T]` 动态列表、索引、`len`/`push`/`pop`/`range`、`for`/`break`/`continue` 与错误码 `E3015`/`E3016`/`E4006`/`E4007`；尚未实现。
 - 2026-12-17：v0.6 列表实现：动态列表、索引读写、`len`/`push`/`pop`/`range`、列表 `print` 格式、`E3016`/`E4006`/`E4007` 与通用冒泡排序示例已落地；`for`/`break`/`continue` 仍待实现。
 - 2026-12-17：v0.6 循环实现：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、循环内不可达代码检查、格式化器与 AST 输出落地；`docs/llms.txt` 同步到 v0.6。
+- 2026-12-18：CLI 命令由 `do` 更名为 `dolang`，避免 shell 保留字冲突；语言名 Do 与 `.do` 扩展名不变。
 
 ## 14. M9 设计：列表与循环（v0.6）
 

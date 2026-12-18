@@ -231,7 +231,7 @@ test("examples 目录示例可运行且符合格式化器规则", () => {
     assert.equal(
       formatted.changed,
       false,
-      `${file} 应按 do fmt 规则书写`
+      `${file} 应按 dolang fmt 规则书写`
     )
     assert.equal(
       formatted.diagnostics.length,

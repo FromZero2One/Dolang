@@ -16,8 +16,8 @@ test("无参数与 --help 输出帮助并退出 0", () => {
     const result = runCli(argv)
     assert.equal(result.exitCode, 0)
     assert.match(result.stdout, /Do 0\.6\.0/)
-    assert.match(result.stdout, /do test <file>/)
-    assert.match(result.stdout, /do fmt <file>/)
+    assert.match(result.stdout, /dolang test <file>/)
+    assert.match(result.stdout, /dolang fmt <file>/)
     assert.match(result.stdout, /--version/)
     assert.equal(result.stderr, "")
   }
@@ -27,7 +27,7 @@ test("--version 输出版本并退出 0", () => {
   const result = runCli(["--version"])
 
   assert.equal(result.exitCode, 0)
-  assert.equal(result.stdout, "do 0.6.0\n")
+  assert.equal(result.stdout, "dolang 0.6.0\n")
   assert.equal(result.stderr, "")
 })
 
@@ -817,14 +817,14 @@ test("parse 空文件输出空 Program", (t) => {
   assert.equal(result.stderr, "")
 })
 
-test("package 暴露 do 可执行入口", () => {
+test("package 暴露 dolang 可执行入口", () => {
   const packageJson = JSON.parse(
     readFileSync(
       join(process.cwd(), "package.json"),
       "utf8"
     )
   )
-  assert.equal(packageJson.bin.do, "src/cli/main.ts")
+  assert.equal(packageJson.bin.dolang, "src/cli/main.ts")
 
   const mainSource = readFileSync(
     join(process.cwd(), "src", "cli", "main.ts"),
@@ -844,7 +844,7 @@ test("Node 入口可直接运行", () => {
   )
 
   assert.equal(result.status, 0)
-  assert.equal(result.stdout, "do 0.6.0\n")
+  assert.equal(result.stdout, "dolang 0.6.0\n")
   assert.equal(result.stderr, "")
 })
 

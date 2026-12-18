@@ -11,10 +11,10 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - 动态列表 `[T]`：列表字面量、嵌套列表、索引读写、引用语义
 - 列表内置函数：`len`、`push`、`pop`、`range`
 - 循环控制：`for item in xs`、`break`、`continue`
-- `test` 块与 `do test`
+- `test` 块与 `dolang test`
 - 结构化诊断、JSON 输出和 `--deny-warnings`
 - 字节码编译器与栈式 VM
-- `do fmt` 格式化器
+- `dolang fmt` 格式化器
 - 文档代码块一致性测试
 
 完整语言规则见 [docs/spec.md](docs/spec.md)，适合直接喂给模型的单页语言卡见 [docs/llms.txt](docs/llms.txt)。
@@ -23,7 +23,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 
 - Node.js `24` 或更高版本
 - 不需要安装运行时依赖
-- 可选：使用 `npm link` 注册全局 `do` 命令
+- 可选：使用 `npm link` 注册全局 `dolang` 命令
 
 ## 快速开始
 
@@ -38,7 +38,7 @@ node src/cli/main.ts run examples/fib.do
 预期输出：
 
 ```text
-do 0.6.0
+dolang 0.6.0
 55
 ```
 
@@ -46,48 +46,46 @@ do 0.6.0
 
 ```powershell
 npm link
-do --version
+dolang --version
 ```
 
-`do` 在部分 shell 中是保留字：
-
-- PowerShell 使用 `& do ...`
-- bash 可使用 `command do ...` 或完整路径
-- 也可以始终使用 `node src/cli/main.ts ...`，不依赖全局命令
+`dolang` 不是 shell 保留字，可直接使用。未执行 `npm link` 时，仍可使用 `node src/cli/main.ts ...`。
 
 ## 命令行操作手册
 
 ```text
-do check <file> [--json] [--deny-warnings]
-do run <file> [--json] [--deny-warnings]
-do test <file> [--json] [--deny-warnings]
-do parse <file> [--json] [--types]
-do fmt <file> [--check]
-do fmt --check <file>
-do --help
-do --version
+dolang check <file> [--json] [--deny-warnings]
+dolang run <file> [--json] [--deny-warnings]
+dolang test <file> [--json] [--deny-warnings]
+dolang parse <file> [--json] [--types]
+dolang fmt <file> [--check]
+dolang fmt --check <file>
+dolang --help
+dolang --version
 ```
 
 ### 常用命令
 
+以下命令假设已执行 `npm link`；未注册全局命令时，把 `dolang` 替换为 `node src/cli/main.ts`。
+
 ```powershell
 # 只做语法和类型检查
-node src/cli/main.ts check examples/loops.do
+dolang check examples/loops.do
 
 # 执行顶层语句，跳过 test 块
-node src/cli/main.ts run examples/fib.do
+dolang run examples/fib.do
 
 # 执行顶层语句和所有 test 块
-node src/cli/main.ts test examples/bubble_sort.do
+dolang test examples/bubble_sort.do
 
 # 输出带类型标注的 AST
-node src/cli/main.ts parse --types examples/loops.do
+dolang parse --types examples/loops.do
 
 # 检查格式，不修改文件
-node src/cli/main.ts fmt --check examples/loops.do
+dolang fmt --check examples/loops.do
 
 # 原地格式化文件
-node src/cli/main.ts fmt examples/loops.do
+dolang fmt examples/loops.do
 ```
 
 退出码：
@@ -202,7 +200,7 @@ test "square" {
 运行测试：
 
 ```powershell
-node src/cli/main.ts test examples/tests.do
+dolang test examples/tests.do
 ```
 
 ## 示例手册
@@ -211,12 +209,12 @@ node src/cli/main.ts test examples/tests.do
 
 | 示例 | 命令 | 预期结果 |
 | --- | --- | --- |
-| [fib.do](examples/fib.do) | `node src/cli/main.ts run examples/fib.do` | `55` |
-| [loops.do](examples/loops.do) | `node src/cli/main.ts run examples/loops.do` | `4` |
-| [bubble_sort.do](examples/bubble_sort.do) | `node src/cli/main.ts run examples/bubble_sort.do` | `[1, 2, 3, 4, 5]` |
-| [bubble_sort.do](examples/bubble_sort.do) | `node src/cli/main.ts test examples/bubble_sort.do` | `PASS bubble sort`、`1 passed, 0 failed` |
-| [control_flow.do](examples/control_flow.do) | `node src/cli/main.ts run examples/control_flow.do` | `15` |
-| [tests.do](examples/tests.do) | `node src/cli/main.ts test examples/tests.do` | `PASS first`、`PASS second`、`2 passed, 0 failed` |
+| [fib.do](examples/fib.do) | `dolang run examples/fib.do` | `55` |
+| [loops.do](examples/loops.do) | `dolang run examples/loops.do` | `4` |
+| [bubble_sort.do](examples/bubble_sort.do) | `dolang run examples/bubble_sort.do` | `[1, 2, 3, 4, 5]` |
+| [bubble_sort.do](examples/bubble_sort.do) | `dolang test examples/bubble_sort.do` | `PASS bubble sort`、`1 passed, 0 failed` |
+| [control_flow.do](examples/control_flow.do) | `dolang run examples/control_flow.do` | `15` |
+| [tests.do](examples/tests.do) | `dolang test examples/tests.do` | `PASS first`、`PASS second`、`2 passed, 0 failed` |
 
 `run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
 

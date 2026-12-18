@@ -28,14 +28,14 @@ function helpText(): string {
     `Do ${VERSION}`,
     "",
     "用法：",
-    "  do check <file> [--json] [--deny-warnings]",
-    "  do run <file> [--json] [--deny-warnings]",
-    "  do test <file> [--json] [--deny-warnings]",
-    "  do parse <file> [--json] [--types]",
-    "  do fmt <file> [--check]",
-    "  do fmt --check <file>",
-    "  do --help",
-    "  do --version",
+    "  dolang check <file> [--json] [--deny-warnings]",
+    "  dolang run <file> [--json] [--deny-warnings]",
+    "  dolang test <file> [--json] [--deny-warnings]",
+    "  dolang parse <file> [--json] [--types]",
+    "  dolang fmt <file> [--check]",
+    "  dolang fmt --check <file>",
+    "  dolang --help",
+    "  dolang --version",
     ""
   ].join("\n")
 }
@@ -49,7 +49,7 @@ function usageDiagnostic(message: string): Diagnostic {
     line: 1,
     column: 1,
     length: 0,
-    hint: "运行 do --help 查看用法"
+    hint: "运行 dolang --help 查看用法"
   }
 }
 
@@ -424,7 +424,7 @@ export function runCli(argv: string[]): CliResult {
   if (invocation.kind === "version") {
     return {
       exitCode: 0,
-      stdout: `do ${VERSION}\n`,
+      stdout: `dolang ${VERSION}\n`,
       stderr: ""
     }
   }
