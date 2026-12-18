@@ -1,6 +1,7 @@
 import { DiagnosticBag } from "./diagnostics.ts"
 import type { Diagnostic } from "./diagnostics.ts"
 import type {
+  AstNode,
   AssignStmt,
   BinaryExpr,
   Block,
@@ -30,6 +31,7 @@ import type {
   StructLiteral,
   TestDecl,
   TypeAliasDecl,
+  TypeParam,
   UnaryExpr,
   VarDecl,
   WhileStmt
@@ -44,21 +46,26 @@ import {
   isNumericType,
   isPrimitiveType,
   isTypeApp,
+  isTypeVariable,
   enumType,
   listType,
-  structType,
+  substituteType,
+  typeVariable,
   typesEqual
 } from "./types.ts"
 import type {
   NamedTypeNode,
   Type,
   TypeApp,
-  TypeNode
+  TypeNode,
+  TypeVariable
 } from "./types.ts"
+import { SemanticModel } from "./semantic.ts"
 
 export interface CheckResult {
   program: Program
   diagnostics: Diagnostic[]
+  semantic: SemanticModel
 }
 
 const RESERVED_NAMES = new Set([
@@ -99,11 +106,20 @@ interface VariableSymbol {
 
 interface FunctionSymbol {
   name: string
+  typeParams: TypeParameterSymbol[]
   params: Type[]
   returnType: Type
   span: Span
   invalidVoidReturnType?: Type
 }
+
+interface TypeParameterSymbol {
+  name: string
+  variable: TypeVariable
+  span: Span
+}
+
+type TypeEnvironment = ReadonlyMap<string, TypeVariable>
 
 interface TypeAliasSymbol {
   name: string
@@ -113,6 +129,9 @@ interface TypeAliasSymbol {
 
 interface StructSymbol {
   name: string
+  typeParamNodes: TypeParam[]
+  typeParams: TypeParameterSymbol[]
+  typeEnvironment: TypeEnvironment
   fields: StructField[]
   fieldTypes: Map<string, Type>
   span: Span
@@ -127,8 +146,28 @@ interface EnumVariantSymbol {
 
 interface EnumSymbol {
   name: string
+  typeParamNodes: TypeParam[]
+  typeParams: TypeParameterSymbol[]
+  typeEnvironment: TypeEnvironment
   variants: EnumVariantSymbol[]
   variantMap: Map<string, EnumVariantSymbol>
+  span: Span
+}
+
+interface EnumReference {
+  symbol: EnumSymbol
+  typeArguments?: Type[]
+}
+
+interface StructReference {
+  symbol: StructSymbol
+  typeArguments?: Type[]
+}
+
+interface CallEdge {
+  caller: string
+  callee: string
+  typeArguments: Type[]
   span: Span
 }
 
@@ -234,23 +273,30 @@ function statementAlwaysTerminates(statement: Statement): boolean {
 
 class Checker {
   readonly diagnostics: Diagnostic[] = []
+  readonly semantic = new SemanticModel()
   #functions = new Map<string, FunctionSymbol>()
   #typeAliases = new Map<string, TypeAliasSymbol>()
   #structs = new Map<string, StructSymbol>()
   #enums = new Map<string, EnumSymbol>()
   #resolvedTypes = new Map<string, Type>()
+  #resolvedTypeDeclarations = new Set<string>()
   #resolvingTypes = new Set<string>()
-  #typeNodeCache = new WeakMap<TypeNode, Type>()
+  #nextTypeVariableId = 0
   #testNames = new Set<string>()
   #globalScope = new Scope(null)
   #currentFunction: FunctionSymbol | null = null
+  #currentTypeEnvironment: TypeEnvironment = new Map()
   #loopDepth = 0
+  #callEdges: CallEdge[] = []
+  #reportedGenericRecursionCycles = new Set<string>()
 
   check(program: Program): void {
     this.#collectTypeDeclarations(program)
+    this.#prepareTypeParameters()
     this.#resolveAllTypeDeclarations()
     this.#collectFunctions(program)
     this.#checkStatements(program.statements, this.#globalScope, true)
+    this.#checkGenericRecursion()
   }
 
   #collectTypeDeclarations(program: Program): void {
@@ -307,6 +353,9 @@ class Checker {
 
         this.#enums.set(statement.name.name, {
           name: statement.name.name,
+          typeParamNodes: statement.typeParams,
+          typeParams: [],
+          typeEnvironment: new Map(),
           variants,
           variantMap: new Map(
             variants.map((variant) => [variant.name, variant])
@@ -348,6 +397,9 @@ class Checker {
 
       this.#structs.set(statement.name.name, {
         name: statement.name.name,
+        typeParamNodes: statement.typeParams,
+        typeParams: [],
+        typeEnvironment: new Map(),
         fields: statement.fields,
         fieldTypes: new Map(),
         span: statement.name.span
@@ -357,7 +409,7 @@ class Checker {
 
   #registerTypeName(name: Ident): boolean {
     const value = name.name
-    if (RESERVED_NAMES.has(value)) {
+    if (RESERVED_NAMES.has(value) || value === "Self") {
       this.#report(
         "E3013",
         `不能重定义保留名：${value}`,
@@ -383,15 +435,97 @@ class Checker {
     return true
   }
 
+  #prepareTypeParameters(): void {
+    for (const struct of this.#structs.values()) {
+      struct.typeParams = this.#createTypeParameters(
+        struct.typeParamNodes,
+        struct.name
+      )
+      struct.typeEnvironment = new Map(
+        struct.typeParams.map((param) => [
+          param.name,
+          param.variable
+        ])
+      )
+    }
+
+    for (const enumSymbol of this.#enums.values()) {
+      enumSymbol.typeParams = this.#createTypeParameters(
+        enumSymbol.typeParamNodes,
+        enumSymbol.name
+      )
+      enumSymbol.typeEnvironment = new Map(
+        enumSymbol.typeParams.map((param) => [
+          param.name,
+          param.variable
+        ])
+      )
+    }
+  }
+
+  #createTypeParameters(
+    nodes: TypeParam[],
+    ownerName: string
+  ): TypeParameterSymbol[] {
+    const result: TypeParameterSymbol[] = []
+    const seen = new Set<string>()
+
+    for (const node of nodes) {
+      const name = node.name.name
+      this.#checkTypeName(name, node.name.span)
+
+      if (name === "Self") {
+        this.#report(
+          "E3030",
+          `泛型声明 ${ownerName} 不能使用保留类型名 Self`,
+          node.name.span,
+          "为类型参数选择其他 PascalCase 名称"
+        )
+      } else if (name === ERROR_TYPE || this.#isTypeName(name)) {
+        this.#report(
+          "E3030",
+          `类型参数 ${name} 不能遮蔽已有类型名`,
+          node.name.span,
+          "为类型参数选择未使用的 PascalCase 名称"
+        )
+      }
+
+      if (seen.has(name)) {
+        this.#report(
+          "E3030",
+          `重复的类型参数：${name}`,
+          node.name.span,
+          "同一个泛型声明中的类型参数名必须唯一"
+        )
+      }
+      seen.add(name)
+
+      const variable = typeVariable(
+        ++this.#nextTypeVariableId,
+        name
+      )
+      result.push({
+        name,
+        variable,
+        span: node.name.span
+      })
+    }
+
+    return result
+  }
+
   #resolveAllTypeDeclarations(): void {
     for (const alias of this.#typeAliases.values()) {
       this.#resolveAlias(alias.name, alias.span)
     }
     for (const struct of this.#structs.values()) {
-      this.#resolveStruct(struct.name, struct.span)
+      this.#resolveStructTemplate(struct.name, struct.span)
     }
     for (const enumSymbol of this.#enums.values()) {
-      this.#resolveEnum(enumSymbol.name, enumSymbol.span)
+      this.#resolveEnumTemplate(
+        enumSymbol.name,
+        enumSymbol.span
+      )
     }
   }
 
@@ -417,18 +551,19 @@ class Checker {
     }
 
     this.#resolvingTypes.add(name)
-    const result = this.#resolveTypeNode(alias.target)
+    const result = this.#resolveTypeNode(
+      alias.target,
+      new Map()
+    )
     this.#resolvingTypes.delete(name)
     this.#resolvedTypes.set(name, result)
     return result
   }
 
-  #resolveStruct(name: string, span: Span): Type {
-    const resolved = this.#resolvedTypes.get(name)
-    if (resolved !== undefined) {
-      return resolved
+  #resolveStructTemplate(name: string, span: Span): void {
+    if (this.#resolvedTypeDeclarations.has(name)) {
+      return
     }
-
     if (this.#resolvingTypes.has(name)) {
       this.#report(
         "E3018",
@@ -436,18 +571,19 @@ class Checker {
         span,
         "删除直接或间接的类型循环引用"
       )
-      return ERROR_TYPE
+      return
     }
 
     const struct = this.#structs.get(name)
     if (struct === undefined) {
-      return ERROR_TYPE
+      return
     }
 
     this.#resolvingTypes.add(name)
     for (const field of struct.fields) {
       const fieldType = this.#resolveTypeNode(
-        field.typeAnnotation
+        field.typeAnnotation,
+        struct.typeEnvironment
       )
       if (fieldType === "Void") {
         this.#report(
@@ -471,18 +607,13 @@ class Checker {
       }
     }
     this.#resolvingTypes.delete(name)
-
-    const result = structType(name)
-    this.#resolvedTypes.set(name, result)
-    return result
+    this.#resolvedTypeDeclarations.add(name)
   }
 
-  #resolveEnum(name: string, span: Span): Type {
-    const resolved = this.#resolvedTypes.get(name)
-    if (resolved !== undefined) {
-      return resolved
+  #resolveEnumTemplate(name: string, span: Span): void {
+    if (this.#resolvedTypeDeclarations.has(name)) {
+      return
     }
-
     if (this.#resolvingTypes.has(name)) {
       this.#report(
         "E3018",
@@ -490,19 +621,22 @@ class Checker {
         span,
         "删除直接或间接的类型循环引用"
       )
-      return ERROR_TYPE
+      return
     }
 
     const enumSymbol = this.#enums.get(name)
     if (enumSymbol === undefined) {
-      return ERROR_TYPE
+      return
     }
 
     this.#resolvingTypes.add(name)
     for (const variant of enumSymbol.variants) {
       variant.payloadTypes = variant.payloadTypeNodes.map(
         (node) => {
-          const payloadType = this.#resolveTypeNode(node)
+          const payloadType = this.#resolveTypeNode(
+            node,
+            enumSymbol.typeEnvironment
+          )
           if (payloadType === "Void") {
             this.#report(
               "E3010",
@@ -527,55 +661,145 @@ class Checker {
       )
     }
     this.#resolvingTypes.delete(name)
-
-    const result = enumType(name)
-    this.#resolvedTypes.set(name, result)
-    return result
+    this.#resolvedTypeDeclarations.add(name)
   }
 
-  #resolveTypeNode(node: TypeNode): Type {
-    const cached = this.#typeNodeCache.get(node)
-    if (cached !== undefined) {
-      return cached
-    }
-
-    let result: Type
-
+  #resolveTypeNode(
+    node: TypeNode,
+    typeEnvironment: TypeEnvironment = new Map()
+  ): Type {
     switch (node.kind) {
       case "PrimitiveType":
-        result = node.name
-        break
+        return node.name
       case "ListType": {
-        const elementType = this.#resolveTypeNode(node.element)
-        result =
+        const elementType = this.#resolveTypeNode(
+          node.element,
+          typeEnvironment
+        )
+        return (
           elementType === ERROR_TYPE
             ? ERROR_TYPE
             : listType(elementType)
-        break
+        )
       }
       case "NamedType":
-        result = this.#resolveNamedType(node)
-        break
+        return this.#resolveNamedType(node, typeEnvironment)
       case "ErrorType":
-        result = ERROR_TYPE
-        break
+        return ERROR_TYPE
     }
-
-    this.#typeNodeCache.set(node, result)
-    return result
   }
 
-  #resolveNamedType(node: NamedTypeNode): Type {
+  #resolveNamedType(
+    node: NamedTypeNode,
+    typeEnvironment: TypeEnvironment
+  ): Type {
+    const typeParameter = typeEnvironment.get(node.name)
+    if (typeParameter !== undefined) {
+      if (node.args.length > 0) {
+        this.#report(
+          "E3031",
+          `类型参数 ${node.name} 不能接受类型实参`,
+          node.span,
+          "删除类型实参"
+        )
+        return ERROR_TYPE
+      }
+      return typeParameter
+    }
+
     if (this.#typeAliases.has(node.name)) {
+      if (node.args.length > 0) {
+        this.#report(
+          "E3031",
+          `类型别名 ${node.name} 不是泛型类型`,
+          node.span,
+          "泛型类型别名首版不支持"
+        )
+        return ERROR_TYPE
+      }
       return this.#resolveAlias(node.name, node.span)
     }
 
-    if (this.#structs.has(node.name)) {
-      return this.#resolveStruct(node.name, node.span)
+    const struct = this.#structs.get(node.name)
+    if (struct !== undefined) {
+      const args = this.#resolveTypeArguments(
+        node.args,
+        typeEnvironment
+      )
+      if (
+        !this.#checkTypeArity(
+          node.name,
+          args,
+          struct.typeParams.length,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      if (
+        args.some(
+          (arg) =>
+            arg === "Void" || containsVoidType(arg)
+        )
+      ) {
+        this.#report(
+          "E3010",
+          "Void 不能作为泛型类型实参",
+          node.span,
+          "为泛型类型提供非 Void 的类型实参"
+        )
+        return ERROR_TYPE
+      }
+      if (args.some((arg) => arg === ERROR_TYPE)) {
+        return ERROR_TYPE
+      }
+      this.#resolveStructTemplate(node.name, node.span)
+      return {
+        kind: "typeApp",
+        name: node.name,
+        args
+      }
     }
 
-    if (this.#enums.has(node.name)) {
-      return this.#resolveEnum(node.name, node.span)
+    const enumSymbol = this.#enums.get(node.name)
+    if (enumSymbol !== undefined) {
+      const args = this.#resolveTypeArguments(
+        node.args,
+        typeEnvironment
+      )
+      if (
+        !this.#checkTypeArity(
+          node.name,
+          args,
+          enumSymbol.typeParams.length,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      if (
+        args.some(
+          (arg) =>
+            arg === "Void" || containsVoidType(arg)
+        )
+      ) {
+        this.#report(
+          "E3010",
+          "Void 不能作为泛型类型实参",
+          node.span,
+          "为泛型类型提供非 Void 的类型实参"
+        )
+        return ERROR_TYPE
+      }
+      if (args.some((arg) => arg === ERROR_TYPE)) {
+        return ERROR_TYPE
+      }
+      this.#resolveEnumTemplate(node.name, node.span)
+      return {
+        kind: "typeApp",
+        name: node.name,
+        args
+      }
     }
 
     this.#report(
@@ -585,6 +809,38 @@ class Checker {
       "先声明 type、struct 或 enum，或检查类型名拼写"
     )
     return ERROR_TYPE
+  }
+
+  #resolveTypeArguments(
+    nodes: TypeNode[],
+    typeEnvironment: TypeEnvironment
+  ): Type[] {
+    return nodes.map((node) =>
+      this.#resolveTypeNode(node, typeEnvironment)
+    )
+  }
+
+  #checkTypeArity(
+    name: string,
+    args: Type[],
+    expected: number,
+    span: Span
+  ): boolean {
+    if (args.length === expected) {
+      return true
+    }
+
+    this.#report(
+      "E3031",
+      `泛型类型 ${name} 的类型实参数量不匹配：期望 ${expected}，实际 ${args.length}`,
+      span,
+      expected === 0
+        ? "删除类型实参"
+        : "为泛型类型提供完整的类型实参",
+      String(expected),
+      String(args.length)
+    )
+    return false
   }
 
   #collectFunctions(program: Program): void {
@@ -612,15 +868,37 @@ class Checker {
         continue
       }
 
+      const typeParams = this.#createTypeParameters(
+        statement.typeParams,
+        name
+      )
+      this.semantic.setFunctionTypeParameters(
+        statement,
+        typeParams.map((param) => param.variable)
+      )
+      const typeEnvironment = new Map(
+        typeParams.map((param) => [
+          param.name,
+          param.variable
+        ])
+      )
+
       this.#functions.set(name, {
         name,
+        typeParams,
         params: statement.params.map((param) =>
           this.#signatureParamType(
-            this.#resolveTypeNode(param.typeAnnotation)
+            this.#resolveTypeNode(
+              param.typeAnnotation,
+              typeEnvironment
+            )
           )
         ),
         returnType: this.#sanitizeType(
-          this.#resolveTypeNode(statement.returnType),
+          this.#resolveTypeNode(
+            statement.returnType,
+            typeEnvironment
+          ),
           true
         ),
         span: statement.name.span
@@ -769,7 +1047,10 @@ class Checker {
     const declaredRaw =
       decl.typeAnnotation === undefined
         ? undefined
-        : this.#resolveTypeNode(decl.typeAnnotation)
+        : this.#resolveTypeNode(
+            decl.typeAnnotation,
+            this.#currentTypeEnvironment
+          )
     let invalidVoidType = false
 
     if (declaredRaw === "Void") {
@@ -875,7 +1156,26 @@ class Checker {
       this.#checkName(name, fn.name.span)
     }
 
-    const rawReturnType = this.#resolveTypeNode(fn.returnType)
+    const collected = this.#functions.get(name)
+    const typeParams =
+      collected !== undefined &&
+      collected.span === fn.name.span
+        ? collected.typeParams
+        : this.#createTypeParameters(
+            fn.typeParams,
+            name
+          )
+    const typeEnvironment = new Map(
+      typeParams.map((param) => [
+        param.name,
+        param.variable
+      ])
+    )
+
+    const rawReturnType = this.#resolveTypeNode(
+      fn.returnType,
+      typeEnvironment
+    )
     let returnType = this.#sanitizeType(rawReturnType, true)
 
     const invalidVoidReturn =
@@ -894,9 +1194,13 @@ class Checker {
 
     const functionSymbol: FunctionSymbol = {
       name,
+      typeParams,
       params: fn.params.map((param) =>
         this.#signatureParamType(
-          this.#resolveTypeNode(param.typeAnnotation)
+          this.#resolveTypeNode(
+            param.typeAnnotation,
+            typeEnvironment
+          )
         )
       ),
       returnType,
@@ -909,12 +1213,20 @@ class Checker {
 
     const previousFunction = this.#currentFunction
     const previousLoopDepth = this.#loopDepth
+    const previousTypeEnvironment =
+      this.#currentTypeEnvironment
     this.#currentFunction = functionSymbol
+    this.#currentTypeEnvironment = typeEnvironment
     this.#loopDepth = 0
     const functionScope = new Scope(this.#globalScope)
 
     for (const param of fn.params) {
-      this.#checkParam(param, functionScope, name)
+      this.#checkParam(
+        param,
+        functionScope,
+        name,
+        typeEnvironment
+      )
     }
 
     const alwaysReturns = this.#checkStatements(
@@ -938,13 +1250,15 @@ class Checker {
 
     this.#setType(fn, functionSymbol.returnType)
     this.#currentFunction = previousFunction
+    this.#currentTypeEnvironment = previousTypeEnvironment
     this.#loopDepth = previousLoopDepth
   }
 
   #checkParam(
     param: Param,
     functionScope: Scope,
-    functionName: string
+    functionName: string,
+    typeEnvironment: TypeEnvironment
   ): void {
     const name = param.name.name
     const reserved = RESERVED_NAMES.has(name)
@@ -987,7 +1301,10 @@ class Checker {
       )
     }
 
-    let paramType = this.#resolveTypeNode(param.typeAnnotation)
+    let paramType = this.#resolveTypeNode(
+      param.typeAnnotation,
+      typeEnvironment
+    )
     if (paramType === "Void") {
       this.#report(
         "E3010",
@@ -1033,11 +1350,15 @@ class Checker {
 
     const previousFunction = this.#currentFunction
     const previousLoopDepth = this.#loopDepth
+    const previousTypeEnvironment =
+      this.#currentTypeEnvironment
     this.#currentFunction = null
+    this.#currentTypeEnvironment = new Map()
     this.#loopDepth = 0
     const testScope = new Scope(this.#globalScope)
     this.#checkStatements(test.body.statements, testScope, false)
     this.#currentFunction = previousFunction
+    this.#currentTypeEnvironment = previousTypeEnvironment
     this.#loopDepth = previousLoopDepth
   }
 
@@ -1541,8 +1862,8 @@ class Checker {
     }
 
     const struct = this.#structs.get(symbol.type.name)
-    const fieldType = struct?.fieldTypes.get(stmt.field.name)
-    if (fieldType === undefined) {
+    const fieldTemplate = struct?.fieldTypes.get(stmt.field.name)
+    if (fieldTemplate === undefined) {
       this.#report(
         "E3019",
         `结构体 ${symbol.type.name} 没有字段：${stmt.field.name}`,
@@ -1552,6 +1873,21 @@ class Checker {
       this.#checkExpression(stmt.value, scope)
       return
     }
+
+    const substitutions = new Map<number, Type>()
+    if (struct !== undefined) {
+      for (
+        let index = 0;
+        index < struct.typeParams.length;
+        index += 1
+      ) {
+        substitutions.set(
+          struct.typeParams[index].variable.id,
+          symbol.type.args[index]
+        )
+      }
+    }
+    const fieldType = substituteType(fieldTemplate, substitutions)
 
     const valueType = this.#checkExpression(
       stmt.value,
@@ -1608,17 +1944,17 @@ class Checker {
       case "BinaryExpr":
         return this.#checkBinary(expr, scope)
       case "CallExpr":
-        return this.#checkCall(expr, scope)
+        return this.#checkCall(expr, scope, expected)
       case "ListLiteral":
         return this.#checkListLiteral(expr, scope, expected)
       case "IndexExpr":
         return this.#checkIndexExpr(expr, scope)
       case "FieldExpr":
-        return this.#checkFieldExpr(expr, scope)
+        return this.#checkFieldExpr(expr, scope, expected)
       case "StructLiteral":
-        return this.#checkStructLiteral(expr, scope)
+        return this.#checkStructLiteral(expr, scope, expected)
       case "MatchExpr":
-        return this.#checkMatchExpr(expr, scope)
+        return this.#checkMatchExpr(expr, scope, expected)
     }
   }
 
@@ -1768,19 +2104,24 @@ class Checker {
     return elementType
   }
 
-  #checkFieldExpr(expr: FieldExpr, scope: Scope): Type {
+  #checkFieldExpr(
+    expr: FieldExpr,
+    scope: Scope,
+    expected?: Type
+  ): Type {
     if (
       expr.target.kind === "Ident" &&
       (this.#enums.has(expr.target.name) ||
         this.#typeAliases.has(expr.target.name))
     ) {
-      const enumSymbol = this.#resolveEnumTypeSymbol(
+      const enumReference = this.#resolveEnumReference(
         expr.target
       )
-      if (enumSymbol === undefined) {
+      if (enumReference === undefined) {
         return ERROR_TYPE
       }
 
+      const enumSymbol = enumReference.symbol
       const variant = enumSymbol.variantMap.get(
         expr.field.name
       )
@@ -1804,7 +2145,95 @@ class Checker {
         return ERROR_TYPE
       }
 
-      const result = enumType(enumSymbol.name)
+      const bindings = new Map<number, Type>()
+      const templateVariables = new Set(
+        enumSymbol.typeParams.map((param) => param.variable.id)
+      )
+      let conflict = false
+      if (
+        enumReference.typeArguments !== undefined &&
+        enumReference.typeArguments.length ===
+          enumSymbol.typeParams.length
+      ) {
+        for (
+          let index = 0;
+          index < enumSymbol.typeParams.length;
+          index += 1
+        ) {
+          bindings.set(
+            enumSymbol.typeParams[index].variable.id,
+            enumReference.typeArguments[index]
+          )
+        }
+      }
+
+      if (
+        expected !== undefined &&
+        expected !== ERROR_TYPE &&
+        isTypeApp(expected) &&
+        expected.name === enumSymbol.name &&
+        expected.args.length === enumSymbol.typeParams.length
+      ) {
+        for (
+          let index = 0;
+          index < enumSymbol.typeParams.length;
+          index += 1
+        ) {
+          if (
+            !this.#unifyType(
+              enumSymbol.typeParams[index].variable,
+              expected.args[index],
+              bindings,
+              templateVariables
+            )
+          ) {
+            conflict = true
+          }
+        }
+      }
+
+      if (conflict) {
+        this.#report(
+          "E3001",
+          `枚举 ${enumSymbol.name} 的类型实参与期望类型冲突`,
+          expr.span,
+          "检查枚举分支的期望类型"
+        )
+        return ERROR_TYPE
+      }
+
+      const missing: string[] = []
+      const typeArguments = enumSymbol.typeParams.map((param) => {
+        const bound = bindings.get(param.variable.id)
+        if (bound === undefined) {
+          missing.push(param.name)
+          return ERROR_TYPE
+        }
+        return this.#applyTypeBindings(bound, bindings)
+      })
+
+      if (missing.length > 0) {
+        this.#report(
+          "E3032",
+          `无法推断枚举 ${enumSymbol.name} 的类型实参：${missing.join("、")}`,
+          expr.span,
+          "为变量、参数或函数返回类型添加类型标注"
+        )
+        return ERROR_TYPE
+      }
+
+      if (!this.#validateInferredTypeArguments(
+        typeArguments,
+        expr.span
+      )) {
+        return ERROR_TYPE
+      }
+
+      const result: Type = {
+        kind: "typeApp",
+        name: enumSymbol.name,
+        args: typeArguments
+      }
       this.#setType(expr, result)
       this.#setType(expr.target, result)
       return result
@@ -1838,8 +2267,8 @@ class Checker {
     }
 
     const struct = this.#structs.get(targetType.name)
-    const fieldType = struct?.fieldTypes.get(expr.field.name)
-    if (fieldType === undefined) {
+    const fieldTemplate = struct?.fieldTypes.get(expr.field.name)
+    if (fieldTemplate === undefined) {
       this.#report(
         "E3019",
         `结构体 ${targetType.name} 没有字段：${expr.field.name}`,
@@ -1849,16 +2278,31 @@ class Checker {
       return ERROR_TYPE
     }
 
+    const substitutions = new Map<number, Type>()
+    if (struct !== undefined) {
+      for (
+        let index = 0;
+        index < struct.typeParams.length;
+        index += 1
+      ) {
+        substitutions.set(
+          struct.typeParams[index].variable.id,
+          targetType.args[index]
+        )
+      }
+    }
+    const fieldType = substituteType(fieldTemplate, substitutions)
+
     this.#setType(expr, fieldType)
     return fieldType
   }
 
-  #resolveEnumTypeSymbol(
+  #resolveEnumReference(
     typeName: Ident
-  ): EnumSymbol | undefined {
+  ): EnumReference | undefined {
     const direct = this.#enums.get(typeName.name)
     if (direct !== undefined) {
-      return direct
+      return { symbol: direct }
     }
 
     if (!this.#typeAliases.has(typeName.name)) {
@@ -1874,7 +2318,14 @@ class Checker {
     }
 
     if (this.#isEnumType(resolved)) {
-      return this.#enums.get(resolved.name)
+      const symbol = this.#enums.get(resolved.name)
+      if (symbol === undefined) {
+        return undefined
+      }
+      return {
+        symbol,
+        typeArguments: resolved.args
+      }
     }
 
     this.#report(
@@ -1888,18 +2339,84 @@ class Checker {
 
   #checkStructLiteral(
     expr: StructLiteral,
-    scope: Scope
+    scope: Scope,
+    expected?: Type
   ): Type {
-    const symbol = this.#resolveStructLiteralSymbol(expr.typeName)
+    const reference = this.#resolveStructReference(expr.typeName)
+    const symbol = reference?.symbol
     const seen = new Set<string>()
+    const bindings = new Map<number, Type>()
+    const templateVariables: ReadonlySet<number> = new Set(
+      symbol?.typeParams.map((param) => param.variable.id) ?? []
+    )
+    let conflict = false
+
+    if (symbol !== undefined) {
+      if (
+        reference?.typeArguments !== undefined &&
+        reference.typeArguments.length ===
+          symbol.typeParams.length
+      ) {
+        for (
+          let index = 0;
+          index < symbol.typeParams.length;
+          index += 1
+        ) {
+          bindings.set(
+            symbol.typeParams[index].variable.id,
+            reference.typeArguments[index]
+          )
+        }
+      }
+
+      if (
+        expected !== undefined &&
+        expected !== ERROR_TYPE &&
+        isTypeApp(expected) &&
+        expected.name === symbol.name &&
+        expected.args.length === symbol.typeParams.length
+      ) {
+        for (
+          let index = 0;
+          index < symbol.typeParams.length;
+          index += 1
+        ) {
+          if (
+            !this.#unifyType(
+              symbol.typeParams[index].variable,
+              expected.args[index],
+              bindings,
+              templateVariables
+            )
+          ) {
+            conflict = true
+          }
+        }
+      }
+    }
 
     for (const init of expr.fields) {
       const fieldName = init.name.name
-      const fieldType = symbol?.fieldTypes.get(fieldName)
+      const fieldTemplate = symbol?.fieldTypes.get(fieldName)
+      let expectedField: Type | undefined
+      if (fieldTemplate !== undefined) {
+        const applied = this.#applyTypeBindings(
+          fieldTemplate,
+          bindings
+        )
+        if (
+          !this.#containsUnboundTemplateVariable(
+            applied,
+            templateVariables
+          )
+        ) {
+          expectedField = applied
+        }
+      }
       const valueType = this.#checkExpression(
         init.value,
         scope,
-        fieldType
+        expectedField
       )
 
       if (seen.has(fieldName)) {
@@ -1924,7 +2441,7 @@ class Checker {
         continue
       }
 
-      if (fieldType === undefined) {
+      if (fieldTemplate === undefined) {
         this.#report(
           "E3019",
           `结构体 ${symbol.name} 没有字段：${fieldName}`,
@@ -1936,20 +2453,20 @@ class Checker {
 
       if (
         valueType === ERROR_TYPE ||
-        fieldType === ERROR_TYPE
+        fieldTemplate === ERROR_TYPE
       ) {
         continue
       }
 
-      if (!typesEqual(valueType, fieldType)) {
-        this.#report(
-          "E3001",
-          `类型不匹配：期望 ${formatType(fieldType)}，实际得到 ${formatType(valueType)}`,
-          init.value.span,
-          "检查结构体字段值类型",
-          formatType(fieldType),
-          formatType(valueType)
+      if (
+        !this.#unifyType(
+          fieldTemplate,
+          valueType,
+          bindings,
+          templateVariables
         )
+      ) {
+        conflict = true
       }
     }
 
@@ -1968,13 +2485,64 @@ class Checker {
       }
     }
 
-    const result = structType(symbol.name)
+    if (conflict) {
+      this.#report(
+        "E3001",
+        `结构体 ${symbol.name} 的字段类型与泛型实参冲突`,
+        expr.span,
+        "检查字段值类型和期望类型"
+      )
+    }
+
+    const missing: string[] = []
+    const typeArguments = symbol.typeParams.map((param) => {
+      const bound = bindings.get(param.variable.id)
+      if (bound === undefined) {
+        missing.push(param.name)
+        return ERROR_TYPE
+      }
+      return this.#applyTypeBindings(bound, bindings)
+    })
+
+    if (missing.length > 0) {
+      this.#report(
+        "E3032",
+        `无法推断结构体 ${symbol.name} 的类型实参：${missing.join("、")}`,
+        expr.span,
+        "为变量、参数或函数返回类型添加类型标注"
+      )
+    }
+
+    const validTypeArguments =
+      missing.length === 0 &&
+      this.#validateInferredTypeArguments(
+        typeArguments,
+        expr.span
+      )
+
+    const result: Type =
+      conflict || !validTypeArguments
+        ? ERROR_TYPE
+        : {
+            kind: "typeApp",
+            name: symbol.name,
+            args: typeArguments
+          }
+
+    this.semantic.setStructInstantiation(expr, {
+      typeName: symbol.name,
+      typeArguments
+    })
     this.#setType(expr, result)
     this.#setType(expr.typeName, result)
     return result
   }
 
-  #checkMatchExpr(expr: MatchExpr, scope: Scope): Type {
+  #checkMatchExpr(
+    expr: MatchExpr,
+    scope: Scope,
+    expected?: Type
+  ): Type {
     const scrutineeType = this.#checkExpression(
       expr.scrutinee,
       scope
@@ -2000,6 +2568,25 @@ class Checker {
       )
     } else {
       enumSymbol = this.#enums.get(scrutineeType.name)
+    }
+
+    const payloadSubstitutions = new Map<number, Type>()
+    if (
+      enumSymbol !== undefined &&
+      isTypeApp(scrutineeType) &&
+      scrutineeType.args.length ===
+        enumSymbol.typeParams.length
+    ) {
+      for (
+        let index = 0;
+        index < enumSymbol.typeParams.length;
+        index += 1
+      ) {
+        payloadSubstitutions.set(
+          enumSymbol.typeParams[index].variable.id,
+          scrutineeType.args[index]
+        )
+      }
     }
 
     if (expr.branches.length === 0) {
@@ -2053,13 +2640,30 @@ class Checker {
         }
 
         const pattern = branch.pattern
-        const patternEnum = this.#resolvePatternEnumSymbol(
-          pattern.enumName
-        )
+        const patternReference =
+          this.#resolvePatternEnumReference(
+            pattern.enumName
+          )
+        const patternEnum = patternReference?.symbol
         if (patternEnum !== undefined) {
+          const fixedPatternType: Type | undefined =
+            patternReference?.typeArguments !== undefined
+              ? {
+                  kind: "typeApp",
+                  name: patternEnum.name,
+                  args: patternReference.typeArguments
+                }
+              : undefined
+          const patternType =
+            fixedPatternType ??
+            (enumSymbol !== undefined &&
+              enumSymbol.name === patternEnum.name &&
+              scrutineeType !== ERROR_TYPE
+              ? scrutineeType
+              : enumType(patternEnum.name))
           this.#setType(
             pattern,
-            enumType(patternEnum.name)
+            patternType
           )
         } else if (scrutineeType !== ERROR_TYPE) {
           this.#setType(pattern, scrutineeType)
@@ -2077,6 +2681,36 @@ class Checker {
             "分支必须匹配待匹配值的枚举类型"
           )
         } else if (patternEnum !== undefined) {
+          if (
+            patternReference?.typeArguments !== undefined &&
+            enumSymbol !== undefined &&
+            patternReference.symbol.name === enumSymbol.name &&
+            isTypeApp(scrutineeType) &&
+            scrutineeType.args.length ===
+              patternReference.typeArguments.length
+          ) {
+            for (
+              let index = 0;
+              index < scrutineeType.args.length;
+              index += 1
+            ) {
+              if (
+                !typesEqual(
+                  patternReference.typeArguments[index],
+                  scrutineeType.args[index]
+                )
+              ) {
+                this.#report(
+                  "E3022",
+                  `match 分支枚举 ${patternReference.symbol.name} 的类型实参不匹配`,
+                  pattern.enumName.span,
+                  "分支枚举类型实参与待匹配值必须一致"
+                )
+                break
+              }
+            }
+          }
+
           variant = patternEnum.variantMap.get(
             pattern.variantName.name
           )
@@ -2169,8 +2803,12 @@ class Checker {
             }
           }
 
-          const bindingType =
+          const bindingTemplate =
             variant?.payloadTypes[index] ?? ERROR_TYPE
+          const bindingType = substituteType(
+            bindingTemplate,
+            payloadSubstitutions
+          )
           this.#setType(binding, bindingType)
           if (!reserved && !duplicateBinding) {
             branchScope.declare({
@@ -2186,7 +2824,8 @@ class Checker {
 
       const bodyType = this.#checkExpression(
         branch.body,
-        branchScope
+        branchScope,
+        expected
       )
       this.#setType(branch, bodyType)
       if (bodyType === ERROR_TYPE) {
@@ -2260,12 +2899,12 @@ class Checker {
     return resultType
   }
 
-  #resolvePatternEnumSymbol(
+  #resolvePatternEnumReference(
     typeName: Ident
-  ): EnumSymbol | undefined {
+  ): EnumReference | undefined {
     const direct = this.#enums.get(typeName.name)
     if (direct !== undefined) {
-      return direct
+      return { symbol: direct }
     }
 
     if (this.#typeAliases.has(typeName.name)) {
@@ -2277,7 +2916,14 @@ class Checker {
         return undefined
       }
       if (this.#isEnumType(resolved)) {
-        return this.#enums.get(resolved.name)
+        const symbol = this.#enums.get(resolved.name)
+        if (symbol === undefined) {
+          return undefined
+        }
+        return {
+          symbol,
+          typeArguments: resolved.args
+        }
       }
       this.#report(
         "E3022",
@@ -2307,12 +2953,12 @@ class Checker {
     return undefined
   }
 
-  #resolveStructLiteralSymbol(
+  #resolveStructReference(
     typeName: Ident
-  ): StructSymbol | undefined {
+  ): StructReference | undefined {
     const direct = this.#structs.get(typeName.name)
     if (direct !== undefined) {
-      return direct
+      return { symbol: direct }
     }
 
     if (this.#typeAliases.has(typeName.name)) {
@@ -2325,7 +2971,14 @@ class Checker {
       }
 
       if (this.#isStructType(resolved)) {
-        return this.#structs.get(resolved.name)
+        const symbol = this.#structs.get(resolved.name)
+        if (symbol === undefined) {
+          return undefined
+        }
+        return {
+          symbol,
+          typeArguments: resolved.args
+        }
       }
 
       this.#report(
@@ -2485,6 +3138,19 @@ class Checker {
       return ERROR_TYPE
     }
 
+    if (
+      isTypeVariable(leftType) ||
+      isTypeVariable(rightType)
+    ) {
+      this.#report(
+        "E3008",
+        `运算符 ${expr.operator} 不支持泛型类型参数`,
+        expr.span,
+        "首版泛型参数没有运算约束，1.2 再通过接口约束提供"
+      )
+      return ERROR_TYPE
+    }
+
     if (!typesEqual(leftType, rightType)) {
       this.#report(
         "E3001",
@@ -2501,11 +3167,14 @@ class Checker {
       expr.operator === "==" || expr.operator === "!="
     if (
       disallowedEquality &&
-      (isListType(leftType) ||
+      (isTypeVariable(leftType) ||
+        isListType(leftType) ||
         this.#isStructType(leftType) ||
         this.#isEnumType(leftType))
     ) {
-      const hint = isListType(leftType)
+      const hint = isTypeVariable(leftType)
+        ? "泛型类型参数缺少相等比较约束"
+        : isListType(leftType)
         ? "列表不支持直接比较，请逐元素比较"
         : this.#isStructType(leftType)
           ? "结构体不支持直接比较，请逐字段比较"
@@ -2581,21 +3250,47 @@ class Checker {
     return resultType
   }
 
-  #checkCall(call: CallExpr, scope: Scope): Type {
+  #checkCall(
+    call: CallExpr,
+    scope: Scope,
+    expected?: Type
+  ): Type {
+    if (
+      call.callee.kind === "IndexExpr" &&
+      call.callee.target.kind === "Ident" &&
+      call.callee.index.kind === "Ident" &&
+      this.#isTypeName(call.callee.index.name)
+    ) {
+      const fn = this.#functions.get(
+        call.callee.target.name
+      )
+      if (fn !== undefined && fn.typeParams.length > 0) {
+        this.#report(
+          "E2002",
+          `调用 ${fn.name} 时显式类型实参首版不支持`,
+          call.callee.span,
+          "删除类型实参，让编译器从参数和期望类型推断"
+        )
+        this.#checkArgumentExpressions(call, scope)
+        return ERROR_TYPE
+      }
+    }
+
     if (
       call.callee.kind === "FieldExpr" &&
       call.callee.target.kind === "Ident" &&
       (this.#enums.has(call.callee.target.name) ||
         this.#typeAliases.has(call.callee.target.name))
     ) {
-      const enumSymbol = this.#resolveEnumTypeSymbol(
+      const enumReference = this.#resolveEnumReference(
         call.callee.target
       )
-      if (enumSymbol === undefined) {
+      if (enumReference === undefined) {
         this.#checkArgumentExpressions(call, scope)
         return ERROR_TYPE
       }
 
+      const enumSymbol = enumReference.symbol
       const variant = enumSymbol.variantMap.get(
         call.callee.field.name
       )
@@ -2610,62 +3305,13 @@ class Checker {
         return ERROR_TYPE
       }
 
-      const argTypes = this.#checkArgumentExpressions(
+      return this.#checkEnumConstructor(
         call,
         scope,
-        variant.payloadTypes
+        enumReference,
+        variant,
+        expected
       )
-
-      if (variant.payloadTypes.length === 0) {
-        this.#report(
-          "E3022",
-          `枚举分支 ${enumSymbol.name}.${variant.name} 不接受参数`,
-          call.span,
-          "删除括号和参数，直接使用分支名"
-        )
-      } else if (
-        argTypes.length !== variant.payloadTypes.length
-      ) {
-        this.#report(
-          "E3022",
-          `枚举分支 ${enumSymbol.name}.${variant.name} 载荷数量不匹配：期望 ${variant.payloadTypes.length}，实际 ${argTypes.length}`,
-          call.span,
-          "检查分支载荷参数数量",
-          String(variant.payloadTypes.length),
-          String(argTypes.length)
-        )
-      } else {
-        for (
-          let index = 0;
-          index < argTypes.length;
-          index += 1
-        ) {
-          const argType = argTypes[index]
-          const payloadType = variant.payloadTypes[index]
-          if (
-            argType === ERROR_TYPE ||
-            payloadType === ERROR_TYPE
-          ) {
-            continue
-          }
-          if (!typesEqual(argType, payloadType)) {
-            this.#report(
-              "E3001",
-              `类型不匹配：期望 ${formatType(payloadType)}，实际得到 ${formatType(argType)}`,
-              call.arguments[index].span,
-              "检查枚举分支载荷类型",
-              formatType(payloadType),
-              formatType(argType)
-            )
-          }
-        }
-      }
-
-      const result = enumType(enumSymbol.name)
-      this.#setType(call, result)
-      this.#setType(call.callee, result)
-      this.#setType(call.callee.target, result)
-      return result
     }
 
     if (call.callee.kind === "Ident") {
@@ -2702,12 +3348,21 @@ class Checker {
 
       const fn = this.#functions.get(name)
       if (fn !== undefined) {
+        if (fn.typeParams.length > 0) {
+          return this.#checkGenericUserCall(
+            call,
+            scope,
+            fn,
+            expected
+          )
+        }
         const argTypes = this.#checkArgumentExpressions(
           call,
           scope,
           fn.params
         )
         this.#checkUserCall(call, argTypes, fn)
+        this.#recordCallEdge(fn, [], call.span)
         this.#setType(call, fn.returnType)
         return fn.returnType
       }
@@ -3021,6 +3676,719 @@ class Checker {
     }
   }
 
+  #recordCallEdge(
+    fn: FunctionSymbol,
+    typeArguments: Type[],
+    span: Span
+  ): void {
+    const caller = this.#currentFunction
+    if (caller === null) {
+      return
+    }
+
+    this.#callEdges.push({
+      caller: caller.name,
+      callee: fn.name,
+      typeArguments,
+      span
+    })
+  }
+
+  #checkGenericRecursion(): void {
+    const edgesByCaller = new Map<
+      string,
+      CallEdge[]
+    >()
+    for (const edge of this.#callEdges) {
+      const edges = edgesByCaller.get(edge.caller) ?? []
+      edges.push(edge)
+      edgesByCaller.set(edge.caller, edges)
+    }
+
+    for (const fn of this.#functions.values()) {
+      if (fn.typeParams.length === 0) {
+        continue
+      }
+      const identity = new Map<number, Type>()
+      for (const param of fn.typeParams) {
+        identity.set(param.variable.id, param.variable)
+      }
+      const stack = new Map<string, Map<number, Type>>()
+      stack.set(fn.name, identity)
+      const visited = new Set<string>()
+      this.#walkGenericCallGraph(
+        fn.name,
+        identity,
+        edgesByCaller,
+        stack,
+        visited
+      )
+    }
+  }
+
+  #walkGenericCallGraph(
+    currentName: string,
+    currentMapping: Map<number, Type>,
+    edgesByCaller: ReadonlyMap<string, CallEdge[]>,
+    stack: Map<string, Map<number, Type>>,
+    visited: Set<string>
+  ): void {
+    const edges = edgesByCaller.get(currentName) ?? []
+
+    for (const edge of edges) {
+      const callee = this.#functions.get(edge.callee)
+      if (
+        callee === undefined ||
+        edge.typeArguments.length !==
+          callee.typeParams.length
+      ) {
+        continue
+      }
+
+      const nextMapping = new Map<number, Type>()
+      for (
+        let index = 0;
+        index < callee.typeParams.length;
+        index += 1
+      ) {
+        nextMapping.set(
+          callee.typeParams[index].variable.id,
+          substituteType(
+            edge.typeArguments[index],
+            currentMapping
+          )
+        )
+      }
+
+      const nextSignature = this.#mappingSignature(
+        callee,
+        nextMapping
+      )
+      const stackMapping = stack.get(edge.callee)
+      if (stackMapping !== undefined) {
+        const stackSignature = this.#mappingSignature(
+          callee,
+          stackMapping
+        )
+        if (stackSignature !== nextSignature) {
+          const names = [...stack.keys()]
+          const cycleStart = names.indexOf(edge.callee)
+          const cycleKey = names
+            .slice(cycleStart)
+            .sort()
+            .join("->")
+          if (this.#reportedGenericRecursionCycles.has(cycleKey)) {
+            continue
+          }
+          this.#reportedGenericRecursionCycles.add(cycleKey)
+          this.#report(
+            "E3038",
+            `泛型函数 ${edge.callee} 存在多态递归`,
+            edge.span,
+            "递归调用链必须保持相同的类型实参"
+          )
+        }
+        continue
+      }
+
+      const visitKey = `${edge.callee}:${nextSignature}`
+      if (visited.has(visitKey)) {
+        continue
+      }
+      visited.add(visitKey)
+      stack.set(edge.callee, nextMapping)
+      this.#walkGenericCallGraph(
+        edge.callee,
+        nextMapping,
+        edgesByCaller,
+        stack,
+        visited
+      )
+      stack.delete(edge.callee)
+    }
+  }
+
+  #mappingSignature(
+    fn: FunctionSymbol,
+    mapping: ReadonlyMap<number, Type>
+  ): string {
+    return fn.typeParams
+      .map((param) =>
+        this.#typeKey(
+          mapping.get(param.variable.id) ?? param.variable
+        )
+      )
+      .join("|")
+  }
+
+  #typeKey(type: Type): string {
+    if (typeof type === "string") {
+      return type
+    }
+    if (isTypeVariable(type)) {
+      return `v${type.id}`
+    }
+    return `${type.name}[${type.args
+      .map((arg) => this.#typeKey(arg))
+      .join(",")}]`
+  }
+
+  #validateInferredTypeArguments(
+    typeArguments: Type[],
+    span: Span
+  ): boolean {
+    if (
+      typeArguments.some(
+        (arg) =>
+          arg === "Void" || containsVoidType(arg)
+      )
+    ) {
+      this.#report(
+        "E3010",
+        "Void 不能作为泛型类型实参",
+        span,
+        "为泛型调用或构造提供非 Void 的类型实参"
+      )
+      return false
+    }
+    return true
+  }
+
+  #unifyType(
+    template: Type,
+    actual: Type,
+    bindings: Map<number, Type>,
+    templateVariables: ReadonlySet<number>
+  ): boolean {
+    if (template === ERROR_TYPE || actual === ERROR_TYPE) {
+      return true
+    }
+
+    if (isTypeVariable(template)) {
+      return this.#bindTypeVariable(
+        template,
+        actual,
+        bindings,
+        templateVariables
+      )
+    }
+
+    const resolvedActual = this.#applyTypeBindings(
+      actual,
+      bindings
+    )
+
+    if (isTypeVariable(resolvedActual)) {
+      return false
+    }
+
+    if (isTypeApp(template)) {
+      if (
+        !isTypeApp(resolvedActual) ||
+        template.name !== resolvedActual.name ||
+        template.args.length !== resolvedActual.args.length
+      ) {
+        return false
+      }
+
+      for (
+        let index = 0;
+        index < template.args.length;
+        index += 1
+      ) {
+        if (
+          !this.#unifyType(
+            template.args[index],
+            resolvedActual.args[index],
+            bindings,
+            templateVariables
+          )
+        ) {
+          return false
+        }
+      }
+      return true
+    }
+
+    return typesEqual(template, resolvedActual)
+  }
+
+  #bindTypeVariable(
+    variable: TypeVariable,
+    actual: Type,
+    bindings: Map<number, Type>,
+    templateVariables: ReadonlySet<number>
+  ): boolean {
+    const resolvedActual = this.#applyTypeBindings(
+      actual,
+      bindings
+    )
+
+    if (
+      isTypeVariable(resolvedActual) &&
+      resolvedActual.id === variable.id
+    ) {
+      return true
+    }
+
+    if (
+      this.#containsTypeVariableId(
+        resolvedActual,
+        variable.id
+      )
+    ) {
+      return false
+    }
+
+    const existing = bindings.get(variable.id)
+    if (existing !== undefined) {
+      const resolvedExisting = this.#applyTypeBindings(
+        existing,
+        bindings
+      )
+      if (isTypeVariable(resolvedExisting)) {
+        if (resolvedExisting.id === variable.id) {
+          return true
+        }
+        if (templateVariables.has(resolvedExisting.id)) {
+          return this.#bindTypeVariable(
+            resolvedExisting,
+            resolvedActual,
+            bindings,
+            templateVariables
+          )
+        }
+        return typesEqual(
+          resolvedExisting,
+          resolvedActual
+        )
+      }
+      return typesEqual(resolvedExisting, resolvedActual)
+    }
+
+    bindings.set(variable.id, resolvedActual)
+    return true
+  }
+
+  #applyTypeBindings(
+    type: Type,
+    bindings: ReadonlyMap<number, Type>
+  ): Type {
+    if (typeof type === "string") {
+      return type
+    }
+
+    if (isTypeVariable(type)) {
+      const bound = bindings.get(type.id)
+      if (bound === undefined || bound === type) {
+        return type
+      }
+      return this.#applyTypeBindings(bound, bindings)
+    }
+
+    return {
+      kind: "typeApp",
+      name: type.name,
+      args: type.args.map((arg) =>
+        this.#applyTypeBindings(arg, bindings)
+      )
+    }
+  }
+
+  #containsTypeVariableId(
+    type: Type,
+    id: number
+  ): boolean {
+    if (typeof type === "string") {
+      return false
+    }
+    if (isTypeVariable(type)) {
+      return type.id === id
+    }
+    return type.args.some((arg) =>
+      this.#containsTypeVariableId(arg, id)
+    )
+  }
+
+  #containsUnboundTemplateVariable(
+    type: Type,
+    templateVariables: ReadonlySet<number>
+  ): boolean {
+    if (typeof type === "string") {
+      return false
+    }
+    if (isTypeVariable(type)) {
+      return templateVariables.has(type.id)
+    }
+    return type.args.some((arg) =>
+      this.#containsUnboundTemplateVariable(
+        arg,
+        templateVariables
+      )
+    )
+  }
+
+  #checkGenericUserCall(
+    call: CallExpr,
+    scope: Scope,
+    fn: FunctionSymbol,
+    expected: Type | undefined
+  ): Type {
+    if (call.arguments.length !== fn.params.length) {
+      this.#report(
+        "E3005",
+        `调用 ${fn.name} 的参数数量不匹配：期望 ${fn.params.length}，实际 ${call.arguments.length}`,
+        call.span,
+        "检查函数签名",
+        String(fn.params.length),
+        String(call.arguments.length)
+      )
+    }
+
+    const bindings = new Map<number, Type>()
+    const templateVariables = new Set(
+      fn.typeParams.map((param) => param.variable.id)
+    )
+    let conflict = false
+    const recursiveCall =
+      this.#currentFunction !== null &&
+      this.#currentFunction.name === fn.name &&
+      this.#currentFunction.typeParams.length > 0
+    const expectedParamVariables = recursiveCall
+      ? new Set<number>()
+      : templateVariables
+
+    if (
+      expected !== undefined &&
+      expected !== ERROR_TYPE &&
+      !this.#unifyType(
+        fn.returnType,
+        expected,
+        bindings,
+        templateVariables
+      )
+    ) {
+      conflict = true
+    }
+
+    const argTypes: Type[] = []
+    for (
+      let index = 0;
+      index < call.arguments.length;
+      index += 1
+    ) {
+      const templateParam = fn.params[index]
+      let expectedParam: Type | undefined
+      if (templateParam !== undefined) {
+        const applied = this.#applyTypeBindings(
+          templateParam,
+          bindings
+        )
+        if (
+          !this.#containsUnboundTemplateVariable(
+            applied,
+            expectedParamVariables
+          )
+        ) {
+          expectedParam = applied
+        }
+      }
+
+      const argType = this.#checkExpression(
+        call.arguments[index],
+        scope,
+        expectedParam
+      )
+      argTypes.push(argType)
+
+      if (
+        templateParam !== undefined &&
+        argType !== ERROR_TYPE &&
+        argType !== "Void" &&
+        !this.#unifyType(
+          templateParam,
+          argType,
+          bindings,
+          templateVariables
+        )
+      ) {
+        conflict = true
+      }
+    }
+
+    this.#reportVoidArguments(call, argTypes)
+
+    if (recursiveCall) {
+      let typeArgumentsChanged = false
+      const count = Math.min(
+        argTypes.length,
+        fn.params.length
+      )
+      for (let index = 0; index < count; index += 1) {
+        const argType = argTypes[index]
+        if (
+          argType !== ERROR_TYPE &&
+          argType !== "Void" &&
+          !typesEqual(argType, fn.params[index])
+        ) {
+          typeArgumentsChanged = true
+        }
+      }
+      if (typeArgumentsChanged) {
+        this.#report(
+          "E3038",
+          `泛型函数 ${fn.name} 的递归调用改变了类型实参`,
+          call.span,
+          "递归调用必须保持相同的类型实参"
+        )
+        return ERROR_TYPE
+      }
+
+      if (!conflict) {
+        const typeArguments = fn.typeParams.map(
+          (param) => param.variable
+        )
+        const result = fn.returnType
+        this.#recordCallEdge(
+          fn,
+          typeArguments,
+          call.span
+        )
+        this.semantic.setCallInstantiation(call, {
+          functionName: fn.name,
+          typeArguments
+        })
+        this.#setType(call, result)
+        return result
+      }
+    }
+
+    if (conflict) {
+      this.#report(
+        "E3001",
+        `调用 ${fn.name} 时泛型类型实参推断发生冲突`,
+        call.span,
+        "检查实参类型和期望返回类型"
+      )
+      return ERROR_TYPE
+    }
+
+    const missing: string[] = []
+    const typeArguments = fn.typeParams.map((param) => {
+      const bound = bindings.get(param.variable.id)
+      if (bound === undefined) {
+        missing.push(param.name)
+        return ERROR_TYPE
+      }
+      return this.#applyTypeBindings(bound, bindings)
+    })
+
+    if (missing.length > 0) {
+      this.#report(
+        "E3032",
+        `无法推断调用 ${fn.name} 的类型实参：${missing.join("、")}`,
+        call.span,
+        "为实参、变量或函数返回类型添加类型标注"
+      )
+      return ERROR_TYPE
+    }
+
+    const result = this.#applyTypeBindings(
+      fn.returnType,
+      bindings
+    )
+    if (!this.#validateInferredTypeArguments(
+      typeArguments,
+      call.span
+    )) {
+      return ERROR_TYPE
+    }
+    this.#recordCallEdge(
+      fn,
+      typeArguments,
+      call.span
+    )
+    this.semantic.setCallInstantiation(call, {
+      functionName: fn.name,
+      typeArguments
+    })
+    this.#setType(call, result)
+    return result
+  }
+
+  #checkEnumConstructor(
+    call: CallExpr,
+    scope: Scope,
+    reference: EnumReference,
+    variant: EnumVariantSymbol,
+    expected: Type | undefined
+  ): Type {
+    const enumSymbol = reference.symbol
+    const bindings = new Map<number, Type>()
+    const templateVariables = new Set(
+      enumSymbol.typeParams.map((param) => param.variable.id)
+    )
+    let conflict = false
+
+    if (
+      reference.typeArguments !== undefined &&
+      reference.typeArguments.length ===
+        enumSymbol.typeParams.length
+    ) {
+      for (
+        let index = 0;
+        index < enumSymbol.typeParams.length;
+        index += 1
+      ) {
+        bindings.set(
+          enumSymbol.typeParams[index].variable.id,
+          reference.typeArguments[index]
+        )
+      }
+    }
+
+    if (
+      expected !== undefined &&
+      expected !== ERROR_TYPE &&
+      isTypeApp(expected) &&
+      expected.name === enumSymbol.name &&
+      expected.args.length === enumSymbol.typeParams.length
+    ) {
+      for (
+        let index = 0;
+        index < enumSymbol.typeParams.length;
+        index += 1
+      ) {
+        if (
+          !this.#unifyType(
+            enumSymbol.typeParams[index].variable,
+            expected.args[index],
+            bindings,
+            templateVariables
+          )
+        ) {
+          conflict = true
+        }
+      }
+    }
+
+    if (variant.payloadTypes.length === 0) {
+      this.#report(
+        "E3022",
+        `枚举分支 ${enumSymbol.name}.${variant.name} 不接受参数`,
+        call.span,
+        "删除括号和参数，直接使用分支名"
+      )
+    } else if (
+      call.arguments.length !== variant.payloadTypes.length
+    ) {
+      this.#report(
+        "E3022",
+        `枚举分支 ${enumSymbol.name}.${variant.name} 载荷数量不匹配：期望 ${variant.payloadTypes.length}，实际 ${call.arguments.length}`,
+        call.span,
+        "检查分支载荷参数数量",
+        String(variant.payloadTypes.length),
+        String(call.arguments.length)
+      )
+    }
+
+    const argTypes: Type[] = []
+    for (
+      let index = 0;
+      index < call.arguments.length;
+      index += 1
+    ) {
+      const template = variant.payloadTypes[index]
+      let expectedPayload: Type | undefined
+      if (template !== undefined) {
+        const applied = this.#applyTypeBindings(
+          template,
+          bindings
+        )
+        if (
+          !this.#containsUnboundTemplateVariable(
+            applied,
+            templateVariables
+          )
+        ) {
+          expectedPayload = applied
+        }
+      }
+
+      const argType = this.#checkExpression(
+        call.arguments[index],
+        scope,
+        expectedPayload
+      )
+      argTypes.push(argType)
+
+      if (
+        template !== undefined &&
+        argType !== ERROR_TYPE &&
+        argType !== "Void" &&
+        !this.#unifyType(
+          template,
+          argType,
+          bindings,
+          templateVariables
+        )
+      ) {
+        conflict = true
+      }
+    }
+
+    this.#reportVoidArguments(call, argTypes)
+
+    if (conflict) {
+      this.#report(
+        "E3001",
+        `枚举分支 ${enumSymbol.name}.${variant.name} 的载荷类型不匹配`,
+        call.span,
+        "检查枚举分支载荷类型"
+      )
+    }
+
+    const missing: string[] = []
+    const typeArguments = enumSymbol.typeParams.map((param) => {
+      const bound = bindings.get(param.variable.id)
+      if (bound === undefined) {
+        missing.push(param.name)
+        return ERROR_TYPE
+      }
+      return this.#applyTypeBindings(bound, bindings)
+    })
+
+    if (missing.length > 0) {
+      this.#report(
+        "E3032",
+        `无法推断枚举 ${enumSymbol.name} 的类型实参：${missing.join("、")}`,
+        call.span,
+        "为变量、参数或函数返回类型添加类型标注"
+      )
+    }
+
+    const validTypeArguments =
+      missing.length === 0 &&
+      this.#validateInferredTypeArguments(
+        typeArguments,
+        call.span
+      )
+
+    const result: Type =
+      conflict || !validTypeArguments
+        ? ERROR_TYPE
+        : {
+            kind: "typeApp",
+            name: enumSymbol.name,
+            args: typeArguments
+          }
+
+    this.#setType(call, result)
+    this.#setType(call.callee, result)
+    this.#setType(call.callee.target, result)
+    return result
+  }
+
   #checkUserCall(
     call: CallExpr,
     argTypes: Type[],
@@ -3135,6 +4503,7 @@ class Checker {
   #isTypeName(name: string): boolean {
     return (
       isPrimitiveType(name) ||
+      this.#currentTypeEnvironment.has(name) ||
       this.#typeAliases.has(name) ||
       this.#structs.has(name) ||
       this.#enums.has(name)
@@ -3142,18 +4511,24 @@ class Checker {
   }
 
   #isStructType(type: Type): type is TypeApp {
+    if (!isTypeApp(type)) {
+      return false
+    }
+    const symbol = this.#structs.get(type.name)
     return (
-      isTypeApp(type) &&
-      type.args.length === 0 &&
-      this.#structs.has(type.name)
+      symbol !== undefined &&
+      type.args.length === symbol.typeParams.length
     )
   }
 
   #isEnumType(type: Type): type is TypeApp {
+    if (!isTypeApp(type)) {
+      return false
+    }
+    const symbol = this.#enums.get(type.name)
     return (
-      isTypeApp(type) &&
-      type.args.length === 0 &&
-      this.#enums.has(type.name)
+      symbol !== undefined &&
+      type.args.length === symbol.typeParams.length
     )
   }
 
@@ -3194,13 +4569,22 @@ class Checker {
       return type
     }
 
+    if (isTypeVariable(type)) {
+      return type
+    }
+
     return {
+      kind: "typeApp",
       name: type.name,
       args: type.args.map((arg) => this.#replaceVoidWithError(arg))
     }
   }
 
-  #setType(node: { type?: string }, type: Type): void {
+  #setType(
+    node: AstNode & { type?: string },
+    type: Type
+  ): void {
+    this.semantic.setNodeType(node, type)
     if (type === ERROR_TYPE) {
       delete node.type
     } else {
@@ -3251,6 +4635,7 @@ export function checkProgram(program: Program): CheckResult {
 
   return {
     program,
-    diagnostics: bag.all()
+    diagnostics: bag.all(),
+    semantic: checker.semantic
   }
 }

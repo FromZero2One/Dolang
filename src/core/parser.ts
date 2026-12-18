@@ -46,6 +46,7 @@ import type {
   StructLiteral,
   TestDecl,
   TypeAliasDecl,
+  TypeParam,
   UnaryExpr,
   VarDecl,
   WhileStmt,
@@ -264,6 +265,7 @@ class Parser {
   #parseFnDecl(): FnDecl {
     const start = this.#advance()
     const name = this.#parseIdentifier("函数名")
+    const typeParams = this.#parseTypeParamList()
     const opened = this.#consumeLParen("函数声明缺少 (")
     const params: Param[] = []
 
@@ -312,6 +314,7 @@ class Parser {
       kind: "FnDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
+      typeParams,
       params,
       returnType,
       body
@@ -321,6 +324,15 @@ class Parser {
   #parseTypeAliasDecl(): TypeAliasDecl {
     const start = this.#advance()
     const name = this.#parseIdentifier("类型别名名")
+    if (this.#check("LBracket")) {
+      this.#report(
+        "E2002",
+        "泛型类型别名首版不支持",
+        this.#peek().span,
+        "删除类型参数，或先使用泛型结构体和泛型枚举"
+      )
+      this.#parseTypeParamList()
+    }
     this.#expect("Equal", "类型别名声明缺少 =")
     const target = this.#parseTypeName()
 
@@ -335,6 +347,7 @@ class Parser {
   #parseStructDecl(): StructDecl {
     const start = this.#advance()
     const name = this.#parseIdentifier("结构体名")
+    const typeParams = this.#parseTypeParamList()
 
     if (!this.#check("LBrace")) {
       this.#report(
@@ -347,6 +360,7 @@ class Parser {
         kind: "StructDecl",
         span: this.#spanFrom(start, this.#previous ?? start),
         name,
+        typeParams,
         fields: []
       }
     }
@@ -396,6 +410,7 @@ class Parser {
       kind: "StructDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
+      typeParams,
       fields
     }
   }
@@ -403,6 +418,7 @@ class Parser {
   #parseEnumDecl(): EnumDecl {
     const start = this.#advance()
     const name = this.#parseIdentifier("枚举名")
+    const typeParams = this.#parseTypeParamList()
 
     if (!this.#check("LBrace")) {
       this.#report(
@@ -415,6 +431,7 @@ class Parser {
         kind: "EnumDecl",
         span: this.#spanFrom(start, this.#previous ?? start),
         name,
+        typeParams,
         variants: []
       }
     }
@@ -492,6 +509,7 @@ class Parser {
       kind: "EnumDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
+      typeParams,
       variants
     }
   }
@@ -1449,6 +1467,15 @@ class Parser {
     if (token.kind === "Identifier") {
       this.#advance()
       if (isPrimitiveType(token.lexeme)) {
+        if (this.#check("LBracket")) {
+          this.#report(
+            "E2002",
+            `内置类型 ${token.lexeme} 不能带类型实参`,
+            this.#peek().span,
+            "删除类型实参"
+          )
+          this.#parseTypeArgumentList()
+        }
         return {
           kind: "PrimitiveType",
           span: token.span,
@@ -1456,11 +1483,22 @@ class Parser {
         }
       }
 
+      const args =
+        this.#check("LBracket")
+          ? this.#parseTypeArgumentList()
+          : []
+
       return {
         kind: "NamedType",
-        span: token.span,
+        span:
+          args.length > 0
+            ? this.#spanFrom(
+                token,
+                this.#previous ?? token
+              )
+            : token.span,
         name: token.lexeme,
-        args: []
+        args
       }
     }
 
@@ -1485,6 +1523,111 @@ class Parser {
       kind: "ErrorType",
       span: token.span
     }
+  }
+
+  #parseTypeParamList(): TypeParam[] {
+    if (
+      !this.#check("LBracket") ||
+      this.#isLineBreakBeforeCurrent()
+    ) {
+      return []
+    }
+
+    const opened = this.#consumeLBracket("类型参数列表缺少 [")
+    const typeParams: TypeParam[] = []
+
+    if (!this.#check("RBracket")) {
+      while (true) {
+        const start = this.#peek()
+        const name = this.#parseIdentifier("类型参数名")
+
+        if (this.#check("Colon")) {
+          this.#report(
+            "E2002",
+            "类型参数约束将在 1.2 支持",
+            this.#peek().span,
+            "首版泛型声明暂不支持 T: Interface"
+          )
+          this.#advance()
+          if (this.#check("Identifier")) {
+            this.#advance()
+          }
+        }
+
+        typeParams.push({
+          kind: "TypeParam",
+          span: this.#spanFrom(start, this.#previous ?? start),
+          name
+        })
+
+        if (!this.#match("Comma")) {
+          break
+        }
+
+        if (this.#check("RBracket")) {
+          this.#report(
+            "E2002",
+            "类型参数列表不支持尾随逗号",
+            this.#peek().span,
+            "删除逗号或补充下一个类型参数"
+          )
+          break
+        }
+
+        if (this.#isAtEnd()) {
+          break
+        }
+      }
+    } else {
+      this.#report(
+        "E2002",
+        "类型参数列表不能为空",
+        this.#peek().span,
+        "至少声明一个类型参数，或删除 []"
+      )
+    }
+
+    this.#expectRBracket(opened, "类型参数列表缺少 ]")
+    return typeParams
+  }
+
+  #parseTypeArgumentList(): TypeNode[] {
+    const opened = this.#consumeLBracket("类型实参列表缺少 [")
+    const args: TypeNode[] = []
+
+    if (!this.#check("RBracket")) {
+      while (true) {
+        args.push(this.#parseTypeName())
+
+        if (!this.#match("Comma")) {
+          break
+        }
+
+        if (this.#check("RBracket")) {
+          this.#report(
+            "E2002",
+            "类型实参列表不支持尾随逗号",
+            this.#peek().span,
+            "删除逗号或补充下一个类型实参"
+          )
+          break
+        }
+
+        if (this.#isAtEnd()) {
+          break
+        }
+      }
+    } else {
+      this.#report(
+        "E2002",
+        "类型实参列表不能为空",
+        this.#peek().span,
+        "至少提供一个类型实参，或删除 []"
+      )
+    }
+
+    this.#expectRBracket(opened, "类型实参列表缺少 ]")
+    return args
   }
 
   #consumeStatementSeparator(): void {

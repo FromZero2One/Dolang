@@ -245,6 +245,27 @@ test("run 输出 print 并退出 0", (t) => {
   assert.equal(jsonResult.stderr, "")
 })
 
+test("run 支持泛型函数单态化", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-run-generic-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "generic.do")
+  writeFileSync(
+    file,
+    "fn identity[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "print(identity(1))\n" +
+      "print(identity(\"x\"))\n",
+    "utf8"
+  )
+
+  const result = runCli(["run", file])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stdout, "1\nx\n")
+  assert.equal(result.stderr, "")
+})
+
 test("run 类型错误时不执行程序", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "do-run-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

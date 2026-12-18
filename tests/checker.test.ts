@@ -1069,3 +1069,347 @@ test("match 分支绑定数量、类型与名称规则", () => {
     ["E3003"]
   )
 })
+
+test("泛型函数、结构体与枚举类型推断", () => {
+  const checked = checkSource(
+    "fn identity[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "fn first[T](xs: [T]) -> T {\n" +
+      "    return xs[0]\n" +
+      "}\n" +
+      "fn wrap[T](xs: [T]) -> [T] {\n" +
+      "    return xs\n" +
+      "}\n" +
+      "struct Box[T] {\n" +
+      "    value: T\n" +
+      "}\n" +
+      "enum Option[T] {\n" +
+      "    Some(T)\n" +
+      "    None\n" +
+      "}\n" +
+      "type IntBox = Box[Int]\n" +
+      "let a = identity(1)\n" +
+      "let b = identity(\"x\")\n" +
+      "let c = first([2, 3])\n" +
+      "let d: [Int] = wrap([])\n" +
+      "let box: IntBox = Box { value: 1 }\n" +
+      "box.value = 2\n" +
+      "let some = Option.Some(\"ok\")\n" +
+      "let none: Option[Int] = Option.None\n" +
+      "let text = match some {\n" +
+      "    Option.Some(value) => value\n" +
+      "    Option.None => \"none\"\n" +
+      "}\n"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+  assert.equal(
+    (checked.program.statements[12] as VarDecl).type,
+    "Option[String]"
+  )
+  assert.equal(
+    (checked.program.statements[13] as VarDecl).type,
+    "Option[Int]"
+  )
+})
+
+test("泛型类型不透明与错误诊断", () => {
+  assert.deepEqual(
+    codes(
+      "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "let a: Box[Int] = Box { value: 1 }\n" +
+        "let b: Box[String] = a"
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "let b: Box = Box { value: 1 }"
+    ),
+    ["E3031"]
+  )
+  assert.deepEqual(
+    codes(
+      "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}\n" +
+        "let x = Option.None"
+    ),
+    ["E3032"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn add_one[T](x: T) -> T {\n" +
+        "    return x + 1\n" +
+        "}"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn same[T](a: T, b: T) -> Bool {\n" +
+        "    return a == b\n" +
+        "}"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "type Bad = Box[Void]"
+    ),
+    ["E3010"]
+  )
+})
+
+test("泛型声明约束与多态递归诊断", () => {
+  assert.deepEqual(
+    codes(
+      "fn f[T, T](x: T) -> T {\n" +
+        "    return x\n" +
+        "}"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct T {\n" +
+        "    value: Int\n" +
+        "}\n" +
+        "fn f[T](x: T) -> T {\n" +
+        "    return x\n" +
+        "}"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f[Self](x: Self) -> Self {\n" +
+        "    return x\n" +
+        "}"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Self {\n" +
+        "    value: Int\n" +
+        "}"
+    ),
+    ["E3013"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn bad[T](x: T) -> T {\n" +
+        "    return bad([x])\n" +
+        "}"
+    ),
+    ["E3038"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f[T](x: T) -> Void {\n" +
+        "    g(x)\n" +
+        "}\n" +
+        "fn g[T](x: T) -> Void {\n" +
+        "    f([x])\n" +
+        "}"
+    ),
+    ["E3038"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f[T](x: T) -> Void {\n" +
+        "    helper()\n" +
+        "}\n" +
+        "fn helper() -> Void {\n" +
+        "    f(1)\n" +
+        "}"
+    ),
+    ["E3038"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Node[T] {\n" +
+        "    next: Node[T]\n" +
+        "}"
+    ),
+    ["E3018"]
+  )
+})
+
+test("调用点显式泛型实参首版不支持", () => {
+  const parsed = parse(
+    "fn identity[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "let x = identity[Int](1)",
+    "test.do"
+  )
+  const checked = checkProgram(parsed.program)
+  assert.ok(
+    checked.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+})
+
+test("泛型函数体不能把外层类型变量绑定成具体类型", () => {
+  assert.deepEqual(
+    codes(
+      "fn pair[U](a: U, b: U) -> U {\n" +
+        "    return a\n" +
+        "}\n" +
+        "fn f[T](x: T) -> Void {\n" +
+        "    let value = pair(x, 1)\n" +
+        "}"
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn pair[U](a: U, b: U) -> U {\n" +
+        "    return a\n" +
+        "}\n" +
+        "fn f[T](x: T) -> T {\n" +
+        "    return pair(x, x)\n" +
+        "}"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      "struct Same[T] {\n" +
+        "    a: T\n" +
+        "    b: T\n" +
+        "}\n" +
+        "fn f[T](x: T) -> Void {\n" +
+        "    let value = Same { a: x, b: 1 }\n" +
+        "}"
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn wrap[U](xs: [U]) -> [U] {\n" +
+        "    return xs\n" +
+        "}\n" +
+        "fn f[T](xs: [T]) -> [T] {\n" +
+        "    return wrap([])\n" +
+        "}"
+    ),
+    []
+  )
+})
+
+test("泛型期望类型传播到 match 分支", () => {
+  assert.deepEqual(
+    codes(
+      "enum Flag {\n" +
+        "    Yes\n" +
+        "    No\n" +
+        "}\n" +
+        "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}\n" +
+        "let value: Option[Int] = match Flag.Yes {\n" +
+        "    Flag.Yes => Option.None\n" +
+        "    Flag.No => Option.None\n" +
+        "}"
+    ),
+    []
+  )
+})
+
+test("泛型嵌套推断保持内层类型独立", () => {
+  assert.deepEqual(
+    codes(
+      "fn identity[T](x: T) -> T {\n" +
+        "    return x\n" +
+        "}\n" +
+        "fn pair[U](a: U, b: U) -> U {\n" +
+        "    return a\n" +
+        "}\n" +
+        "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}\n" +
+        "let box = Box { value: identity(1) }\n" +
+        "let value = pair(identity(1), 2)\n" +
+        "let nested: Box[[Int]] = Box { value: identity([]) }\n" +
+        "let items: [[Int]] = [identity([])]\n" +
+        "let some: Option[[Int]] = Option.Some(identity([]))"
+    ),
+    []
+  )
+})
+
+test("直接泛型递归保持类型实参并传播期望类型", () => {
+  assert.deepEqual(
+    codes(
+      "fn repeat[T](xs: [T], n: Int) -> [T] {\n" +
+        "    if n == 0 {\n" +
+        "        return xs\n" +
+        "    }\n" +
+        "    return repeat([], n - 1)\n" +
+        "}\n" +
+        "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}\n" +
+        "fn keep[T](value: Option[T]) -> Option[T] {\n" +
+        "    return match value {\n" +
+        "        Option.Some(inner) => Option.Some(inner)\n" +
+        "        Option.None => keep(Option.None)\n" +
+        "    }\n" +
+        "}"
+    ),
+    []
+  )
+})
+
+test("泛型枚举别名的模式匹配保留类型实参", () => {
+  assert.deepEqual(
+    codes(
+      "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}\n" +
+        "type IntOption = Option[Int]\n" +
+        "let value: Option[Int] = Option.Some(1)\n" +
+        "let result = match value {\n" +
+        "    IntOption.Some(n) => n\n" +
+        "    IntOption.None => 0\n" +
+        "}"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}\n" +
+        "type IntOption = Option[Int]\n" +
+        "let value: Option[String] = Option.Some(\"x\")\n" +
+        "let result = match value {\n" +
+        "    IntOption.Some(n) => n\n" +
+        "    IntOption.None => \"\"\n" +
+        "}"
+    ),
+    ["E3022", "E3022"]
+  )
+})

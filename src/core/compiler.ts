@@ -1,6 +1,7 @@
 import type {
   BinaryOperator,
   Expression,
+  FnDecl,
   Program,
   Statement,
   TestDecl
@@ -23,6 +24,13 @@ import type {
   TestChunk
 } from "./bytecode.ts"
 import type { Span } from "./span.ts"
+import type { SemanticModel } from "./semantic.ts"
+import {
+  containsTypeVariable,
+  formatType,
+  substituteType
+} from "./types.ts"
+import type { Type } from "./types.ts"
 
 const INT_MIN = -9223372036854775808n
 const INT_MAX = 9223372036854775807n
@@ -236,12 +244,18 @@ function tryFoldExpression(
 }
 
 class Compiler {
+  #semantic?: SemanticModel
   #constants: ConstantValue[] = []
   #functions: FunctionChunk[] = []
   #tests: TestChunk[] = []
   #functionIndices = new Map<string, number>()
+  #genericFunctions = new Map<string, FnDecl>()
+  #activeGenericFunctions = new Map<string, string>()
+  #currentTypeBindings = new Map<number, Type>()
   #enumNames = new Set<string>()
   #enumAliases = new Map<string, string>()
+  #structNames = new Set<string>()
+  #structAliases = new Map<string, string>()
   #globalSlots = new Map<string, number>()
   #globalCount = 0
   #code: Instruction[] = []
@@ -249,8 +263,12 @@ class Compiler {
   #localCount = 0
   #loopStack: LoopContext[] = []
 
+  constructor(semantic?: SemanticModel) {
+    this.#semantic = semantic
+  }
+
   compile(program: Program): CompiledProgram {
-    this.#collectEnums(program)
+    this.#collectTypeNamesAndAliases(program)
     this.#collectFunctions(program)
     const main = this.#compileMain(program)
 
@@ -263,12 +281,17 @@ class Compiler {
     }
   }
 
-  #collectEnums(program: Program): void {
+  #collectTypeNamesAndAliases(program: Program): void {
     const aliasTargets = new Map<string, string>()
 
     for (const statement of program.statements) {
       if (statement.kind === "EnumDecl") {
         this.#enumNames.add(statement.name.name)
+        continue
+      }
+
+      if (statement.kind === "StructDecl") {
+        this.#structNames.add(statement.name.name)
         continue
       }
 
@@ -296,6 +319,8 @@ class Compiler {
 
       if (this.#enumNames.has(current)) {
         this.#enumAliases.set(alias, current)
+      } else if (this.#structNames.has(current)) {
+        this.#structAliases.set(alias, current)
       }
     }
   }
@@ -307,9 +332,24 @@ class Compiler {
     return this.#enumAliases.get(name)
   }
 
+  #resolveStructName(name: string): string | undefined {
+    if (this.#structNames.has(name)) {
+      return name
+    }
+    return this.#structAliases.get(name)
+  }
+
   #collectFunctions(program: Program): void {
     for (const statement of program.statements) {
       if (statement.kind !== "FnDecl") {
+        continue
+      }
+
+      if (statement.typeParams.length > 0) {
+        this.#genericFunctions.set(
+          statement.name.name,
+          statement
+        )
         continue
       }
 
@@ -330,9 +370,13 @@ class Compiler {
     this.#localScopes = [new Map()]
     this.#localCount = 0
     this.#loopStack = []
+    this.#currentTypeBindings = new Map()
 
     for (const statement of program.statements) {
       if (statement.kind === "FnDecl") {
+        if (statement.typeParams.length > 0) {
+          continue
+        }
         const index = this.#functionIndices.get(statement.name.name)
         if (index === undefined) {
           throw new Error(`内部错误：函数 ${statement.name.name} 未登记`)
@@ -362,18 +406,22 @@ class Compiler {
   }
 
   #compileFunction(
-    fn: Extract<Statement, { kind: "FnDecl" }>,
-    index: number
+    fn: FnDecl,
+    index: number,
+    typeBindings: ReadonlyMap<number, Type> = new Map(),
+    chunkName: string = fn.name.name
   ): void {
     const savedCode = this.#code
     const savedScopes = this.#localScopes
     const savedLocalCount = this.#localCount
     const savedLoopStack = this.#loopStack
+    const savedTypeBindings = this.#currentTypeBindings
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
     this.#loopStack = []
+    this.#currentTypeBindings = new Map(typeBindings)
 
     for (const param of fn.params) {
       const slot = this.#localCount
@@ -389,7 +437,7 @@ class Compiler {
     this.#emit("RETURN", undefined, fn.span)
 
     this.#functions[index] = {
-      name: fn.name.name,
+      name: chunkName,
       arity: fn.params.length,
       localCount: this.#localCount,
       code: this.#code,
@@ -400,6 +448,7 @@ class Compiler {
     this.#localScopes = savedScopes
     this.#localCount = savedLocalCount
     this.#loopStack = savedLoopStack
+    this.#currentTypeBindings = savedTypeBindings
   }
 
   #compileTest(test: TestDecl): void {
@@ -407,11 +456,13 @@ class Compiler {
     const savedScopes = this.#localScopes
     const savedLocalCount = this.#localCount
     const savedLoopStack = this.#loopStack
+    const savedTypeBindings = this.#currentTypeBindings
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
     this.#loopStack = []
+    this.#currentTypeBindings = new Map()
 
     for (const statement of test.body.statements) {
       this.#compileStatement(statement, false)
@@ -436,6 +487,87 @@ class Compiler {
     this.#localScopes = savedScopes
     this.#localCount = savedLocalCount
     this.#loopStack = savedLoopStack
+    this.#currentTypeBindings = savedTypeBindings
+  }
+
+  #ensureGenericSpecialization(
+    fn: FnDecl,
+    typeArguments: Type[]
+  ): number {
+    if (typeArguments.some(containsTypeVariable)) {
+      throw new Error(
+        `内部错误：泛型函数 ${fn.name.name} 的单态化类型实参未具体化`
+      )
+    }
+
+    const chunkName = `${fn.name.name}<${typeArguments
+      .map(formatType)
+      .join(", ")}>`
+    const existing = this.#functionIndices.get(chunkName)
+    if (existing !== undefined) {
+      return existing
+    }
+
+    const active = this.#activeGenericFunctions.get(
+      fn.name.name
+    )
+    if (active !== undefined && active !== chunkName) {
+      throw new Error(
+        `内部错误：函数 ${fn.name.name} 存在未拦截的多态递归`
+      )
+    }
+
+    const parameters =
+      this.#semantic?.getFunctionTypeParameters(fn)
+    if (parameters === undefined) {
+      throw new Error(
+        `内部错误：泛型函数 ${fn.name.name} 缺少语义模型`
+      )
+    }
+    if (parameters.length !== typeArguments.length) {
+      throw new Error(
+        `内部错误：泛型函数 ${fn.name.name} 的类型实参数量不一致`
+      )
+    }
+
+    const bindings = new Map<number, Type>()
+    for (
+      let index = 0;
+      index < parameters.length;
+      index += 1
+    ) {
+      bindings.set(
+        parameters[index].id,
+        typeArguments[index]
+      )
+    }
+
+    const index = this.#functions.length
+    this.#functions.push({
+      name: chunkName,
+      arity: fn.params.length,
+      localCount: 0,
+      code: [],
+      span: fn.span
+    })
+    this.#functionIndices.set(chunkName, index)
+
+    this.#activeGenericFunctions.set(
+      fn.name.name,
+      chunkName
+    )
+    try {
+      this.#compileFunction(
+        fn,
+        index,
+        bindings,
+        chunkName
+      )
+    } finally {
+      this.#activeGenericFunctions.delete(fn.name.name)
+    }
+
+    return index
   }
 
   #compileStatement(statement: Statement, topLevel: boolean): void {
@@ -737,10 +869,14 @@ class Compiler {
         )
         this.#emit("LOAD_FIELD", undefined, expression.span)
         return
-      case "StructLiteral":
+      case "StructLiteral": {
+        const structName =
+          this.#resolveStructName(
+            expression.typeName.name
+          ) ?? expression.typeName.name
         this.#emit(
           "PUSH_CONST",
-          this.#addConstant(expression.typeName.name),
+          this.#addConstant(structName),
           expression.typeName.span
         )
         for (const field of expression.fields) {
@@ -757,6 +893,7 @@ class Compiler {
           expression.span
         )
         return
+      }
       case "MatchExpr":
         this.#compileMatchExpr(expression)
         return
@@ -963,8 +1100,36 @@ class Compiler {
       return
     }
 
+    const instantiation =
+      this.#semantic?.getCallInstantiation(expression)
+    if (instantiation !== undefined) {
+      const genericFn = this.#genericFunctions.get(
+        instantiation.functionName
+      )
+      if (genericFn === undefined) {
+        throw new Error(
+          `内部错误：未找到泛型函数 ${instantiation.functionName}`
+        )
+      }
+      const concreteArguments =
+        instantiation.typeArguments.map((type) =>
+          substituteType(type, this.#currentTypeBindings)
+        )
+      const index = this.#ensureGenericSpecialization(
+        genericFn,
+        concreteArguments
+      )
+      this.#emit("CALL", index, expression.span)
+      return
+    }
+
     const index = this.#functionIndices.get(name)
     if (index === undefined) {
+      if (this.#genericFunctions.has(name)) {
+        throw new Error(
+          `内部错误：泛型函数 ${name} 缺少调用点语义信息`
+        )
+      }
       throw new Error(`内部错误：未找到函数 ${name}`)
     }
     this.#emit("CALL", index, expression.span)
@@ -1035,6 +1200,9 @@ class Compiler {
   }
 }
 
-export function compile(program: Program): CompiledProgram {
-  return new Compiler().compile(program)
+export function compile(
+  program: Program,
+  semantic?: SemanticModel
+): CompiledProgram {
+  return new Compiler(semantic).compile(program)
 }

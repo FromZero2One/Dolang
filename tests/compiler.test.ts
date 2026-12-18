@@ -29,7 +29,7 @@ function compileSource(source: string): CompiledProgram {
     0,
     `type check failed for: ${source}`
   )
-  return compile(checked.program)
+  return compile(checked.program, checked.semantic)
 }
 
 function mainOps(program: CompiledProgram): string[] {
@@ -443,5 +443,85 @@ test("枚举构造与 match 生成对应指令并规范化别名", () => {
   assert.equal(
     program.constants.includes("S"),
     false
+  )
+})
+
+test("泛型函数按类型实参单态化", () => {
+  const program = compileSource(
+    "fn identity[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "fn unused[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "print(identity(1))\n" +
+      "print(identity(\"x\"))"
+  )
+
+  assert.deepEqual(
+    program.functions.map((chunk) => chunk.name),
+    ["identity<Int>", "identity<String>"]
+  )
+})
+
+test("泛型函数嵌套调用与递归复用特化", () => {
+  const program = compileSource(
+    "fn identity[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "fn twice[T](x: T) -> T {\n" +
+      "    return identity(identity(x))\n" +
+      "}\n" +
+      "fn count_down[T](x: T, n: Int) -> T {\n" +
+      "    if n == 0 {\n" +
+      "        return x\n" +
+      "    }\n" +
+      "    return count_down(x, n - 1)\n" +
+      "}\n" +
+      "print(twice(1))\n" +
+      "print(count_down(\"ok\", 2))"
+  )
+
+  const names = program.functions.map(
+    (chunk) => chunk.name
+  )
+  assert.ok(names.includes("twice<Int>"))
+  assert.ok(names.includes("identity<Int>"))
+  assert.ok(names.includes("count_down<String>"))
+  assert.equal(
+    names.filter((name) => name === "count_down<String>")
+      .length,
+    1
+  )
+})
+
+test("泛型结构体别名在运行时规范化为基础类型名", () => {
+  const program = compileSource(
+    "struct Box[T] {\n" +
+      "    value: T\n" +
+      "}\n" +
+      "type IntBox = Box[Int]\n" +
+      "let box: IntBox = IntBox { value: 1 }\n" +
+      "print(box)"
+  )
+
+  assert.ok(program.constants.includes("Box"))
+  assert.equal(program.constants.includes("IntBox"), false)
+})
+
+test("泛型函数互相递归复用相同特化", () => {
+  const program = compileSource(
+    "fn f[T](x: T) -> Void {\n" +
+      "    g(x)\n" +
+      "}\n" +
+      "fn g[T](x: T) -> Void {\n" +
+      "    f(x)\n" +
+      "}\n" +
+      "f(1)"
+  )
+
+  assert.deepEqual(
+    program.functions.map((chunk) => chunk.name),
+    ["f<Int>", "g<Int>"]
   )
 })

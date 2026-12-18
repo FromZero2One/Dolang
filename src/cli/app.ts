@@ -209,9 +209,12 @@ function runRun(
 ): CliResult {
   const parseResult = parse(readResult.text, readResult.file)
   let compileDiagnostics = parseResult.diagnostics
+  let checkResult:
+    | ReturnType<typeof checkProgram>
+    | undefined
 
   if (!hasErrors(compileDiagnostics)) {
-    const checkResult = checkProgram(parseResult.program)
+    checkResult = checkProgram(parseResult.program)
     compileDiagnostics = [
       ...compileDiagnostics,
       ...checkResult.diagnostics
@@ -234,7 +237,10 @@ function runRun(
     }
   }
 
-  const compiled = compile(parseResult.program)
+  const compiled = compile(
+    parseResult.program,
+    checkResult?.semantic
+  )
   const execution = execute(compiled)
   const diagnostics = [
     ...compileDiagnostics,
@@ -261,9 +267,12 @@ function runTest(
 ): CliResult {
   const parseResult = parse(readResult.text, readResult.file)
   let compileDiagnostics = parseResult.diagnostics
+  let checkResult:
+    | ReturnType<typeof checkProgram>
+    | undefined
 
   if (!hasErrors(compileDiagnostics)) {
-    const checkResult = checkProgram(parseResult.program)
+    checkResult = checkProgram(parseResult.program)
     compileDiagnostics = [
       ...compileDiagnostics,
       ...checkResult.diagnostics
@@ -286,7 +295,10 @@ function runTest(
     }
   }
 
-  const compiled = compile(parseResult.program)
+  const compiled = compile(
+    parseResult.program,
+    checkResult?.semantic
+  )
   const execution = executeTests(compiled)
   const diagnostics = [
     ...compileDiagnostics,

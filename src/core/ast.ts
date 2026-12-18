@@ -43,6 +43,13 @@ export interface TypeAliasDecl {
   target: TypeNode
 }
 
+export interface TypeParam {
+  kind: "TypeParam"
+  span: Span
+  type?: string
+  name: Ident
+}
+
 export interface StructField {
   kind: "StructField"
   span: Span
@@ -56,6 +63,7 @@ export interface StructDecl {
   span: Span
   type?: string
   name: Ident
+  typeParams: TypeParam[]
   fields: StructField[]
 }
 
@@ -72,6 +80,7 @@ export interface EnumDecl {
   span: Span
   type?: string
   name: Ident
+  typeParams: TypeParam[]
   variants: EnumVariant[]
 }
 
@@ -80,6 +89,7 @@ export interface FnDecl {
   span: Span
   type?: string
   name: Ident
+  typeParams: TypeParam[]
   params: Param[]
   returnType: TypeNode
   body: Block
@@ -355,6 +365,7 @@ export type Expression =
 export type AstNode =
   | Program
   | Statement
+  | TypeParam
   | Param
   | StructField
   | StructFieldInit

@@ -5,11 +5,22 @@ export type PrimitiveType = "Int" | "Float" | "String" | "Bool" | "Void"
 export type ErrorType = "Error"
 
 export interface TypeApp {
+  kind: "typeApp"
   name: string
   args: Type[]
 }
 
-export type Type = PrimitiveType | TypeApp | ErrorType
+export interface TypeVariable {
+  kind: "typeVariable"
+  id: number
+  name: string
+}
+
+export type Type =
+  | PrimitiveType
+  | TypeApp
+  | TypeVariable
+  | ErrorType
 
 export interface PrimitiveTypeNode {
   kind: "PrimitiveType"
@@ -56,7 +67,30 @@ export function isPrimitiveType(value: string): value is PrimitiveType {
 }
 
 export function isTypeApp(type: Type): type is TypeApp {
-  return typeof type === "object"
+  return (
+    typeof type === "object" &&
+    type.kind === "typeApp"
+  )
+}
+
+export function isTypeVariable(
+  type: Type
+): type is TypeVariable {
+  return (
+    typeof type === "object" &&
+    type.kind === "typeVariable"
+  )
+}
+
+export function typeVariable(
+  id: number,
+  name: string
+): TypeVariable {
+  return {
+    kind: "typeVariable",
+    id,
+    name
+  }
 }
 
 export function isListType(type: Type): type is TypeApp {
@@ -69,6 +103,7 @@ export function isListType(type: Type): type is TypeApp {
 
 export function listType(elementType: Type): TypeApp {
   return {
+    kind: "typeApp",
     name: "List",
     args: [elementType]
   }
@@ -76,6 +111,7 @@ export function listType(elementType: Type): TypeApp {
 
 export function structType(name: string): TypeApp {
   return {
+    kind: "typeApp",
     name,
     args: []
   }
@@ -83,6 +119,7 @@ export function structType(name: string): TypeApp {
 
 export function enumType(name: string): TypeApp {
   return {
+    kind: "typeApp",
     name,
     args: []
   }
@@ -95,6 +132,18 @@ export function isNumericType(type: Type): boolean {
 export function typesEqual(left: Type, right: Type): boolean {
   if (typeof left === "string" || typeof right === "string") {
     return left === right
+  }
+
+  if (left.kind !== right.kind) {
+    return false
+  }
+
+  if (left.kind === "typeVariable") {
+    return right.kind === "typeVariable" && left.id === right.id
+  }
+
+  if (right.kind !== "typeApp") {
+    return false
   }
 
   if (left.name !== right.name || left.args.length !== right.args.length) {
@@ -113,6 +162,10 @@ export function typesEqual(left: Type, right: Type): boolean {
 export function formatType(type: Type): string {
   if (typeof type === "string") {
     return type
+  }
+
+  if (type.kind === "typeVariable") {
+    return type.name
   }
 
   if (type.name === "List" && type.args.length === 1) {
@@ -163,7 +216,10 @@ export function containsVoidType(type: Type): boolean {
     return true
   }
 
-  if (typeof type === "string") {
+  if (
+    typeof type === "string" ||
+    type.kind === "typeVariable"
+  ) {
     return false
   }
 
@@ -175,9 +231,54 @@ export function containsErrorType(type: Type): boolean {
     return true
   }
 
-  if (typeof type === "string") {
+  if (
+    typeof type === "string" ||
+    type.kind === "typeVariable"
+  ) {
     return false
   }
 
   return type.args.some(containsErrorType)
+}
+
+export function containsTypeVariable(type: Type): boolean {
+  if (typeof type === "string") {
+    return false
+  }
+
+  if (type.kind === "typeVariable") {
+    return true
+  }
+
+  return type.args.some(containsTypeVariable)
+}
+
+export function substituteType(
+  type: Type,
+  substitutions: ReadonlyMap<number, Type>
+): Type {
+  if (typeof type === "string") {
+    return type
+  }
+
+  if (type.kind === "typeVariable") {
+    return substitutions.get(type.id) ?? type
+  }
+
+  const args = type.args.map((arg) =>
+    substituteType(arg, substitutions)
+  )
+
+  if (
+    args.length === type.args.length &&
+    args.every((arg, index) => arg === type.args[index])
+  ) {
+    return type
+  }
+
+  return {
+    kind: "typeApp",
+    name: type.name,
+    args
+  }
 }

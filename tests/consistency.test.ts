@@ -81,7 +81,10 @@ function evaluate(source: string, file: string): Evaluation {
     }
   }
 
-  const compiled = compile(checked.program)
+  const compiled = compile(
+    checked.program,
+    checked.semantic
+  )
   const execution = execute(compiled)
   if (hasErrors(execution.diagnostics)) {
     return {

@@ -566,3 +566,32 @@ test("格式化嵌套 match、通配分支与分支注释", () => {
   assert.equal(second.text, result.text)
   assert.equal(second.changed, false)
 })
+
+test("格式化泛型声明与类型实参", () => {
+  const result = format(
+    "fn first[T](xs:[T])->T{return xs[0]}\n" +
+      "struct Box[T]{value:T}\n" +
+      "enum Option[T]{Some(T);None}\n" +
+      "let box:Box[[Int]]=Box{value:[1]}\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "fn first[T](xs: [T]) -> T {\n" +
+      "    return xs[0]\n" +
+      "}\n" +
+      "\n" +
+      "struct Box[T] {\n" +
+      "    value: T\n" +
+      "}\n" +
+      "\n" +
+      "enum Option[T] {\n" +
+      "    Some(T)\n" +
+      "    None\n" +
+      "}\n" +
+      "\n" +
+      "let box: Box[[Int]] = Box { value: [1] }\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+})

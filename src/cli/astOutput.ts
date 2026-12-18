@@ -9,16 +9,23 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.name, node.initializer]
     case "TypeAliasDecl":
       return [node.name]
+    case "TypeParam":
+      return [node.name]
     case "StructDecl":
-      return [node.name, ...node.fields]
+      return [node.name, ...node.typeParams, ...node.fields]
     case "StructField":
       return [node.name]
     case "EnumDecl":
-      return [node.name, ...node.variants]
+      return [node.name, ...node.typeParams, ...node.variants]
     case "EnumVariant":
       return [node.name]
     case "FnDecl":
-      return [node.name, ...node.params, node.body]
+      return [
+        node.name,
+        ...node.typeParams,
+        ...node.params,
+        node.body
+      ]
     case "Param":
       return [node.name]
     case "IfStmt":

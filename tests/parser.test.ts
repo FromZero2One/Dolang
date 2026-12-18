@@ -756,3 +756,94 @@ test("枚举只能顶层声明且载荷不支持尾随逗号", () => {
     )
   )
 })
+
+test("解析泛型声明、类型参数与类型实参", () => {
+  const result = parseSource(
+    "fn first[T](xs: [T]) -> T {\n" +
+      "    return xs[0]\n" +
+      "}\n" +
+      "struct Box[T] {\n" +
+      "    value: T\n" +
+      "}\n" +
+      "enum Option[T] {\n" +
+      "    Some(T)\n" +
+      "    None\n" +
+      "}\n" +
+      "let box: Box[[Int]] = Box { value: [1] }\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+
+  const fn = result.program.statements[0] as FnDecl
+  assert.equal(fn.typeParams.length, 1)
+  assert.equal(fn.typeParams[0].name.name, "T")
+  assert.equal(fn.params[0].typeAnnotation.kind, "ListType")
+
+  const struct = result.program.statements[1] as StructDecl
+  assert.equal(struct.typeParams[0].name.name, "T")
+
+  const enumDecl = result.program.statements[2] as EnumDecl
+  assert.equal(enumDecl.typeParams[0].name.name, "T")
+
+  const decl = result.program.statements[3] as VarDecl
+  assert.equal(decl.typeAnnotation?.kind, "NamedType")
+  assert.equal(
+    decl.typeAnnotation?.span.length,
+    "Box[[Int]]".length
+  )
+  if (decl.typeAnnotation?.kind === "NamedType") {
+    assert.equal(decl.typeAnnotation.name, "Box")
+    assert.equal(decl.typeAnnotation.args.length, 1)
+    assert.equal(decl.typeAnnotation.args[0].kind, "ListType")
+  }
+
+  const text = formatAstText(result.program)
+  assert.match(text, /TypeParam/)
+
+  const json = JSON.parse(
+    serializeAstJson(result.program)
+  ) as {
+    ast: {
+      statements: Array<{
+        typeParams?: Array<{ name: { name: string } }>
+      }>
+    }
+  }
+  assert.equal(
+    json.ast.statements[0].typeParams?.[0].name.name,
+    "T"
+  )
+})
+
+test("泛型语法校验与首版边界", () => {
+  assert.ok(
+    errorCodes("fn f[]() -> Void {}").includes("E2002")
+  )
+  assert.ok(
+    errorCodes("fn f[T,]() -> Void {}").includes("E2002")
+  )
+  assert.ok(
+    errorCodes(
+      "fn f[T: Comparable](x: T) -> T { return x }"
+    ).includes("E2002")
+  )
+  assert.ok(
+    errorCodes("type Pair[T] = [T]").includes("E2002")
+  )
+  assert.ok(
+    errorCodes(
+      "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "let box: Box[] = Box { value: 1 }"
+    ).includes("E2002")
+  )
+  assert.ok(
+    errorCodes(
+      "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "let box: Box[Int,] = Box { value: 1 }"
+    ).includes("E2002")
+  )
+})

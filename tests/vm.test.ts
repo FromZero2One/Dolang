@@ -23,7 +23,7 @@ function compileSource(source: string) {
     0,
     `type check failed for: ${source}`
   )
-  return compile(checked.program)
+  return compile(checked.program, checked.semantic)
 }
 
 function runSource(source: string) {
@@ -929,4 +929,71 @@ test("match 支持通配、嵌套与 Void 分支", () => {
       "empty\n" +
       "value\n"
   )
+})
+
+test("泛型函数、结构体与枚举运行语义", () => {
+  const result = runSource(
+    "fn identity[T](x: T) -> T {\n" +
+      "    return x\n" +
+      "}\n" +
+      "fn first[T](xs: [T]) -> T {\n" +
+      "    return xs[0]\n" +
+      "}\n" +
+      "struct Box[T] {\n" +
+      "    value: T\n" +
+      "}\n" +
+      "enum Option[T] {\n" +
+      "    Some(T)\n" +
+      "    None\n" +
+      "}\n" +
+      "type IntOption = Option[Int]\n" +
+      "fn unwrap_or[T](value: Option[T], fallback: T) -> T {\n" +
+      "    return match value {\n" +
+      "        Option.Some(inner) => inner\n" +
+      "        Option.None => fallback\n" +
+      "    }\n" +
+      "}\n" +
+      "let box = Box { value: 1 }\n" +
+      "box.value = 2\n" +
+      "let some = Option.Some(\"ok\")\n" +
+      "let none: Option[Int] = Option.None\n" +
+      "let alias: IntOption = IntOption.Some(11)\n" +
+      "print(identity(7))\n" +
+      "print(first([8, 9]))\n" +
+      "print(box)\n" +
+      "print(some)\n" +
+      "print(alias)\n" +
+      "print(unwrap_or(some, \"no\"))\n" +
+      "print(unwrap_or(none, 10))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "7\n" +
+      "8\n" +
+      "Box { value: 2 }\n" +
+      "Option.Some(\"ok\")\n" +
+      "Option.Some(11)\n" +
+      "ok\n" +
+      "10\n"
+  )
+})
+
+test("泛型函数递归与测试模式特化", () => {
+  const result = runTestsSource(
+    "fn count_down[T](x: T, n: Int) -> T {\n" +
+      "    if n == 0 {\n" +
+      "        return x\n" +
+      "    }\n" +
+      "    return count_down(x, n - 1)\n" +
+      "}\n" +
+      "test \"generic recursion\" {\n" +
+      "    assert(count_down(3, 2) == 3)\n" +
+      "}\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.tests.length, 1)
+  assert.equal(result.tests[0].passed, true)
 })
