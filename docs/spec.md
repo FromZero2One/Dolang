@@ -1,6 +1,6 @@
 # Do 语言规范（v0.6）
 
-> 状态：v0.6 已实现，包含动态列表、索引、内置函数、循环、类型别名、结构体、枚举与 `match`。
+> 状态：v0.6 基线已实现，并已包含 T3 字符串、T4 类型别名、T5 结构体、T6 枚举与 `match`、T7 泛型核心。
 > 日期：2026-12-18
 > 实现：TypeScript 编写，零 npm 依赖，Node 24 原生运行 TS。
 
@@ -33,7 +33,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
   - 类型名匹配 `^[A-Z][A-Za-z0-9]*$`（`PascalCase`）
   - 违反时默认给 warning（`W1001` / `W1002`），`--deny-warnings` 时升级为 error
 - 禁止变量遮蔽：内层作用域不得声明与外层同名的变量
-- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void` 在**任何作用域**都不可重定义
+- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void` 在**任何作用域**都不可重定义；`Self` 保留给后续接口能力，不能作为用户类型名或类型参数名
 - 未来关键字：`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
 
 ## 3. 词法
@@ -128,7 +128,7 @@ switch null const import
 - 顶层变量按声明顺序生效，先声明后使用。
 - 函数体内只能引用该函数声明之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
 - `test` 块内只能引用该 `test` 块之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
-- `type` 类型别名、`struct` 结构体与 `enum` 枚举只能声明在顶层；类型声明在检查前统一收集，允许前向引用。
+- `type` 类型别名、`struct` 结构体、`enum` 枚举以及泛型声明只能声明在顶层；类型声明在检查前统一收集，允许前向引用。
 - 顶层块（`if` / `while` / `for` / `{}`）不是全局作用域：块内声明的变量在块外不可见。
 - 顶层不允许 `return`（`E3011`）。
 
@@ -144,14 +144,16 @@ statement = varDecl | typeAliasDecl | structDecl | enumDecl | fnDecl | ifStmt | 
 ```ebnf
 varDecl    = ("let" | "var") IDENT [ ":" type ] "=" expression ;
 typeAliasDecl = "type" IDENT "=" type ;
-structDecl = "struct" IDENT "{" { structField } "}" ;
+structDecl = "struct" IDENT [ typeParamList ] "{" { structField } "}" ;
 structField = IDENT ":" type ;
-enumDecl   = "enum" IDENT "{" { enumVariant } "}" ;
+enumDecl   = "enum" IDENT [ typeParamList ] "{" { enumVariant } "}" ;
 enumVariant = IDENT [ "(" type { "," type } ")" ] ;
-fnDecl     = "fn" IDENT "(" [ param { "," param } ] ")" "->" type block ;
+fnDecl     = "fn" IDENT [ typeParamList ] "(" [ param { "," param } ] ")" "->" type block ;
+typeParamList = "[" typeParam { "," typeParam } "]" ;
+typeParam  = IDENT ;
 param      = IDENT ":" type ;
 type       = "Int" | "Float" | "String" | "Bool" | "Void"
-           | "[" type "]" | IDENT ;
+           | "[" type "]" | IDENT [ "[" type { "," type } "]" ] ;
 ifStmt     = "if" expression block [ "else" ( ifStmt | block ) ] ;
 whileStmt  = "while" expression block ;
 forStmt    = "for" IDENT "in" expression block ;
@@ -169,6 +171,10 @@ testDecl   = "test" STRING block ;
 - `let` 声明不可变变量；`var` 声明可变变量。
 - 变量声明必须带初始值；类型标注可省略，由初始值推断。这是有意的实用性例外：`llms.txt` 约定局部变量默认省略标注，需要显式约束时才写。
 - 函数参数与返回类型必须显式书写；无返回值时写 `Void`。
+- 泛型函数、泛型结构体和泛型枚举的类型参数写在声明名后的 `[...]` 中，例如 `fn identity[T](x: T) -> T`。
+- 类型参数列表不能为空，不支持尾随逗号；首版不支持 `T: Interface` 约束，使用时报 `E2002` 并提示 1.2 支持。
+- 类型实参写在类型名后的 `[...]` 中，例如 `Box[Int]`、`Box[[Int]]`；类型实参列表不能为空，不支持尾随逗号。
+- 泛型类型别名暂不支持，`type Pair[T] = ...` 报 `E2002`；调用点显式类型实参 `identity[Int](1)` 也暂不支持。
 - 类型别名声明只能出现在顶层；块内使用报 `E2002`。
 - 结构体声明只能出现在顶层；块内使用报 `E2002`。
 - 枚举声明只能出现在顶层；块内使用报 `E2002`。
@@ -234,7 +240,8 @@ assert(len(scores) == 2)
 
 - 类型别名是透明别名，不是新的名义类型；`UserId` 与 `Int` 可以互相赋值。
 - 类型别名只能顶层声明，允许引用后文声明的别名。
-- 暂不支持泛型别名、泛型枚举和递归枚举；接口和泛型留待后续阶段。
+- 类型别名可以透明指向泛型类型的具体实例，例如 `type IntBox = Box[Int]`。
+- 暂不支持泛型类型别名、递归类型和接口约束；泛型核心见 4.5。
 - 类型别名在运行时完全擦除，不生成字节码。
 
 支持顶层结构体：
@@ -290,10 +297,50 @@ assert(area > 28.0)
 - 枚举匹配必须穷尽，或由 `_` 覆盖剩余分支；缺少分支报 `E3023`，重复分支、错误枚举、绑定或载荷数量不匹配报 `E3022`，未知分支报 `E3021`。
 - 通配分支之后的分支不可达，报 `W1003`。
 - 枚举不可变，暂不支持 `==` / `!=`；需要判断分支时使用 `match`。
-- 暂不支持泛型枚举和递归枚举；递归类型循环报 `E3018`。
+- 枚举支持泛型，泛型枚举见 4.5；暂不支持递归枚举，递归类型循环报 `E3018`。
 - `print(Shape.Empty)` 输出 `Shape.Empty`；`print(Shape.Circle(3.0))` 输出 `Shape.Circle(3.0)`，字符串载荷带双引号。
 
-### 4.5 完整示例
+支持顶层泛型声明：
+
+```do
+fn identity[T](x: T) -> T {
+    return x
+}
+
+struct Box[T] {
+    value: T
+}
+
+enum Option[T] {
+    Some(T)
+    None
+}
+
+let box: Box[[Int]] = Box { value: [1] }
+let some = Option.Some("ok")
+let none: Option[Int] = Option.None
+let text = match some {
+    Option.Some(value) => value
+    Option.None => "none"
+}
+
+assert(identity(1) == 1)
+assert(box.value[0] == 1)
+assert(text == "ok")
+```
+
+- 泛型函数、泛型结构体和泛型枚举只能顶层声明；类型参数使用 `PascalCase`，不能重复、遮蔽已有类型名或使用 `Self`。
+- 泛型类型是名义且不透明的：`Box[Int]` 与 `Box[String]` 不能互相赋值；类型别名可以透明指向具体泛型实例。
+- 泛型函数调用、泛型结构体字面量和泛型枚举构造由参数、字段、载荷及期望类型推断类型实参。
+- 无载荷泛型分支需要期望类型，例如 `let none: Option[Int] = Option.None`；无法推断时报 `E3032`。
+- 泛型函数体把类型参数当作抽象类型：不能对类型参数做算术、比较或相等运算（`E3008`），也不能在泛型函数体内把外层类型参数绑定成具体类型（`E3001`）。
+- 泛型函数在编译期按类型实参单态化；泛型结构体和泛型枚举在运行时擦除类型实参，类型别名在运行时规范化为目标类型名。
+- 泛型函数允许直接递归和互递归，但禁止无界多态递归；递归调用改变类型实参时报 `E3038`。
+- 泛型类型实参数量不匹配报 `E3031`；泛型声明非法报 `E3030`；`Void` 不能作为泛型类型实参，报 `E3010`。
+- 暂不支持接口、接口约束、接口值、动态分派、默认方法、泛型类型别名、调用点显式类型实参、泛型 `impl`、泛型方法和关联类型。
+- `Option` / `Result` 不是预置类型；用户可以自定义 `enum Option[T]`，但标准错误模型与 `?` 传播尚未实现。
+
+### 4.6 完整示例
 
 ```do
 fn fib(n: Int) -> Int {
@@ -346,6 +393,15 @@ test "fib 前几项" {
 - 枚举构造必须使用已知分支；未知分支报 `E3021`，无载荷分支构造使用括号或带载荷分支构造省略括号报 `E3022`。
 - 枚举是名义类型；不同枚举不能互相赋值，类型别名可以透明指向枚举。
 - 枚举暂不支持递归类型和 `==` / `!=`；递归类型循环报 `E3018`，相等比较报 `E3008`。
+- 泛型函数、泛型结构体和泛型枚举只能顶层声明；类型参数使用 `PascalCase`，不能重复、遮蔽已有类型名或使用 `Self`。
+- 类型参数列表和类型实参列表不能为空，也不支持尾随逗号；首版不支持 `T: Interface` 约束。
+- 泛型类型是名义且不透明的：`Box[Int]` 与 `Box[String]` 不能互相赋值；类型别名可以透明指向具体泛型实例。
+- 泛型类型实参数量不匹配报 `E3031`；类型实参无法推断报 `E3032`；推断冲突报 `E3001`；非法泛型声明报 `E3030`；`Void` 泛型实参报 `E3010`。
+- 泛型函数体把类型参数当作抽象类型：不能对类型参数做算术、比较或相等运算（`E3008`），也不能把外层类型参数绑定成具体类型（`E3001`）。
+- 泛型函数允许直接递归和互递归，但禁止无界多态递归；递归调用改变类型实参时报 `E3038`。
+- 泛型函数在编译期按类型实参单态化；泛型结构体和泛型枚举在运行时擦除类型实参；类型别名在运行时规范化为目标类型名。
+- 暂不支持接口、接口约束、接口值、动态分派、默认方法、泛型类型别名、调用点显式类型实参、泛型 `impl`、泛型方法和关联类型。
+- `Option` / `Result` 不是预置类型；用户可以自定义 `enum Option[T]`，但标准错误模型与 `?` 传播尚未实现。
 - `match` 只支持枚举值；非枚举待匹配值报 `E3008`，`Void` 待匹配值报 `E3010`。
 - `match` 分支结果类型必须一致；`Void` 分支只能全部为 `Void`，与其他类型混用报 `E3010`。
 - `match` 必须穷尽枚举分支或使用 `_`；缺少分支报 `E3023`，重复分支或错误枚举报 `E3022`，未知分支报 `E3021`。
@@ -377,6 +433,9 @@ test "fib 前几项" {
 
 - 不支持重载；函数名在自身函数体内可见，允许递归。
 - 调用参数个数与类型必须与声明一致（`E3005`）。
+- 泛型函数调用由实参和期望返回类型推断类型实参；首版不支持调用点显式类型实参 `identity[Int](1)`。
+- 泛型函数体中的类型参数不能用于算术、比较或相等运算；需要这些能力时等待 1.2 的接口约束。
+- 泛型函数允许直接递归和互递归；递归调用改变类型实参或形成多态递归时报 `E3038`。
 - 返回路径规则：
   - 非 `Void` 函数的所有控制流路径都必须以 `return` 结束（`E3006`）。
   - `if/else` 两个分支都保证返回才算；`while` 与 `for` 不保证返回。
@@ -550,10 +609,12 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3038` 多态递归 |
 | `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
+
+`E3033`（类型不满足接口约束）预留给 1.2「接口与约束」，当前版本尚未实现。
 
 ### 7.4 输出通道
 
@@ -591,7 +652,7 @@ dolang --version
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
 - `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
 - `dolang parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
-- AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`TypeAliasDecl`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`FieldExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
+- AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`TypeAliasDecl`、`TypeParam`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`FieldExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
 - `dolang parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
 - `dolang fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
 - `dolang fmt <file>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。
@@ -687,7 +748,8 @@ dolang --version
 - v0.6 已实现：动态列表、索引、`len` / `push` / `pop` / `range`、`for` / `break` / `continue`（见第 14 节）
 - 类型别名：`type Name = Type`，透明解析并支持前向引用
 - 结构体：`struct` 声明、字段访问、字段赋值、结构体字面量与引用语义
-- 枚举与 `match`：非泛型枚举、位置载荷、模式绑定、穷尽性检查与通配分支
+- 枚举与 `match`：枚举声明、位置载荷、模式绑定、穷尽性检查与通配分支
+- 泛型：泛型函数、泛型结构体、泛型枚举、类型实参推断、编译期单态化与多态递归限制
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -696,7 +758,10 @@ dolang --version
 - 字符串插值、切片语法和标准库字符串函数
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
 - `const`（`let` 即不可变，已预留为关键字）
-- 泛型、泛型枚举、递归枚举、接口、闭包与一等函数
+- 递归结构体、递归枚举、递归泛型类型、泛型类型别名、调用点显式类型实参
+- 接口、泛型约束、接口值、动态分派、默认方法、泛型 `impl`、泛型方法和关联类型
+- 预置 `Option` / `Result`、`Error` 与 `?` 错误传播
+- 闭包与一等函数
 - 模块与导入（`import` 已预留为关键字）、多文件、程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
 - 效果系统、并发、所有权
@@ -715,6 +780,7 @@ dolang --version
 - **M5** `test` 块 + 一致性测试
 - **M9-List（v0.6 已实现）** 动态列表、索引、`len` / `push` / `pop` / `range`
 - **M9-Loop（v0.6 已实现）** `for` / `break` / `continue`
+- **T7-Generics（已实现）** 泛型函数、泛型结构体、泛型枚举、类型推断与单态化
 
 ## 13. 变更记录
 
@@ -733,7 +799,8 @@ dolang --version
 - 2026-12-18：T3 字符串基础语义落地：`to_string`、`len(String)`、Unicode 码点索引与遍历；字符串索引越界复用 `E4006`，字符串索引赋值报 `E3008`。
 - 2026-12-18：T4 类型别名落地：新增顶层 `type Name = Type`、透明别名解析、前向引用和循环检测；新增 `E3017` / `E3018`，类型别名不生成运行时指令。
 - 2026-12-18：T5 结构体基础能力落地：新增顶层 `struct`、结构体字面量、字段访问与字段赋值；结构体采用引用语义，新增 `E3019` / `E3020`，暂不支持递归结构体和结构体相等比较。
-- 2026-12-18：T6 枚举与 `match` 落地：新增顶层非泛型 `enum`、位置载荷构造、`match` 表达式、模式绑定、穷尽性与通配分支检查；新增 `E3021` / `E3022` / `E3023`，暂不支持泛型枚举、递归枚举和枚举相等比较。
+- 2026-12-18：T6 枚举与 `match` 落地：新增顶层非泛型 `enum`、位置载荷构造、`match` 表达式、模式绑定、穷尽性与通配分支检查；新增 `E3021` / `E3022` / `E3023`，T6 落地时暂不支持泛型枚举、递归枚举和枚举相等比较；泛型枚举后续由 T7 支持。
+- 2026-12-18：T7 泛型核心落地：新增泛型函数、泛型结构体、泛型枚举、类型参数与类型实参、类型实参推断、期望类型传播、编译期单态化与多态递归诊断；新增 `E3030` / `E3031` / `E3032` / `E3038`，暂不支持接口约束、泛型类型别名、调用点显式类型实参和递归类型。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -751,7 +818,7 @@ dolang --version
 非目标：
 
 - 不同时引入 Go 的固定数组和切片两套概念；先只做动态列表。
-- 暂不支持映射、泛型和 `Option` / `Result`；枚举与 `match` 见第 15 节，字符串基础语义见 5.5。
+- M9 阶段暂不支持映射和预置 `Option` / `Result`；泛型与枚举已分别由 T7 / T6 落地（见第 15、16 节），字符串基础语义见 5.5。
 - 暂不支持列表 `==` / `!=`、切片语法和列表推导式。
 
 已确认的语义决策：
@@ -866,25 +933,25 @@ for index in range(len(numbers)) {
 
 ### 14.7 实现设计
 
-- **类型系统**：内部 `Type` 从字符串联合扩展为结构化类型 `PrimitiveType | TypeApp | ErrorType`；`TypeApp` 为 `{ name: string, args: Type[] }`，`[T]` 内部表示为 `TypeApp("List", [T])`，用于统一表示嵌套列表和未来用户泛型类型。AST 的 `type` 字段和诊断中的类型文本仍序列化为 `"[Int]"` 形式。
+- **类型系统**：内部 `Type` 从字符串联合扩展为结构化类型 `PrimitiveType | TypeApp | TypeVariable | ErrorType`；`TypeApp` 为 `{ name: string, args: Type[] }`，`[T]` 内部表示为 `TypeApp("List", [T])`，`Box[T]`、`Option[T]` 等用户泛型复用同一表示；`TypeVariable` 表示泛型声明中的类型参数。AST 的 `type` 字段和诊断中的类型文本仍序列化为 `"[Int]"` 形式。
 - **AST**：已新增 `ListLiteral`、`IndexExpr`、`IndexAssignStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`。`typeAnnotation` / `returnType` 使用结构化 `TypeNode`；AST JSON 输出仍保持字符串形式以兼容。
 - **解析器**：已支持 `[` / `]` 括号深度（内部换行忽略）、列表字面量、索引表达式、索引赋值；索引赋值通过向前看 `IDENT "[" expression "]" "="` 区分普通表达式。已支持 `for` / `in` / `break` / `continue`。
-- **类型检查器**：已使用期望类型传播处理空列表；对 `len` / `push` / `pop` 做内建多态检查，而不是引入用户泛型。已实现 `for` 循环变量作用域、`break` / `continue` 位置检查与不可达代码扩展。
+- **类型检查器**：已使用期望类型传播处理空列表；M9 阶段对 `len` / `push` / `pop` 做内建多态检查；T7 已引入用户泛型函数、泛型结构体和泛型枚举。已实现 `for` 循环变量作用域、`break` / `continue` 位置检查与不可达代码扩展。
 - **编译器与 VM**：运行时已增加 `RuntimeList`（包含元素数组的引用对象）；新增 `MAKE_LIST`、`ITER_SNAPSHOT`、`LOAD_INDEX`、`STORE_INDEX` 指令，`len` / `push` / `pop` / `range` / `to_string` 通过 `CALL_BUILTIN` 调用；VM 已负责 `E4006` / `E4007` 检查和列表 `print` 格式化。已实现列表与字符串遍历、`break` / `continue` 跳转。
 - **格式化器与测试**：已增加列表字面量、索引、索引赋值、`for`、`break`、`continue` 的格式规则，并补齐词法、解析、类型检查、编译器、VM、格式化器与一致性测试。
 
-### 14.8 未来泛型与自定义类型扩展路径
+### 14.8 泛型与自定义类型扩展路径
 
-- `[T]` 是内置类型构造器 `TypeApp("List", [T])` 的语法糖；未来 `Box[T]`、`Option[T]`、`Result[T, E]` 使用同一套 `TypeApp` 表示，不需要为列表保留特殊类型分支。
+- `[T]` 是内置类型构造器 `TypeApp("List", [T])` 的语法糖；`Box[T]`、`Option[T]`、`Result[T, E]` 使用同一套 `TypeApp` 表示，不需要为列表保留特殊类型分支。
 - 运行时使用类型擦除：`RuntimeList` 只保存 `RuntimeValue[]`，`RuntimeStruct` 只保存类型名和字段值，`RuntimeEnum` 只保存规范枚举名、分支名和载荷；检查器负责静态类型安全。
-- 扩展顺序建议：
+- 当前进度：
   1. `struct` / 记录类型与字段访问，例如 `Point`、`[Point]`（T5 已实现）。
-  2. `enum` / ADT 与 `match`（T6 已实现非泛型版本）；泛型 `Option[T]`、`[Option[Int]]` 留待泛型能力落地。
-  3. 用户自定义泛型，例如 `struct Box[T]`、`fn first[T](xs: [T]) -> T`。
-  4. 约束/接口，或一等函数/闭包；泛型排序等算法需要比较能力，不能只靠 `T` 本身。
+  2. `enum` / ADT 与 `match`（T6 已实现）。
+  3. 用户自定义泛型，例如 `struct Box[T]`、`fn first[T](xs: [T]) -> T`（T7 泛型核心已实现）。
+  4. 接口与约束，例如 `T: Comparable`（1.2 待实现）；泛型排序等算法需要比较能力，不能只靠 `T` 本身。
   5. `Map[K, V]`；需要先定义 key 的相等与 hash 规则。
 - AST 的类型标注已升级为结构化 `TypeNode`，后续用户自定义泛型继续复用该表示。
-- 若未来增加原生编译后端，可在编译器阶段做单态化；M9 的 VM 阶段保持类型擦除，避免过早引入运行时类型字典。
+- 泛型函数已在编译器阶段按类型实参单态化；泛型结构体和泛型枚举在运行时擦除类型实参，避免过早引入运行时类型字典。
 
 ### 14.9 实现状态
 
@@ -905,14 +972,15 @@ for index in range(len(numbers)) {
 
 非目标：
 
-- 暂不支持泛型枚举、递归枚举和接口约束。
+- 本节只描述 T6 的非泛型枚举基础；泛型枚举见第 16 节。
+- 暂不支持递归枚举和接口约束。
 - 暂不支持枚举的 `==` / `!=`、结构化解构、嵌套模式或守卫条件。
 - 暂不支持把枚举构造器作为一等函数值。
 
 ### 15.2 语法
 
 ```ebnf
-enumDecl    = "enum" IDENT "{" { enumVariant } "}" ;
+enumDecl    = "enum" IDENT [ typeParamList ] "{" { enumVariant } "}" ;
 enumVariant = IDENT [ "(" type { "," type } ")" ] ;
 matchExpr   = "match" expression "{" { matchBranch } "}" ;
 matchBranch = pattern "=>" expression ;
@@ -951,7 +1019,7 @@ let area = match shape {
 - 通配分支 `_` 覆盖剩余分支；通配分支之后的分支不可达，报 `W1003`。
 - 模式绑定重复、遮蔽外层变量或与函数名冲突报 `E3003`；使用保留名报 `E3013`。
 - 枚举不可变，不支持 `==` / `!=`；需要判断分支时使用 `match`。
-- 递归枚举报 `E3018`；泛型枚举留待后续阶段。
+- 递归枚举报 `E3018`；泛型枚举见第 16 节。
 
 ### 15.4 运行时与实现
 
@@ -965,4 +1033,111 @@ let area = match shape {
 ### 15.5 实现状态
 
 - **T6（已实现）**：非泛型枚举声明、位置载荷构造、类型别名透明解析、`match` 表达式、模式绑定、穷尽性检查、通配分支、运行时表示、字节码、打印格式、格式化器、AST 输出与专项测试。
-- **后续**：泛型枚举、递归枚举、接口约束、枚举相等语义与更丰富的模式匹配。
+- **后续**：递归枚举、接口约束、枚举相等语义与更丰富的模式匹配。
+
+## 16. T7 泛型核心（v0.6 增量）
+
+> 本节记录已实现的泛型核心。接口、约束与受约束方法调用属于 1.2 后续任务；本节示例使用 `text` / `ebnf` 代码块，避免被一致性测试重复执行。
+
+### 16.1 目标与边界
+
+已实现：
+
+- 泛型函数、泛型结构体和泛型枚举。
+- 类型参数、类型实参与类型实参推断。
+- 期望类型向列表、结构体、枚举和 `match` 传播。
+- 泛型结构体构造、字段访问与赋值。
+- 泛型枚举构造、模式匹配、载荷替换与穷尽性检查。
+- 类型别名透明指向具体泛型实例。
+- 泛型函数编译期单态化与泛型数据运行时类型擦除。
+- 泛型递归、互递归和多态递归诊断。
+
+暂不实现：
+
+- 接口、接口约束、接口值、动态分派、默认方法和多接口约束。
+- 泛型类型别名、泛型 `impl`、泛型方法和关联类型。
+- 调用点显式类型实参，例如 `identity[Int](1)`。
+- 递归结构体、递归枚举和递归泛型类型。
+- 预置 `Option` / `Result`、`Error` 与 `?` 错误传播。
+
+### 16.2 语法
+
+```ebnf
+typeParamList = "[" IDENT { "," IDENT } "]" ;
+type          = "Int" | "Float" | "String" | "Bool" | "Void"
+              | "[" type "]" | IDENT [ "[" type { "," type } "]" ] ;
+
+fnDecl        = "fn" IDENT [ typeParamList ] "(" [ param { "," param } ] ")" "->" type block ;
+structDecl    = "struct" IDENT [ typeParamList ] "{" { structField } "}" ;
+enumDecl      = "enum" IDENT [ typeParamList ] "{" { enumVariant } "}" ;
+```
+
+```text
+fn identity[T](x: T) -> T {
+    return x
+}
+
+struct Box[T] {
+    value: T
+}
+
+enum Option[T] {
+    Some(T)
+    None
+}
+
+let box: Box[[Int]] = Box { value: [1] }
+let some = Option.Some("ok")
+let none: Option[Int] = Option.None
+```
+
+- 泛型声明只能顶层声明；类型参数写在声明名后的 `[...]` 中。
+- 类型参数使用 `PascalCase`，同一个声明内不能重复，不能遮蔽已有类型名，也不能使用保留类型名 `Self`。
+- 类型参数列表和类型实参列表不能为空，也不支持尾随逗号。
+- 首版不支持 `T: Interface` 约束；使用时报 `E2002`，并提示 1.2 支持。
+- 类型实参写在类型名后的 `[...]` 中，例如 `Box[Int]`、`Box[[Int]]`。
+- 类型别名可以指向具体泛型实例，例如 `type IntBox = Box[Int]`；泛型类型别名 `type Pair[T] = ...` 暂不支持。
+- 调用点显式类型实参 `identity[Int](1)` 暂不支持；类型实参由实参、字段、载荷或期望类型推断。
+
+### 16.3 类型检查规则
+
+- 类型参数在声明内部可见，可出现在参数类型、返回类型、字段类型、枚举载荷、局部变量类型和嵌套类型中。
+- 类型实参数量必须与声明一致；数量不匹配报 `E3031`。
+- 泛型类型是名义且不透明的：`Box[Int]` 与 `Box[String]` 不能互相赋值。
+- 类型别名保持透明：`type IntBox = Box[Int]` 时，`IntBox` 与 `Box[Int]` 可以互相赋值。
+- 泛型类型在类型位置不能省略类型实参；`Box` 作为类型名使用报 `E3031`。
+- 泛型调用、泛型结构体字面量和泛型枚举构造通过类型等式推断类型实参；冲突报 `E3001`，无法唯一确定报 `E3032`。
+- `Option.None` 没有载荷，必须由期望类型推断类型参数；没有期望类型时报 `E3032`。
+- 泛型函数体把类型参数当作抽象类型：不能对类型参数做算术、比较或相等运算（`E3008`），也不能在泛型函数体内把外层类型参数绑定成具体类型（`E3001`）。
+- 泛型函数允许直接递归和互递归；递归调用改变类型实参或形成多态递归时报 `E3038`。
+- 泛型枚举的 `match` 按待匹配值的静态类型替换分支载荷类型；穷尽性按分支集合检查，与类型实参无关。
+- 类型别名可以用于泛型枚举构造和模式匹配，并保留类型实参，例如 `IntOption.Some(n)`。
+- 递归结构体、递归枚举和递归泛型类型继续报 `E3018`。
+- `Void` 不能作为泛型类型实参，报 `E3010`。
+- 泛型声明非法（重复类型参数、遮蔽已有类型名、使用 `Self`）报 `E3030`。
+
+### 16.4 编译与运行时
+
+- 泛型函数在编译期按具体类型实参单态化；不同实参组合生成不同函数块。
+- 没有调用点的泛型函数不生成运行时函数块。
+- 泛型函数递归和互递归复用相同特化的函数块。
+- 泛型结构体和泛型枚举在运行时擦除类型实参：`Box[Int]` 与 `Box[String]` 都使用 `RuntimeStruct`，`Option[Int]` 与 `Option[String]` 都使用 `RuntimeEnum`。
+- 运行时保存名义基础类型名、分支名和载荷；静态检查器负责阻止不同实例混用。
+- 类型别名在运行时规范化为目标类型名；`print` 使用基础类型名输出，例如 `Box { value: 1 }`、`Option.Some(1)`，不输出类型实参。
+- 首版没有运行时类型参数、接口虚表、类型字典或 `Any`。
+
+### 16.5 错误码
+
+| 错误码 | 含义 | 典型场景 |
+| --- | --- | --- |
+| `E3030` | 泛型声明非法 | 重复类型参数、遮蔽已有类型名、使用 `Self` |
+| `E3031` | 泛型类型实参数量不匹配 | `Box[Int, String]`、泛型类型省略实参 |
+| `E3032` | 无法推断泛型类型实参 | `Option.None` 无期望类型、缺少类型标注 |
+| `E3038` | 不支持多态递归 | 递归泛型调用改变类型实参 |
+
+`E3033`（类型不满足接口约束）预留给 1.2，当前版本尚未实现。
+
+### 16.6 实现状态
+
+- **T7-Generics（已实现）**：泛型函数、泛型结构体、泛型枚举、类型参数与类型实参、类型推断、期望类型传播、泛型枚举模式匹配、编译期单态化、多态递归诊断、格式化器、AST 输出与专项测试。
+- **后续**：1.2 接口与约束、1.3 错误模型与 `Option` / `Result`、1.4 集合、1.5 模块与包。

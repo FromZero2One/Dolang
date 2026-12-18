@@ -142,6 +142,33 @@ print(area)
 
 枚举只能顶层声明，分支使用 `PascalCase` 和位置载荷。`match` 是表达式，所有分支结果类型必须一致；枚举匹配必须穷尽，或使用 `_` 覆盖剩余分支。枚举不支持 `==` / `!=`，需要判断分支时使用 `match`。
 
+### 泛型
+
+```do
+fn identity[T](x: T) -> T {
+    return x
+}
+
+struct Box[T] {
+    value: T
+}
+
+enum Option[T] {
+    Some(T)
+    None
+}
+
+let box: Box[[Int]] = Box { value: [1] }
+let some = Option.Some("ok")
+let none: Option[Int] = Option.None
+
+print(identity(1))
+print(box)
+print(some)
+```
+
+泛型函数、泛型结构体和泛型枚举只能顶层声明，类型实参由调用或构造上下文推断。首版不支持 `T: Interface` 约束、泛型类型别名和调用点显式类型实参。
+
 ### 函数
 
 ```do
@@ -280,14 +307,16 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持非泛型声明、位置载荷构造、`match` 模式绑定与穷尽性检查。
+当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断。
 
 当前不包含：
 
 - 固定长度数组与切片
 - 映射
-- 泛型枚举与递归枚举
-- 泛型
+- 递归结构体、递归枚举和递归泛型类型
+- 泛型类型别名与调用点显式类型实参
+- 接口、泛型约束、接口值和动态分派
+- 预置/标准库 `Option` / `Result` 与 `?` 错误传播
 - 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
 - 字符串插值、切片语法和标准库字符串函数
