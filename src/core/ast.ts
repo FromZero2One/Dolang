@@ -1,4 +1,5 @@
 import type { Span } from "./span.ts"
+import type { TypeNode } from "./types.ts"
 
 export type BinaryOperator =
   | "+"
@@ -30,7 +31,7 @@ export interface VarDecl {
   type?: string
   mutable: boolean
   name: Ident
-  typeAnnotation?: string
+  typeAnnotation?: TypeNode
   initializer: Expression
 }
 
@@ -40,7 +41,7 @@ export interface FnDecl {
   type?: string
   name: Ident
   params: Param[]
-  returnType: string
+  returnType: TypeNode
   body: Block
 }
 
@@ -49,7 +50,7 @@ export interface Param {
   span: Span
   type?: string
   name: Ident
-  typeAnnotation: string
+  typeAnnotation: TypeNode
 }
 
 export interface IfStmt {

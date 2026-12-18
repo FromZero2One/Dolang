@@ -70,7 +70,10 @@ test "fib 前几项" {
   const fn = result.program.statements[0] as FnDecl
   assert.equal(fn.name.name, "fib")
   assert.equal(fn.params.length, 1)
-  assert.equal(fn.returnType, "Int")
+  assert.equal(fn.returnType.kind, "PrimitiveType")
+  if (fn.returnType.kind === "PrimitiveType") {
+    assert.equal(fn.returnType.name, "Int")
+  }
   assert.deepEqual(
     fn.body.statements.map((statement) => statement.kind),
     ["IfStmt", "ReturnStmt"]
@@ -98,7 +101,10 @@ test("变量声明与类型标注", () => {
   assert.equal((x.initializer as IntLiteral).value, 1n)
 
   assert.equal(y.mutable, true)
-  assert.equal(y.typeAnnotation, "Int")
+  assert.equal(y.typeAnnotation?.kind, "PrimitiveType")
+  if (y.typeAnnotation?.kind === "PrimitiveType") {
+    assert.equal(y.typeAnnotation.name, "Int")
+  }
   assert.equal((y.initializer as IntLiteral).value, 2n)
 })
 
@@ -111,13 +117,22 @@ test("函数声明、参数与返回类型", () => {
   assert.equal(result.diagnostics.length, 0)
   assert.equal(fn.name.name, "add")
   assert.deepEqual(
-    fn.params.map((param) => [param.name.name, param.typeAnnotation]),
+    fn.params.map((param) => [
+      param.name.name,
+      param.typeAnnotation.kind,
+      param.typeAnnotation.kind === "PrimitiveType"
+        ? param.typeAnnotation.name
+        : ""
+    ]),
     [
-      ["a", "Int"],
-      ["b", "Int"]
+      ["a", "PrimitiveType", "Int"],
+      ["b", "PrimitiveType", "Int"]
     ]
   )
-  assert.equal(fn.returnType, "Int")
+  assert.equal(fn.returnType.kind, "PrimitiveType")
+  if (fn.returnType.kind === "PrimitiveType") {
+    assert.equal(fn.returnType.name, "Int")
+  }
 
   const returnStmt = fn.body.statements[0] as ReturnStmt
   assert.equal(returnStmt.kind, "ReturnStmt")
@@ -421,6 +436,18 @@ test("AST JSON 输出 bigint 字符串与 span", () => {
   assert.equal("type" in json.ast, false)
 })
 
+test("AST JSON 保持类型标注字符串兼容", () => {
+  const result = parseSource(
+    "let xs: [Int] = [1]\n" +
+      "fn f(a: Int) -> String { return \"\" }"
+  )
+  const json = JSON.parse(serializeAstJson(result.program))
+
+  assert.equal(json.ast.statements[0].typeAnnotation, "[Int]")
+  assert.equal(json.ast.statements[1].returnType, "String")
+  assert.equal(json.ast.statements[1].params[0].typeAnnotation, "Int")
+})
+
 test("组合节点 span 包含中间 trivia", () => {
   const result = parseSource("let x = (1 + 2)")
   const declaration = result.program.statements[0] as VarDecl
@@ -439,10 +466,25 @@ test("解析列表类型、列表字面量、索引与索引赋值", () => {
   assert.equal(result.diagnostics.length, 0)
   const [xs, nested, assign, first] =
     result.program.statements as VarDecl[]
-  assert.equal(xs.typeAnnotation, "[Int]")
+  assert.equal(xs.typeAnnotation?.kind, "ListType")
+  if (xs.typeAnnotation?.kind === "ListType") {
+    assert.equal(xs.typeAnnotation.element.kind, "PrimitiveType")
+    if (xs.typeAnnotation.element.kind === "PrimitiveType") {
+      assert.equal(xs.typeAnnotation.element.name, "Int")
+    }
+  }
   assert.equal(xs.initializer.kind, "ListLiteral")
   assert.equal((xs.initializer as ListLiteral).elements.length, 2)
-  assert.equal(nested.typeAnnotation, "[[Int]]")
+  assert.equal(nested.typeAnnotation?.kind, "ListType")
+  if (nested.typeAnnotation?.kind === "ListType") {
+    assert.equal(nested.typeAnnotation.element.kind, "ListType")
+    if (nested.typeAnnotation.element.kind === "ListType") {
+      assert.equal(
+        nested.typeAnnotation.element.element.kind,
+        "PrimitiveType"
+      )
+    }
+  }
   assert.equal(
     (nested.initializer as ListLiteral).elements[0].kind,
     "ListLiteral"
@@ -488,4 +530,20 @@ test("AST 输出包含列表与索引节点", () => {
   assert.equal(json.ast.statements[0].initializer.kind, "ListLiteral")
   assert.equal(json.ast.statements[1].kind, "IndexAssignStmt")
   assert.equal(json.ast.statements[1].index.kind, "IntLiteral")
+})
+
+test("类型节点保留 span 并区分未知类型", () => {
+  const result = parseSource(
+    "let xs: [Int] = [1]\n" +
+      "let bad: Foo = 1"
+  )
+  const [xs, bad] = result.program.statements as VarDecl[]
+
+  assert.equal(result.diagnostics[0].code, "E2001")
+  assert.equal(xs.typeAnnotation?.kind, "ListType")
+  assert.equal(xs.typeAnnotation?.span.length, 5)
+  assert.equal(bad.typeAnnotation?.kind, "NamedType")
+  if (bad.typeAnnotation?.kind === "NamedType") {
+    assert.equal(bad.typeAnnotation.name, "Foo")
+  }
 })

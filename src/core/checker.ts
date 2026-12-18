@@ -35,7 +35,7 @@ import {
   isNumericType,
   isPrimitiveType,
   listType,
-  parseTypeText,
+  typeNodeToType,
   typesEqual
 } from "./types.ts"
 import type { Type } from "./types.ts"
@@ -228,11 +228,11 @@ class Checker {
         name,
         params: statement.params.map((param) =>
           this.#signatureParamType(
-            this.#typeFromName(param.typeAnnotation)
+            typeNodeToType(param.typeAnnotation)
           )
         ),
         returnType: this.#sanitizeType(
-          this.#typeFromName(statement.returnType),
+          typeNodeToType(statement.returnType),
           true
         ),
         span: statement.name.span
@@ -372,7 +372,7 @@ class Checker {
     const declaredRaw =
       decl.typeAnnotation === undefined
         ? undefined
-        : this.#typeFromName(decl.typeAnnotation)
+        : typeNodeToType(decl.typeAnnotation)
     let invalidVoidType = false
 
     if (declaredRaw === "Void") {
@@ -478,7 +478,7 @@ class Checker {
       this.#checkName(name, fn.name.span)
     }
 
-    const rawReturnType = this.#typeFromName(fn.returnType)
+    const rawReturnType = typeNodeToType(fn.returnType)
     let returnType = this.#sanitizeType(rawReturnType, true)
 
     const invalidVoidReturn =
@@ -499,7 +499,7 @@ class Checker {
       name,
       params: fn.params.map((param) =>
         this.#signatureParamType(
-          this.#typeFromName(param.typeAnnotation)
+          typeNodeToType(param.typeAnnotation)
         )
       ),
       returnType,
@@ -590,7 +590,7 @@ class Checker {
       )
     }
 
-    let paramType = this.#typeFromName(param.typeAnnotation)
+    let paramType = typeNodeToType(param.typeAnnotation)
     if (paramType === "Void") {
       this.#report(
         "E3010",
@@ -1876,10 +1876,6 @@ class Checker {
         "使用小写字母、数字和单个下划线分隔"
       )
     }
-  }
-
-  #typeFromName(name: string): Type {
-    return parseTypeText(name) ?? ERROR_TYPE
   }
 
   #sanitizeType(type: Type, allowVoid: boolean): Type {

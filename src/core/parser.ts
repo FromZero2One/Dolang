@@ -5,6 +5,8 @@ import { countCodePoints } from "./span.ts"
 import type { Span } from "./span.ts"
 import { tokenHasLineBreakBefore } from "./token.ts"
 import type { Token, TokenKind } from "./token.ts"
+import { isPrimitiveType } from "./types.ts"
+import type { TypeNode } from "./types.ts"
 import type {
   AssignStmt,
   BinaryExpr,
@@ -40,8 +42,6 @@ export interface ParseResult {
   program: Program
   diagnostics: Diagnostic[]
 }
-
-const BUILTIN_TYPES = new Set(["Int", "Float", "String", "Bool", "Void"])
 
 class Parser {
   readonly diagnostics: Diagnostic[] = []
@@ -190,7 +190,7 @@ class Parser {
     const start = this.#advance()
     const mutable = start.kind === "Var"
     const name = this.#parseIdentifier("变量名")
-    let typeAnnotation: string | undefined
+    let typeAnnotation: TypeNode | undefined
 
     if (this.#match("Colon")) {
       typeAnnotation = this.#parseTypeName()
@@ -953,21 +953,29 @@ class Parser {
     }
   }
 
-  #parseTypeName(): string {
+  #parseTypeName(): TypeNode {
     const token = this.#peek()
 
     if (token.kind === "LBracket") {
-      this.#advance()
+      const open = this.#advance()
       this.#bracketDepth += 1
       const elementType = this.#parseTypeName()
       this.#expectRBracket(true, "列表类型缺少 ]")
-      return `[${elementType}]`
+      return {
+        kind: "ListType",
+        span: this.#spanFrom(open, this.#previous ?? open),
+        element: elementType
+      }
     }
 
     if (token.kind === "Identifier") {
       this.#advance()
-      if (BUILTIN_TYPES.has(token.lexeme)) {
-        return token.lexeme
+      if (isPrimitiveType(token.lexeme)) {
+        return {
+          kind: "PrimitiveType",
+          span: token.span,
+          name: token.lexeme
+        }
       }
 
       this.#report(
@@ -976,13 +984,23 @@ class Parser {
         token.span,
         "MVP 支持 Int、Float、String、Bool、Void 与 [T] 列表"
       )
-      return token.lexeme
+      return {
+        kind: "NamedType",
+        span: token.span,
+        name: token.lexeme,
+        args: []
+      }
     }
 
     if (token.kind === "FutureKeyword") {
       this.#reportFutureKeyword(token)
       this.#advance()
-      return token.lexeme
+      return {
+        kind: "NamedType",
+        span: token.span,
+        name: token.lexeme,
+        args: []
+      }
     }
 
     this.#report(
@@ -991,7 +1009,10 @@ class Parser {
       token.span,
       "可用类型：Int、Float、String、Bool、Void 与 [T] 列表"
     )
-    return ""
+    return {
+      kind: "ErrorType",
+      span: token.span
+    }
   }
 
   #consumeStatementSeparator(): void {

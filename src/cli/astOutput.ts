@@ -1,4 +1,5 @@
 import type { AstNode, Program } from "../core/ast.ts"
+import { formatTypeNode, isTypeNode } from "../core/types.ts"
 
 function childrenOf(node: AstNode): AstNode[] {
   switch (node.kind) {
@@ -73,7 +74,14 @@ export function formatAstText(
   return `${lines.join("\n")}\n`
 }
 
-function toJsonValue(value: unknown): unknown {
+function toJsonValue(value: unknown, key?: string): unknown {
+  if (
+    (key === "typeAnnotation" || key === "returnType") &&
+    isTypeNode(value)
+  ) {
+    return formatTypeNode(value)
+  }
+
   if (typeof value === "bigint") {
     return value.toString()
   }
@@ -84,9 +92,9 @@ function toJsonValue(value: unknown): unknown {
 
   if (value !== null && typeof value === "object") {
     const result: Record<string, unknown> = {}
-    for (const [key, child] of Object.entries(value)) {
+    for (const [childKey, child] of Object.entries(value)) {
       if (child !== undefined) {
-        result[key] = toJsonValue(child)
+        result[childKey] = toJsonValue(child, childKey)
       }
     }
     return result

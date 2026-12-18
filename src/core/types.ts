@@ -1,3 +1,5 @@
+import type { Span } from "./span.ts"
+
 export type PrimitiveType = "Int" | "Float" | "String" | "Bool" | "Void"
 
 export type ErrorType = "Error"
@@ -8,6 +10,36 @@ export interface TypeApp {
 }
 
 export type Type = PrimitiveType | TypeApp | ErrorType
+
+export interface PrimitiveTypeNode {
+  kind: "PrimitiveType"
+  span: Span
+  name: PrimitiveType
+}
+
+export interface ListTypeNode {
+  kind: "ListType"
+  span: Span
+  element: TypeNode
+}
+
+export interface NamedTypeNode {
+  kind: "NamedType"
+  span: Span
+  name: string
+  args: TypeNode[]
+}
+
+export interface ErrorTypeNode {
+  kind: "ErrorType"
+  span: Span
+}
+
+export type TypeNode =
+  | PrimitiveTypeNode
+  | ListTypeNode
+  | NamedTypeNode
+  | ErrorTypeNode
 
 export const ERROR_TYPE: ErrorType = "Error"
 
@@ -76,39 +108,48 @@ export function formatType(type: Type): string {
   return `${type.name}[${type.args.map(formatType).join(", ")}]`
 }
 
-export function parseTypeText(text: string): Type | undefined {
-  let index = 0
+export function typeNodeToType(node: TypeNode): Type {
+  switch (node.kind) {
+    case "PrimitiveType":
+      return node.name
+    case "ListType":
+      return listType(typeNodeToType(node.element))
+    case "NamedType":
+    case "ErrorType":
+      return ERROR_TYPE
+  }
+}
 
-  function parseOne(): Type | undefined {
-    if (text[index] === "[") {
-      index += 1
-      const elementType = parseOne()
-      if (elementType === undefined || text[index] !== "]") {
-        return undefined
+export function formatTypeNode(node: TypeNode): string {
+  switch (node.kind) {
+    case "PrimitiveType":
+      return node.name
+    case "ListType":
+      return `[${formatTypeNode(node.element)}]`
+    case "NamedType":
+      if (node.args.length === 0) {
+        return node.name
       }
-      index += 1
-      return listType(elementType)
-    }
+      return `${node.name}[${node.args
+        .map(formatTypeNode)
+        .join(", ")}]`
+    case "ErrorType":
+      return ""
+  }
+}
 
-    const start = index
-    while (index < text.length && /[A-Za-z0-9_]/.test(text[index])) {
-      index += 1
-    }
-
-    if (start === index) {
-      return undefined
-    }
-
-    const name = text.slice(start, index)
-    return isPrimitiveType(name) ? name : undefined
+export function isTypeNode(value: unknown): value is TypeNode {
+  if (value === null || typeof value !== "object") {
+    return false
   }
 
-  const type = parseOne()
-  if (type === undefined || index !== text.length) {
-    return undefined
-  }
-
-  return type
+  const kind = (value as { kind?: unknown }).kind
+  return (
+    kind === "PrimitiveType" ||
+    kind === "ListType" ||
+    kind === "NamedType" ||
+    kind === "ErrorType"
+  )
 }
 
 export function containsVoidType(type: Type): boolean {
