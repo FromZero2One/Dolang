@@ -10,6 +10,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - 变量、函数、`if` / `else`、`while`
 - 动态列表 `[T]`：列表字面量、嵌套列表、索引读写、引用语义
 - 列表内置函数：`len`、`push`、`pop`、`range`
+- 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
 - 结构化诊断、JSON 输出和 `--deny-warnings`
@@ -254,7 +255,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`。
+当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`。
 
 当前不包含：
 
@@ -263,7 +264,7 @@ npm test
 - 泛型与用户自定义类型
 - 列表 `==` / `!=`
 - 列表推导式
-- 字符串索引与字符串插值
+- 字符串插值、切片语法和标准库字符串函数
 - 模块、多文件、文件/网络/环境变量访问
 - JIT 与原生编译后端
 

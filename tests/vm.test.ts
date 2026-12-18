@@ -611,6 +611,45 @@ test("print 递归格式化嵌套列表与字符串", () => {
   assert.equal(result.stdout, "[[\"a\\n\", \"b\\\"c\"], []]\n")
 })
 
+test("to_string 按 print 标量规则格式化", () => {
+  const result = runSource(
+    "print(to_string(42))\n" +
+      "print(to_string(-0.0))\n" +
+      "print(to_string(true))\n" +
+      "print(to_string(\"do\"))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "42\n-0.0\ntrue\ndo\n")
+})
+
+test("字符串长度和索引按 Unicode 码点计算", () => {
+  const result = runSource(
+    "let text = \"a🙂b\"\n" +
+      "print(len(text))\n" +
+      "print(text[0])\n" +
+      "print(text[1])\n" +
+      "print(text[2])"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "3\na\n🙂\nb\n")
+})
+
+test("for 按 Unicode 码点遍历字符串", () => {
+  const result = runSource(
+    "var result = \"\"\n" +
+      "for ch in \"a🙂b\" {\n" +
+      "    assert(len(ch) == 1)\n" +
+      "    result = result + ch\n" +
+      "}\n" +
+      "print(result)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "a🙂b\n")
+})
+
 test("列表索引越界与空列表 pop 报运行时错误", () => {
   const outOfRange = runSource(
     "let xs = [1]\nprint(xs[1])"
@@ -638,6 +677,19 @@ test("列表索引越界与空列表 pop 报运行时错误", () => {
     nested.diagnostics[0].stack?.map((frame) => frame.function),
     ["first", "<main>"]
   )
+})
+
+test("字符串索引越界报运行时错误", () => {
+  const outOfRange = runSource(
+    "let text = \"a🙂\"\nprint(text[2])"
+  )
+  assert.equal(outOfRange.diagnostics[0]?.code, "E4006")
+  assert.equal(outOfRange.stdout, "")
+
+  const negative = runSource(
+    "let text = \"a🙂\"\nprint(text[-1])"
+  )
+  assert.equal(negative.diagnostics[0]?.code, "E4006")
 })
 
 test("for 遍历列表并支持 break 与 continue", () => {

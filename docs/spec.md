@@ -33,7 +33,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
   - 类型名匹配 `^[A-Z][A-Za-z0-9]*$`（`PascalCase`）
   - 违反时默认给 warning（`W1001` / `W1002`），`--deny-warnings` 时升级为 error
 - 禁止变量遮蔽：内层作用域不得声明与外层同名的变量
-- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void` 在**任何作用域**都不可重定义
+- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void` 在**任何作用域**都不可重定义
 - 未来关键字：`match`、`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
 
 ## 3. 词法
@@ -77,7 +77,7 @@ fn let var if else while for in break continue return true false and or not test
 match switch null const import
 ```
 
-`assert`、`len`、`push`、`pop`、`range` 是内置函数，不是关键字。
+`assert`、`len`、`push`、`pop`、`range`、`to_string` 是内置函数，不是关键字。
 
 ### 3.3 字面量
 
@@ -194,7 +194,7 @@ primary        = INT | FLOAT | STRING | "true" | "false" | IDENT
 - 函数调用参数从左到右求值。
 - 一元 `+` 不支持（`+1` 是语法错误）。
 - 列表字面量中的表达式从左到右求值；非空列表的所有元素必须同类型。
-- 索引表达式 `xs[i]` 的 `i` 必须为 `Int`；索引从 0 开始，负索引不合法。
+- 索引表达式 `target[i]` 的 `i` 必须为 `Int`；`target` 可以是列表或 `String`，索引从 0 开始，负索引不合法。
 
 ### 4.4 类型
 
@@ -282,10 +282,11 @@ test "fib 前几项" {
 | --- | --- | --- |
 | `print` | `(value: 任意非 Void 类型) -> Void` | 输出值并换行 |
 | `assert` | `(condition: Bool) -> Void` | 条件为假时报告断言失败 `E4003` |
-| `len` | `(list: [T]) -> Int` | 返回列表长度 |
+| `len` | `(value: [T] 或 String) -> Int` | 返回列表元素数或字符串 Unicode 码点数 |
 | `push` | `(list: [T], value: T) -> Void` | 在列表末尾追加元素 |
 | `pop` | `(list: [T]) -> T` | 移除并返回末尾元素；空列表报 `E4007` |
 | `range` | `(n: Int) -> [Int]` | 返回 `[0, 1, ..., n - 1]`；`n <= 0` 时返回 `[]` |
+| `to_string` | `(value: Int / Float / String / Bool) -> String` | 显式转换为字符串 |
 
 `print` 的格式化规则：
 
@@ -296,6 +297,29 @@ test "fib 前几项" {
 - `[T]`：输出 `[elem1, elem2, ...]`；空列表输出 `[]`；字符串元素带双引号并转义；嵌套列表递归输出。
 
 `assert` 可在任意位置使用；失败消息格式为 `assert 失败：<file>:<line>:<column>`。
+
+### 5.5 字符串语义
+
+- `String` 是不可变值；`s[i]` 返回单个 Unicode 码点组成的 `String`。
+- `len(s)` 返回 Unicode 码点数，不按 UTF-8 字节或 UTF-16 code unit 计算。
+- `for ch in s` 按 Unicode 码点遍历，循环变量类型为 `String`；不自动按字素簇拆分。
+- 字符串索引从 0 开始；负索引和越界报运行时错误 `E4006`。
+- 字符串不支持索引赋值；`s[i] = value` 报类型错误 `E3008`。
+- `to_string` 只接受 `Int`、`Float`、`String`、`Bool`；`Float` 的格式与 `print` 一致。
+- 字符串比较不自动做 Unicode 规范化；大小写和规范化函数留待标准库阶段。
+
+```do
+let text = "a🙂b"
+assert(len(text) == 3)
+assert(text[1] == "🙂")
+assert(to_string(42) == "42")
+
+var result = ""
+for ch in text {
+    result = result + ch
+}
+assert(result == text)
+```
 
 ## 6. 运行时语义
 
@@ -313,6 +337,9 @@ test "fib 前几项" {
 - 求值顺序：二元运算先左后右；函数参数从左到右；`and`/`or` 短路。
 - 列表是引用值；`push`、`pop` 和索引赋值修改同一列表；索引越界报 `E4006`，空列表 `pop` 报 `E4007`。
 - `for item in xs` 在开始时对列表做浅快照；循环体内对原列表的 `push` / `pop` 不影响本次遍历；嵌套列表元素仍共享引用。
+- 字符串索引和遍历按 Unicode 码点处理；字符串不可变，不提供原地修改。
+- `for ch in text` 每次产出一个单码点 `String`；字符串遍历不做字素簇切分。
+- `to_string` 对基础标量使用与 `print` 相同的标量格式化规则，不提供隐式转换。
 - `break` / `continue` 作用于最内层 `while` / `for` 循环；`continue` 跳到下一次条件检查或下一个元素。
 - `range(n)` 在 `n <= 0` 时返回空列表，不报错。
 - 运行时错误立即终止当前执行单元（普通程序终止；`test` 模式下终止当前 test），诊断包含调用栈。
@@ -408,7 +435,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
 | `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型 |
-| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 列表索引越界、`E4007` 空列表执行 pop |
+| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
 
@@ -544,7 +571,7 @@ dolang --version
 
 - `switch` / `match`（已预留为关键字）
 - `null`、映射等复合数据结构
-- 字符串索引、长度、`to_string`、字符串插值
+- 字符串插值、切片语法和标准库字符串函数
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
 - `const`（`let` 即不可变，已预留为关键字）、用户自定义类型（`W1001` 在 MVP 实际不会触发）
 - 泛型、代数数据类型、闭包与一等函数
@@ -581,6 +608,7 @@ dolang --version
 - 2026-12-17：v0.6 列表实现：动态列表、索引读写、`len`/`push`/`pop`/`range`、列表 `print` 格式、`E3016`/`E4006`/`E4007` 与通用冒泡排序示例已落地；`for`/`break`/`continue` 仍待实现。
 - 2026-12-17：v0.6 循环实现：`for` / `in`、`break`、`continue`、循环变量作用域、浅快照遍历、循环内不可达代码检查、格式化器与 AST 输出落地；`docs/llms.txt` 同步到 v0.6。
 - 2026-12-18：CLI 命令由 `do` 更名为 `dolang`，避免 shell 保留字冲突；语言名 Do 与 `.do` 扩展名不变。
+- 2026-12-18：T3 字符串基础语义落地：`to_string`、`len(String)`、Unicode 码点索引与遍历；字符串索引越界复用 `E4006`，字符串索引赋值报 `E3008`。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -598,7 +626,7 @@ dolang --version
 非目标：
 
 - 不同时引入 Go 的固定数组和切片两套概念；先只做动态列表。
-- 暂不支持映射、结构体、泛型、用户自定义类型、`Option` / `Result` 和字符串索引。
+- 暂不支持映射、结构体、泛型、用户自定义类型和 `Option` / `Result`；字符串基础语义见 5.5。
 - 暂不支持列表 `==` / `!=`、切片语法和列表推导式。
 
 已确认的语义决策：
@@ -609,7 +637,7 @@ dolang --version
 - 空列表 `pop` 先作为运行时错误 `E4007`，暂不引入 `Option` / `Result`。
 - 列表禁止 `==` / `!=`，避免引用相等与内容相等混淆。
 - `range(n)` 返回真实 `[Int]` 列表，不是惰性范围；大 `n` 的内存风险留待后续优化。
-- `len` 先只支持列表，不支持字符串。
+- `len` 在 M9 阶段先只支持列表；T3 已扩展为同时支持 `String`（见 5.4 / 5.5）。
 - 空列表必须能从类型标注或上下文推断；`let xs = [[], [1]]` 这类无上下文写法报 `E3016`。
 
 ### 14.2 列表类型与字面量
@@ -664,14 +692,14 @@ numbers[0] = 9
 
 | 名称 | 签名 | 说明 |
 | --- | --- | --- |
-| `len` | `(list: [T]) -> Int` | 返回列表长度 |
+| `len` | `(value: [T] 或 String) -> Int` | 返回列表长度或字符串 Unicode 码点数 |
 | `push` | `(list: [T], value: T) -> Void` | 在列表末尾追加元素 |
 | `pop` | `(list: [T]) -> T` | 移除并返回末尾元素；空列表报 `E4007` |
 | `range` | `(n: Int) -> [Int]` | 返回 `[0, 1, ..., n - 1]`；`n <= 0` 时返回 `[]` |
 
-- `len`、`push`、`pop`、`range` 加入保留名，任何作用域都不能重定义。
+- `len`、`push`、`pop`、`range`、`to_string` 加入保留名，任何作用域都不能重定义。
 - `push` / `pop` 修改列表内容，不改变变量绑定。
-- `len` 目前只接受列表；字符串长度留待后续字符串能力阶段。
+- `len` 接受列表或 `String`；字符串长度按 Unicode 码点计算。
 - `range(n)` 返回真实列表，不是惰性范围；`n` 很大时可能占用大量内存，后续可增加上限或惰性实现。
 - `print` 输出列表时使用规范格式：`[1, 2, 3]`；空列表为 `[]`；字符串元素带双引号并转义；嵌套列表递归输出。
 
@@ -683,7 +711,7 @@ breakStmt    = "break" ;
 continueStmt = "continue" ;
 ```
 
-- `for item in xs { ... }` 的 `xs` 必须是列表 `[T]`；循环变量 `item` 的类型为 `T`。
+- `for item in xs { ... }` 的 `xs` 可以是列表 `[T]` 或 `String`；列表循环变量类型为 `T`，字符串循环变量类型为 `String`。
 - 循环变量不可变；对其赋值报 `E3004`。
 - 循环变量作用域限于循环体；与外层变量同名报 `E3003`（禁止遮蔽）。
 - 遍历开始时对列表做浅快照：循环体内对原列表的 `push` / `pop` 不影响本次遍历；嵌套列表元素仍共享引用。
@@ -708,16 +736,16 @@ for index in range(len(numbers)) {
 | --- | --- |
 | `E3015` | `break` / `continue` 出现在循环外 |
 | `E3016` | 无法推断空列表的元素类型 |
-| `E4006` | 列表索引越界（含负索引） |
+| `E4006` | 序列索引越界（列表或字符串，含负索引） |
 | `E4007` | 对空列表执行 `pop` |
 
 ### 14.7 实现设计
 
 - **类型系统**：内部 `Type` 从字符串联合扩展为结构化类型 `PrimitiveType | TypeApp | ErrorType`；`TypeApp` 为 `{ name: string, args: Type[] }`，`[T]` 内部表示为 `TypeApp("List", [T])`，用于统一表示嵌套列表和未来用户泛型类型。AST 的 `type` 字段和诊断中的类型文本仍序列化为 `"[Int]"` 形式。
-- **AST**：已新增 `ListLiteral`、`IndexExpr`、`IndexAssignStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`。`typeAnnotation` / `returnType` 保留规范字符串形式，例如 `"[Int]"`。
+- **AST**：已新增 `ListLiteral`、`IndexExpr`、`IndexAssignStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`。`typeAnnotation` / `returnType` 使用结构化 `TypeNode`；AST JSON 输出仍保持字符串形式以兼容。
 - **解析器**：已支持 `[` / `]` 括号深度（内部换行忽略）、列表字面量、索引表达式、索引赋值；索引赋值通过向前看 `IDENT "[" expression "]" "="` 区分普通表达式。已支持 `for` / `in` / `break` / `continue`。
 - **类型检查器**：已使用期望类型传播处理空列表；对 `len` / `push` / `pop` 做内建多态检查，而不是引入用户泛型。已实现 `for` 循环变量作用域、`break` / `continue` 位置检查与不可达代码扩展。
-- **编译器与 VM**：运行时已增加 `RuntimeList`（包含元素数组的引用对象）；新增 `MAKE_LIST`、`LIST_SNAPSHOT`、`LOAD_INDEX`、`STORE_INDEX` 指令，`len` / `push` / `pop` / `range` 通过 `CALL_BUILTIN` 调用；VM 已负责 `E4006` / `E4007` 检查和列表 `print` 格式化。已实现 `for` 浅快照遍历与 `break` / `continue` 跳转。
+- **编译器与 VM**：运行时已增加 `RuntimeList`（包含元素数组的引用对象）；新增 `MAKE_LIST`、`ITER_SNAPSHOT`、`LOAD_INDEX`、`STORE_INDEX` 指令，`len` / `push` / `pop` / `range` / `to_string` 通过 `CALL_BUILTIN` 调用；VM 已负责 `E4006` / `E4007` 检查和列表 `print` 格式化。已实现列表与字符串遍历、`break` / `continue` 跳转。
 - **格式化器与测试**：已增加列表字面量、索引、索引赋值、`for`、`break`、`continue` 的格式规则，并补齐词法、解析、类型检查、编译器、VM、格式化器与一致性测试。
 
 ### 14.8 未来泛型与自定义类型扩展路径

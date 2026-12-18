@@ -540,7 +540,8 @@ test("列表内建函数与保留名", () => {
   assert.equal((valid.program.statements[4] as VarDecl).type, "[Int]")
   assert.equal((valid.program.statements[6] as VarDecl).type, "[Int]")
 
-  assert.deepEqual(codes("len(\"x\")"), ["E3005"])
+  assert.equal(codes("len(\"x\")").length, 0)
+  assert.deepEqual(codes("len(1)"), ["E3005"])
   assert.deepEqual(codes("push(1, 2)"), ["E3005"])
   assert.deepEqual(codes("push([1], \"x\")"), ["E3005"])
   assert.deepEqual(codes("pop(1)"), ["E3005"])
@@ -549,6 +550,43 @@ test("列表内建函数与保留名", () => {
   assert.deepEqual(codes("let len = 1"), ["E3013"])
   assert.deepEqual(codes("fn push() -> Void {}"), ["E3013"])
   assert.deepEqual(codes("let range = 1"), ["E3013"])
+})
+
+test("字符串索引、遍历与显式转换类型检查", () => {
+  const valid = checkSource(
+    "let text = \"a🙂b\"\n" +
+      "let count = len(text)\n" +
+      "let middle = text[1]\n" +
+      "let number = to_string(42)\n" +
+      "for ch in text {\n" +
+      "    let current = ch\n" +
+      "}"
+  )
+  assert.equal(valid.diagnostics.length, 0)
+  assert.equal((valid.program.statements[1] as VarDecl).type, "Int")
+  assert.equal((valid.program.statements[2] as VarDecl).type, "String")
+  assert.equal((valid.program.statements[3] as VarDecl).type, "String")
+
+  const forStmt = valid.program.statements[4] as ForStmt
+  assert.equal(forStmt.kind, "ForStmt")
+  assert.equal(forStmt.variable.type, "String")
+
+  assert.deepEqual(
+    codes("let text = \"x\"\ntext[0] = \"y\""),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes("let text = \"x\"\nlet ch = text[\"0\"]"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes("let number = 1\nlet ch = number[0]"),
+    ["E3008"]
+  )
+  assert.deepEqual(codes("to_string([1])"), ["E3005"])
+  assert.deepEqual(codes("to_string()"), ["E3005"])
+  assert.deepEqual(codes("let to_string = 1"), ["E3013"])
+  assert.deepEqual(codes("fn to_string() -> Void {}"), ["E3013"])
 })
 
 test("for 循环类型、作用域与 break/continue 检查", () => {

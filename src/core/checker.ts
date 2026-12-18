@@ -52,6 +52,7 @@ const RESERVED_NAMES = new Set([
   "push",
   "pop",
   "range",
+  "to_string",
   "Int",
   "Float",
   "String",
@@ -65,7 +66,8 @@ const BUILTIN_FUNCTIONS = new Set([
   "len",
   "push",
   "pop",
-  "range"
+  "range",
+  "to_string"
 ])
 
 const SNAKE_CASE = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/
@@ -687,12 +689,14 @@ class Checker {
         "Void 值不能用于 for 遍历",
         stmt.iterable.span
       )
+    } else if (iterableType === "String") {
+      elementType = "String"
     } else if (!isListType(iterableType)) {
       this.#report(
         "E3008",
-        `for 遍历目标必须为列表，实际得到 ${formatType(iterableType)}`,
+        `for 遍历目标必须为列表或 String，实际得到 ${formatType(iterableType)}`,
         stmt.iterable.span,
-        "for 只能遍历 [T] 列表",
+        "for 只能遍历 [T] 列表或 String",
         undefined,
         formatType(iterableType)
       )
@@ -1017,6 +1021,19 @@ class Checker {
       return
     }
 
+    if (symbol.type === "String") {
+      this.#report(
+        "E3008",
+        "字符串不可变，不能进行索引赋值",
+        stmt.name.span,
+        "使用字符串拼接或标准库函数生成新字符串",
+        undefined,
+        formatType(symbol.type)
+      )
+      this.#checkExpression(stmt.value, scope)
+      return
+    }
+
     if (!isListType(symbol.type)) {
       this.#report(
         "E3008",
@@ -1219,12 +1236,17 @@ class Checker {
       return ERROR_TYPE
     }
 
+    if (targetType === "String") {
+      this.#setType(expr, "String")
+      return "String"
+    }
+
     if (!isListType(targetType)) {
       this.#report(
         "E3008",
         `运算符 [] 不支持 ${formatType(targetType)} 类型`,
         expr.target.span,
-        "索引目标必须是列表",
+        "索引目标必须是列表或 String",
         undefined,
         formatType(targetType)
       )
@@ -1255,7 +1277,7 @@ class Checker {
         "E3001",
         `类型不匹配：期望 Int，实际得到 ${formatType(indexType)}`,
         indexExpr.span,
-        "列表索引必须为 Int",
+        "索引必须为 Int",
         "Int",
         formatType(indexType)
       )
@@ -1578,7 +1600,7 @@ class Checker {
           "E3005",
           `调用 len 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
           call.span,
-          "len 只接受一个列表参数",
+          "len 只接受一个列表或 String 参数",
           "1",
           String(argTypes.length)
         )
@@ -1587,20 +1609,58 @@ class Checker {
         if (
           argType !== ERROR_TYPE &&
           argType !== "Void" &&
+          argType !== "String" &&
           !isListType(argType)
         ) {
           this.#report(
             "E3005",
-            `调用 len 的第 1 个参数类型不匹配：期望列表，实际 ${formatType(argType)}`,
+            `调用 len 的第 1 个参数类型不匹配：期望列表或 String，实际 ${formatType(argType)}`,
             call.arguments[0].span,
-            "len 只接受列表",
-            "[T]",
+            "len 只接受列表或 String",
+            "[T] 或 String",
             formatType(argType)
           )
         }
       }
       this.#setType(call, "Int")
       return "Int"
+    }
+
+    if (name === "to_string") {
+      const argTypes = this.#checkArgumentExpressions(call, scope)
+      if (argTypes.length !== 1) {
+        this.#report(
+          "E3005",
+          `调用 to_string 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
+          call.span,
+          "to_string 只接受一个基础标量参数",
+          "1",
+          String(argTypes.length)
+        )
+      } else {
+        const argType = argTypes[0]
+        const supported =
+          argType === "Int" ||
+          argType === "Float" ||
+          argType === "String" ||
+          argType === "Bool"
+        if (
+          argType !== ERROR_TYPE &&
+          argType !== "Void" &&
+          !supported
+        ) {
+          this.#report(
+            "E3005",
+            `调用 to_string 的第 1 个参数类型不匹配：期望 Int、Float、String 或 Bool，实际 ${formatType(argType)}`,
+            call.arguments[0].span,
+            "to_string 只接受基础标量类型",
+            "Int、Float、String 或 Bool",
+            formatType(argType)
+          )
+        }
+      }
+      this.#setType(call, "String")
+      return "String"
     }
 
     if (name === "push") {

@@ -1,6 +1,6 @@
 # 字符串与 Unicode 语义设计
 
-> 状态：草案，待评审
+> 状态：T3 基础语义已落地，其余待评审
 > 关联任务：T3、T13
 
 ## 1. 目标
@@ -172,3 +172,12 @@ let message = "hello ${name}"
 4. 是否提供 `Char` / `Rune` 类型？
 5. 字符串索引越界使用 `E4006` 还是新的运行时错误码？
 6. 是否允许字符串作为 `for` 的 iterable，还是统一走 `std.string.chars`？
+
+## 7. T3 已实现范围
+
+- `len(s)` 按 Unicode 码点计数。
+- `s[i]` 返回单码点 `String`；负索引和越界报 `E4006`。
+- `for ch in s` 按 Unicode 码点遍历，循环变量为 `String`。
+- `to_string(value)` 支持 `Int`、`Float`、`String`、`Bool`，不支持隐式转换。
+- 字符串不可变，`s[i] = value` 报 `E3008`。
+- 切片语法、字符串插值、Unicode 规范化和 `std.string` 留待后续任务。

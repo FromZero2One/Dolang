@@ -11,7 +11,8 @@ import {
   BUILTIN_POP,
   BUILTIN_PRINT,
   BUILTIN_PUSH,
-  BUILTIN_RANGE
+  BUILTIN_RANGE,
+  BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
   CompiledProgram,
@@ -32,7 +33,8 @@ const BUILTIN_IDS: Record<string, number> = {
   len: BUILTIN_LEN,
   push: BUILTIN_PUSH,
   pop: BUILTIN_POP,
-  range: BUILTIN_RANGE
+  range: BUILTIN_RANGE,
+  to_string: BUILTIN_TO_STRING
 }
 
 const BINARY_OPCODES: Record<string, OpCode> = {
@@ -496,7 +498,7 @@ class Compiler {
 
         this.#compileExpression(statement.iterable)
         this.#emit(
-          "LIST_SNAPSHOT",
+          "ITER_SNAPSHOT",
           undefined,
           statement.iterable.span
         )

@@ -4,7 +4,8 @@ import {
   BUILTIN_POP,
   BUILTIN_PRINT,
   BUILTIN_PUSH,
-  BUILTIN_RANGE
+  BUILTIN_RANGE,
+  BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
   CompiledProgram,
@@ -99,6 +100,10 @@ function isRuntimeList(value: RuntimeValue): value is RuntimeList {
     typeof value === "object" &&
     value.kind === "list"
   )
+}
+
+function stringCodePoints(value: string): string[] {
+  return Array.from(value)
 }
 
 function formatStringLiteral(value: string): string {
@@ -312,26 +317,54 @@ class VM {
         })
         return
       }
-      case "LIST_SNAPSHOT": {
-        const list = this.#pop(frame)
-        if (!isRuntimeList(list)) {
-          throw new Error("内部错误：LIST_SNAPSHOT 操作数不是列表")
+      case "ITER_SNAPSHOT": {
+        const iterable = this.#pop(frame)
+        if (isRuntimeList(iterable)) {
+          this.#push(frame, {
+            kind: "list",
+            elements: iterable.elements.slice()
+          })
+          return
         }
-        this.#push(frame, {
-          kind: "list",
-          elements: list.elements.slice()
-        })
-        return
+        if (typeof iterable === "string") {
+          this.#push(frame, {
+            kind: "list",
+            elements: stringCodePoints(iterable)
+          })
+          return
+        }
+        throw new Error(
+          "内部错误：ITER_SNAPSHOT 操作数不是列表或字符串"
+        )
       }
       case "LOAD_INDEX": {
         const index = this.#pop(frame)
-        const list = this.#pop(frame)
-        if (!isRuntimeList(list) || typeof index !== "bigint") {
-          throw new Error("内部错误：LOAD_INDEX 操作数类型不匹配")
+        const target = this.#pop(frame)
+        if (typeof index !== "bigint") {
+          throw new Error("内部错误：LOAD_INDEX 索引不是 Int")
         }
-        this.#checkListIndex(list, index, instruction.span)
-        this.#push(frame, list.elements[Number(index)])
-        return
+        if (isRuntimeList(target)) {
+          this.#checkSequenceIndex(
+            target.elements.length,
+            index,
+            instruction.span,
+            "列表"
+          )
+          this.#push(frame, target.elements[Number(index)])
+          return
+        }
+        if (typeof target === "string") {
+          const codePoints = stringCodePoints(target)
+          this.#checkSequenceIndex(
+            codePoints.length,
+            index,
+            instruction.span,
+            "字符串"
+          )
+          this.#push(frame, codePoints[Number(index)])
+          return
+        }
+        throw new Error("内部错误：LOAD_INDEX 操作数类型不匹配")
       }
       case "STORE_INDEX": {
         const value = this.#pop(frame)
@@ -340,7 +373,12 @@ class VM {
         if (!isRuntimeList(list) || typeof index !== "bigint") {
           throw new Error("内部错误：STORE_INDEX 操作数类型不匹配")
         }
-        this.#checkListIndex(list, index, instruction.span)
+        this.#checkSequenceIndex(
+          list.elements.length,
+          index,
+          instruction.span,
+          "列表"
+        )
         list.elements[Number(index)] = value
         return
       }
@@ -593,12 +631,16 @@ class VM {
     }
 
     if (builtin === BUILTIN_LEN) {
-      const list = this.#pop(frame)
-      if (!isRuntimeList(list)) {
-        throw new Error("内部错误：len 参数不是列表")
+      const value = this.#pop(frame)
+      if (isRuntimeList(value)) {
+        this.#push(frame, BigInt(value.elements.length))
+        return
       }
-      this.#push(frame, BigInt(list.elements.length))
-      return
+      if (typeof value === "string") {
+        this.#push(frame, BigInt(stringCodePoints(value).length))
+        return
+      }
+      throw new Error("内部错误：len 参数不是列表或字符串")
     }
 
     if (builtin === BUILTIN_PUSH) {
@@ -645,23 +687,37 @@ class VM {
       return
     }
 
+    if (builtin === BUILTIN_TO_STRING) {
+      const value = this.#pop(frame)
+      if (
+        typeof value !== "bigint" &&
+        typeof value !== "number" &&
+        typeof value !== "string" &&
+        typeof value !== "boolean"
+      ) {
+        throw new Error(
+          "内部错误：to_string 参数不是基础标量"
+        )
+      }
+      this.#push(frame, formatValue(value))
+      return
+    }
+
     throw new Error(`内部错误：未知内置函数 ${builtin}`)
   }
 
-  #checkListIndex(
-    list: RuntimeList,
+  #checkSequenceIndex(
+    length: number,
     index: bigint,
-    span: Span
+    span: Span,
+    target: string
   ): void {
-    if (
-      index < 0n ||
-      index >= BigInt(list.elements.length)
-    ) {
+    if (index < 0n || index >= BigInt(length)) {
       this.#fail(
         "E4006",
-        `列表索引越界：${index.toString()}`,
+        `${target}索引越界：${index.toString()}`,
         span,
-        `有效索引范围为 0 到 ${list.elements.length - 1}`
+        `有效索引范围为 0 到 ${length - 1}`
       )
     }
   }

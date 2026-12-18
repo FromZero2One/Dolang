@@ -10,7 +10,7 @@ export type OpCode =
   | "LOAD_GLOBAL"
   | "STORE_GLOBAL"
   | "MAKE_LIST"
-  | "LIST_SNAPSHOT"
+  | "ITER_SNAPSHOT"
   | "LOAD_INDEX"
   | "STORE_INDEX"
   | "POP"
@@ -69,3 +69,4 @@ export const BUILTIN_LEN = 2
 export const BUILTIN_PUSH = 3
 export const BUILTIN_POP = 4
 export const BUILTIN_RANGE = 5
+export const BUILTIN_TO_STRING = 6

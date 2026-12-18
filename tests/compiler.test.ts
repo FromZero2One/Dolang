@@ -7,7 +7,8 @@ import {
   BUILTIN_LEN,
   BUILTIN_POP,
   BUILTIN_PUSH,
-  BUILTIN_RANGE
+  BUILTIN_RANGE,
+  BUILTIN_TO_STRING
 } from "../src/core/bytecode.ts"
 import type { CompiledProgram } from "../src/core/bytecode.ts"
 
@@ -310,7 +311,8 @@ test("列表字面量、索引与内建函数生成对应指令", () => {
       "let n = len(xs)\n" +
       "push(xs, 4)\n" +
       "let last = pop(xs)\n" +
-      "let nums = range(3)"
+      "let nums = range(3)\n" +
+      "let text = to_string(42)"
   )
   const ops = mainOps(program)
 
@@ -331,7 +333,8 @@ test("列表字面量、索引与内建函数生成对应指令", () => {
       BUILTIN_LEN,
       BUILTIN_PUSH,
       BUILTIN_POP,
-      BUILTIN_RANGE
+      BUILTIN_RANGE,
+      BUILTIN_TO_STRING
     ]
   )
 })
@@ -360,7 +363,7 @@ test("for、break 与 continue 生成快照和有效跳转", () => {
   )
   const ops = mainOps(program)
 
-  assert.ok(ops.includes("LIST_SNAPSHOT"))
+  assert.ok(ops.includes("ITER_SNAPSHOT"))
   assert.ok(ops.includes("LOAD_INDEX"))
   assert.ok(ops.includes("CALL_BUILTIN"))
   assert.ok(ops.includes("JUMP"))
