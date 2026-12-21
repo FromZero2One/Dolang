@@ -1,6 +1,6 @@
 # Do 通用语言设计决策索引
 
-> 状态：设计决策持续维护；T2～T6、T7 泛型核心与 1.2 接口约束已实现，错误模型、资源和模块仍待实现
+> 状态：设计决策持续维护；T2～T6、T7 泛型核心与 1.2 接口约束已实现，错误模型、资源和模块仍待实现；编译器架构建议已整理，待评审
 > 日期：2026-12-21
 > 对应路线图：[general-purpose-language-roadmap.md](../general-purpose-language-roadmap.md)
 > 范围：本目录记录设计决策与实现状态；未实现能力确认后再进入对应开发任务。
@@ -15,6 +15,7 @@
 | [04-resource-lifecycle.md](04-resource-lifecycle.md) | 资源作用域与确定性释放 | 解析器、检查器、编译器、VM、标准库 |
 | [05-modules-packages.md](05-modules-packages.md) | 模块、包、版本与兼容性 | 解析器、检查器、编译器、CLI、项目加载器 |
 | [06-concurrency.md](06-concurrency.md) | 并发与异步路线 | 语法、类型系统、VM、标准库 |
+| [07-compiler-architecture.md](07-compiler-architecture.md) | 编译器、运行时与工具链实现架构 | AST、语义层、HIR、字节码、VM、CLI、工具链 |
 
 ## 当前建议决策摘要
 
@@ -27,6 +28,41 @@
 - 包清单建议使用 `dolang.json`，依赖版本遵循语义化版本
 - 第一阶段明确单线程、无并发；未来优先考虑结构化并发
 - 语言版本、标准库稳定级别和兼容策略从模块/包阶段开始固化
+- AST 保持语法职责，类型与解析结果通过 `CheckedProgram` / `SemanticIndex` 输出
+- 引入轻量 Typed HIR，隔离语言语义与字节码生成细节
+- 项目模型先于模块系统建立，支持多文件编译和依赖图
+- VM 通过 Host Interface 访问宿主能力，核心不直接依赖 Node.js API
+- Formatter 只负责语法排版，不依赖类型检查
+
+## 文档职责与开发读取顺序
+
+不同文档回答不同问题，不互相替代：
+
+| 文档 | 回答的问题 | 开发中的用途 |
+| --- | --- | --- |
+| [docs/spec.md](../spec.md) | 当前语言到底是什么语义 | 语言行为的规范源 |
+| `docs/design/01-06` | 某个待实现功能具体怎么设计 | 功能实现前的行为契约 |
+| [07-compiler-architecture.md](07-compiler-architecture.md) | 编译器内部怎么分层、模块边界在哪里 | 代码结构和实现方式依据 |
+| [general-purpose-language-roadmap.md](../general-purpose-language-roadmap.md) | 先做什么、后做什么 | 阶段目标和开发顺序 |
+| [docs/progress.md](../progress.md) | 现在做到哪里了 | 接续工作和状态快照 |
+| `docs/llms.txt` | 给 AI 看的精简语言说明 | 辅助阅读，必须跟随 `spec.md` 同步 |
+| `tests/`、`examples/` | 实现是否符合约定 | 可执行验收证据 |
+
+开发时按以下顺序读取：
+
+1. 用路线图和进度文档确定当前任务和边界。
+2. 用对应功能设计文档确定行为契约。
+3. 对照 `docs/spec.md` 确认与现有语言语义兼容。
+4. 按 `07-compiler-architecture.md` 确定代码分层和改动位置。
+5. 用测试和示例验证，完成后同步更新规范、路线图和进度文档。
+
+冲突处理规则：
+
+- 语言行为冲突：已实现行为以 `spec.md` 为准；尚未实现的功能以已确认的功能设计文档为准。
+- 编译器结构冲突：以 `07-compiler-architecture.md` 为准。
+- 开发顺序冲突：以路线图为准。
+- 当前状态冲突：以实际代码、测试和 Git 状态为准，`progress.md` 只是记录快照。
+- 文档与测试冲突：先判断是文档过时还是实现错误，不能直接修改测试迁就实现。
 
 ## 跨文档不变量
 
@@ -52,5 +88,6 @@
 
 ## 下一步
 
-1. 继续 1.3「错误模型」：预置 `Option` / `Result` / `Error` 已实现，下一步实现 `?` 传播
-2. 按 1.4～1.8 顺序推进集合、模块、标准库、工具链和生态能力
+1. 评审 `07-compiler-architecture.md`，先建立统一编译流水线接口
+2. 继续 1.3「错误模型」：预置 `Option` / `Result` / `Error` 已实现，下一步用 `?` 传播验证 Typed HIR
+3. 按 1.4～1.8 顺序推进集合、模块、标准库、工具链和生态能力

@@ -1,9 +1,10 @@
 # Do 语言开发进度
 
 > 更新时间：2026-12-21
-> 当前分支：`main`
-> 最近功能提交：`72beca7 预置错误类型 :`
-> 远端状态：`main` 领先 `origin/main` 6 个提交，尚未推送
+> 当前版本：`0.6.0`
+> 当前阶段：1.3 第一批预置类型已完成，`?` 错误传播暂缓
+> 最近功能提交：`95af398 补充功能示例 :`
+> Git 状态：分支和远端同步状态以实际 Git 查询为准，本文不长期记录易变状态
 
 ## 当前阶段
 
@@ -12,6 +13,8 @@
 - 1.2 接口与约束已完成、验证并提交。
 - 项目文档已同步到 1.3 第一批预置类型。
 - 1.3 第一批预置 `Option` / `Result` / `Error` 已实现并验证；剩余 `?` 错误传播暂缓，后续继续。
+- 已有功能示例已补充到 `examples/`，覆盖类型、字符串、结构体、枚举、泛型、预置类型、接口和约束。
+- 编译器架构与实现建议已整理，待评审；后续开发按架构文档确定代码分层。
 
 ## 已完成
 
@@ -60,6 +63,13 @@
 - 复用现有泛型枚举构造、类型推断、模式匹配、穷尽性检查与运行时语义。
 - 检查器、编译器、VM、格式化器、文档和专项测试同步。
 
+### 功能示例
+
+- `examples/types_and_strings.do`：基础类型、字符串、列表和内置函数。
+- `examples/structs_and_enums.do`：结构体、字段赋值、枚举和 `match`。
+- `examples/generics_and_results.do`：泛型、`Option`、`Result` 和 `Error`。
+- `examples/interfaces.do`：接口、显式 `impl`、`Self` 和泛型约束。
+
 ### 已提交设计文档
 
 - `docs/design/01-types-interfaces-generics.md`
@@ -69,10 +79,15 @@
 - `docs/design/05-modules-packages.md`
 - `docs/design/06-concurrency.md`
 
+### 架构文档
+
+- `docs/design/07-compiler-architecture.md`：编译器、运行时与工具链实现架构建议，待评审。
+
 ## 验证状态
 
 - `node --test`：276 项全部通过。
 - `git diff --check`：通过。
+- `examples/` 示例的解析、检查、编译、运行和格式化一致性测试通过。
 - 改动文件中未发现 `TODO`、`FIXME`、`console.log`、`debugger` 残留。
 - 当前环境没有可用的 `tsc`，未执行 TypeScript 类型检查。
 
@@ -96,6 +111,7 @@
 - `docs/general-purpose-language-roadmap.md`
 - `docs/design/README.md`
 - `docs/design/01-types-interfaces-generics.md`
+- `docs/design/07-compiler-architecture.md`（架构建议，待评审）
 
 ## 下一步
 
@@ -103,6 +119,8 @@
 
 当前暂停开发，后续恢复时先给出具体实施方案，确认后再继续：
 
+- 评审编译器架构文档，先建立统一编译流水线接口和显式语义结果。
+- 用 `?` 错误传播作为轻量 Typed HIR 的首个验证功能。
 - `?` 错误传播语法和类型检查规则。
 - `E3040`～`E3044` 诊断。
 - 标准接口与错误类型的衔接。
@@ -119,5 +137,5 @@
 ## 工作区注意事项
 
 - `.gstack/` 为未跟踪目录，不纳入提交。
-- 1.3 第一批功能提交已完成（`72beca7`）；后续优化暂缓。
-- 当前 `main` 领先 `origin/main` 6 个提交，尚未推送。
+- 1.3 第一批功能提交已完成（`72beca7`），功能示例提交已完成（`95af398`）；后续优化暂缓。
+- 分支和远端同步状态在每次提交或推送前重新查询，不沿用本文记录。
