@@ -356,24 +356,16 @@ test("语法错误拒绝格式化", () => {
   )
 })
 
-test("类型错误与 warning 不阻止格式化", () => {
+test("Formatter 只处理语法，不返回类型与命名诊断", () => {
   const warning = format("let myVar=1\n")
   assert.equal(warning.ok, true)
   assert.equal(warning.text, "let myVar = 1\n")
-  assert.ok(
-    warning.diagnostics.some(
-      (diagnostic) => diagnostic.code === "W1002"
-    )
-  )
+  assert.equal(warning.diagnostics.length, 0)
 
   const typeError = format("let x:Int=\"a\"\n")
   assert.equal(typeError.ok, true)
   assert.equal(typeError.text, "let x: Int = \"a\"\n")
-  assert.ok(
-    typeError.diagnostics.some(
-      (diagnostic) => diagnostic.code === "E3001"
-    )
-  )
+  assert.equal(typeError.diagnostics.length, 0)
 })
 
 test("格式化列表类型、字面量、索引与索引赋值", () => {

@@ -333,7 +333,29 @@ function runFmt(
     readResult.text,
     readResult.file
   )
-  const diagnostics = formatResult.diagnostics
+
+  if (!formatResult.ok) {
+    const diagnostics = formatResult.diagnostics
+    const stderr =
+      diagnostics.length > 0
+        ? diagnosticOutput(
+            diagnosticsToBag(diagnostics),
+            false
+          )
+        : ""
+
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr
+    }
+  }
+
+  const analysis = analyzeSource(
+    readResult.text,
+    readResult.file
+  )
+  const diagnostics = analysis.diagnostics
   const stderr =
     diagnostics.length > 0
       ? diagnosticOutput(
@@ -341,14 +363,6 @@ function runFmt(
           false
         )
       : ""
-
-  if (!formatResult.ok) {
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr
-    }
-  }
 
   const changed =
     formatResult.changed || readResult.hadBom

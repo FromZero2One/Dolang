@@ -9,8 +9,6 @@ import type {
   Statement,
   StructDecl
 } from "./ast.ts"
-import { checkProgram } from "./checker.ts"
-import { DiagnosticBag } from "./diagnostics.ts"
 import type { Diagnostic } from "./diagnostics.ts"
 import { lex } from "./lexer.ts"
 import { parse } from "./parser.ts"
@@ -1282,26 +1280,17 @@ export function formatSource(
     }
   }
 
-  const checkResult = checkProgram(parseResult.program)
   const lexResult = lex(normalized, file)
   const formatter = new Formatter(
     normalized,
     lexResult.tokens
   )
   const text = formatter.format(parseResult.program)
-  const bag = new DiagnosticBag()
-
-  for (const diagnostic of parseResult.diagnostics) {
-    bag.add(diagnostic)
-  }
-  for (const diagnostic of checkResult.diagnostics) {
-    bag.add(diagnostic)
-  }
 
   return {
     ok: true,
     text,
     changed: text !== source,
-    diagnostics: bag.all()
+    diagnostics: parseResult.diagnostics
   }
 }
