@@ -1249,6 +1249,16 @@ class Parser {
         continue
       }
 
+      if (this.#check("Question")) {
+        this.#advance()
+        expression = {
+          kind: "PropagateExpr",
+          span: this.#spanFrom(start, this.#previous ?? start),
+          operand: expression
+        }
+        continue
+      }
+
       break
     }
 

@@ -92,7 +92,7 @@ test("识别接口与实现关键字", () => {
 
 test("识别全部运算符与标点", () => {
   const result = lexSource(
-    "( ) { } , : -> ; + - * / % = == != < <= > >="
+    "( ) { } , : -> ; + - * / % = == != < <= > >= ?"
   )
 
   assert.deepEqual(
@@ -118,6 +118,7 @@ test("识别全部运算符与标点", () => {
       "LessEqual",
       "Greater",
       "GreaterEqual",
+      "Question",
       "EOF"
     ]
   )

@@ -2,8 +2,9 @@ import type { Program } from "./ast.ts"
 import type { CompiledProgram } from "./bytecode.ts"
 import { checkProgram } from "./checker.ts"
 import type { CheckResult } from "./checker.ts"
-import { compile } from "./compiler.ts"
+import { compileHir } from "./compiler.ts"
 import type { Diagnostic } from "./diagnostics.ts"
+import { lowerToHir } from "./hir.ts"
 import { parse } from "./parser.ts"
 
 export type CheckedProgram = CheckResult
@@ -87,9 +88,11 @@ export function compileSource(
   return {
     diagnostics,
     checked: analysis.checked,
-    compiled: compile(
-      analysis.checked.program,
-      analysis.checked.semantic
+    compiled: compileHir(
+      lowerToHir(
+        analysis.checked.program,
+        analysis.checked.semantic
+      )
     )
   }
 }

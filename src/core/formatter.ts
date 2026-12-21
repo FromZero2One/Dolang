@@ -1047,6 +1047,7 @@ class Formatter {
       case "Comma":
       case "Colon":
       case "Dot":
+      case "Question":
         return false
       case "RBrace":
         return this.#lastToken.kind !== "LBrace"
@@ -1058,7 +1059,8 @@ class Formatter {
           this.#lastToken.kind === "RParen" ||
           this.#lastToken.kind === "RBracket" ||
           this.#lastToken.kind === "LBracket" ||
-          this.#lastToken.kind === "LParen"
+          this.#lastToken.kind === "LParen" ||
+          this.#lastToken.kind === "Question"
         ) {
           return false
         }
@@ -1067,7 +1069,8 @@ class Formatter {
         if (
           this.#lastToken.kind === "Identifier" ||
           this.#lastToken.kind === "RParen" ||
-          this.#lastToken.kind === "RBracket"
+          this.#lastToken.kind === "RBracket" ||
+          this.#lastToken.kind === "Question"
         ) {
           return false
         }

@@ -274,6 +274,13 @@ export interface FieldExpr {
   field: Ident
 }
 
+export interface PropagateExpr {
+  kind: "PropagateExpr"
+  span: Span
+  type?: string
+  operand: Expression
+}
+
 export interface StructFieldInit {
   kind: "StructFieldInit"
   span: Span
@@ -392,6 +399,7 @@ export type Expression =
   | CallExpr
   | IndexExpr
   | FieldExpr
+  | PropagateExpr
   | StructLiteral
   | MatchExpr
   | ListLiteral

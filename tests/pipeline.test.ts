@@ -28,6 +28,29 @@ test("compileSource 对合法源码返回字节码", () => {
   assert.ok(result.compiled.main.code.length > 0)
 })
 
+test("compileSource 通过 HIR 编译错误传播", () => {
+  const result = compileSource(
+    "fn first() -> Option[Int] {\n" +
+      "    let value = Option.Some(1)?\n" +
+      "    return Option.Some(value)\n" +
+      "}\n",
+    "pipeline.do"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.ok(result.checked)
+  assert.ok(result.compiled)
+  const first = result.compiled.functions.find(
+    (chunk) => chunk.name === "first"
+  )
+  assert.ok(first)
+  assert.ok(
+    first.code.some(
+      (instruction) => instruction.op === "ENUM_IS"
+    )
+  )
+})
+
 test("语法错误不进入类型检查且不生成字节码", () => {
   const analysis = analyzeSource(
     "let x = 1 let y = 2\n",

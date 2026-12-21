@@ -1472,6 +1472,133 @@ test("预置 Option、Result 与 Error 的类型检查和推断", () => {
   )
 })
 
+test("错误传播支持 Option 与 Result 的正常解包", () => {
+  const checked = checkSource(
+    "fn first() -> Option[Int] {\n" +
+      "    let value = Option.Some(1)?\n" +
+      "    return Option.Some(value)\n" +
+      "}\n" +
+      "fn parse() -> Result[Int, String] {\n" +
+      "    let source: Result[Int, String] = Result.Ok(1)\n" +
+      "    let value = source?\n" +
+      "    return Result.Ok(value)\n" +
+      "}\n"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+  const first = checked.program.statements[0] as FnDecl
+  const parse = checked.program.statements[1] as FnDecl
+  const firstValue = first.body.statements[0] as VarDecl
+  const parseValue = parse.body.statements[1] as VarDecl
+  assert.equal(firstValue.initializer.type, "Int")
+  assert.equal(parseValue.initializer.type, "Int")
+})
+
+test("错误传播允许出现在语句值位置", () => {
+  const checked = checkSource(
+    "struct Box { value: Int }\n" +
+      "fn update() -> Option[Int] {\n" +
+      "    var value = 0\n" +
+      "    value = Option.Some(1)?\n" +
+      "    let xs = [0]\n" +
+      "    xs[0] = Option.Some(2)?\n" +
+      "    let box = Box { value: 0 }\n" +
+      "    box.value = Option.Some(3)?\n" +
+      "    Option.Some(value)?\n" +
+      "    return Option.Some(Option.Some(value))?\n" +
+      "}\n"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+})
+
+test("错误传播操作数必须是 Option 或 Result", () => {
+  assert.deepEqual(
+    codes(
+      "fn f() -> Option[Int] {\n" +
+        "    let value = 1?\n" +
+        "    return Option.None\n" +
+        "}"
+    ),
+    ["E3040"]
+  )
+})
+
+test("错误传播必须匹配函数返回类别", () => {
+  assert.deepEqual(
+    codes(
+      "fn f() -> Result[Int, String] {\n" +
+        "    let value = Option.Some(1)?\n" +
+        "    return Result.Ok(value)\n" +
+        "}"
+    ),
+    ["E3041"]
+  )
+})
+
+test("错误传播要求 Result 错误类型严格一致", () => {
+  const checked = checkSource(
+    "fn source() -> Result[Int, Error] {\n" +
+      "    return Result.Err(Error { code: \"E\", message: \"bad\" })\n" +
+      "}\n" +
+      "fn target() -> Result[Int, String] {\n" +
+      "    let value = source()?\n" +
+      "    return Result.Ok(value)\n" +
+      "}\n"
+  )
+
+  assert.deepEqual(
+    checked.diagnostics.map((diagnostic) => diagnostic.code),
+    ["E3042"]
+  )
+  assert.equal(checked.diagnostics[0].expected, "String")
+  assert.equal(checked.diagnostics[0].actual, "Error")
+})
+
+test("错误传播不允许嵌套在表达式中", () => {
+  assert.deepEqual(
+    codes(
+      "fn f() -> Option[Int] {\n" +
+        "    let value = Option.Some(1)? + 1\n" +
+        "    print(Option.Some(1)?)\n" +
+        "    if Option.Some(true)? { }\n" +
+        "    return Option.None\n" +
+        "}"
+    ),
+    ["E3043", "E3043", "E3043"]
+  )
+})
+
+test("错误传播后不能继续接后缀", () => {
+  assert.deepEqual(
+    codes(
+      "fn f() -> Option[Int] {\n" +
+        "    let a = Option.Some(1)?.field\n" +
+        "    let b = Option.Some(1)?[0]\n" +
+        "    let c = Option.Some(1)?()\n" +
+        "    let d = Option.Some(1)??\n" +
+        "    return Option.None\n" +
+        "}"
+    ),
+    ["E3043", "E3043", "E3043", "E3043"]
+  )
+})
+
+test("错误传播不能出现在顶层或 test 块", () => {
+  assert.deepEqual(
+    codes("let value = Option.Some(1)?"),
+    ["E3044"]
+  )
+  assert.deepEqual(
+    codes(
+      "test \"x\" {\n" +
+        "    let value = Option.Some(1)?\n" +
+        "}"
+    ),
+    ["E3044"]
+  )
+})
+
 test("预置类型名不可重定义", () => {
   assert.deepEqual(
     codes(

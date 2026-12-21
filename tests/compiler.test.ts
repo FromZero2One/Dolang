@@ -533,6 +533,44 @@ test("预置 Option、Result 与 Error 无需声明即可编译", () => {
   assert.ok(mainOps(program).includes("MAKE_STRUCT"))
 })
 
+test("错误传播通过 HIR 生成枚举判断与提前返回指令", () => {
+  const program = compileSource(
+    "fn first() -> Option[Int] {\n" +
+      "    let value = Option.Some(1)?\n" +
+      "    return Option.Some(value)\n" +
+      "}\n" +
+      "fn parse() -> Result[Int, String] {\n" +
+      "    let source: Result[Int, String] = Result.Ok(1)\n" +
+      "    let value = source?\n" +
+      "    return Result.Ok(value)\n" +
+      "}\n"
+  )
+  const first = program.functions.find(
+    (chunk) => chunk.name === "first"
+  )
+  const parse = program.functions.find(
+    (chunk) => chunk.name === "parse"
+  )
+
+  assert.ok(first)
+  assert.ok(parse)
+  const firstOps = first.code.map(
+    (instruction) => instruction.op
+  )
+  assert.ok(firstOps.includes("ENUM_IS"))
+  assert.ok(firstOps.includes("JUMP_IF_TRUE"))
+  assert.ok(firstOps.includes("LOAD_ENUM_PAYLOAD"))
+  assert.ok(firstOps.includes("MAKE_ENUM"))
+  assert.ok(firstOps.includes("RETURN"))
+  assert.ok(
+    parse.code.some(
+      (instruction) =>
+        instruction.op === "MAKE_ENUM" &&
+        instruction.operand === 1
+    )
+  )
+})
+
 test("泛型函数互相递归复用相同特化", () => {
   const program = compileSource(
     "fn f[T](x: T) -> Void {\n" +

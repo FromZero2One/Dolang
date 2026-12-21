@@ -19,6 +19,7 @@ import type {
   IntLiteral,
   ListLiteral,
   MatchExpr,
+  PropagateExpr,
   ReturnStmt,
   StructDecl,
   StructLiteral,
@@ -448,6 +449,65 @@ test("AST JSON 输出 bigint 字符串与 span", () => {
   )
   assert.equal(json.ast.statements[0].span.file, "test.do")
   assert.equal("type" in json.ast, false)
+})
+
+test("解析后缀错误传播表达式", () => {
+  const result = parseSource(
+    "let a = call()?\n" +
+      "let b = (call())?\n" +
+      "let c = call()??\n" +
+      "let d = call()?.field\n" +
+      "let e = call()?[0]\n" +
+      "let f = call()?()"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const [a, b, c, d, e, f] =
+    result.program.statements as VarDecl[]
+  const propagated = a.initializer as PropagateExpr
+  assert.equal(propagated.kind, "PropagateExpr")
+  assert.equal(propagated.operand.kind, "CallExpr")
+  assert.equal(propagated.span.length, 7)
+
+  const parenthesized = b.initializer as PropagateExpr
+  assert.equal(parenthesized.kind, "PropagateExpr")
+  assert.equal(parenthesized.operand.kind, "CallExpr")
+
+  const nested = c.initializer as PropagateExpr
+  assert.equal(nested.kind, "PropagateExpr")
+  assert.equal(nested.operand.kind, "PropagateExpr")
+
+  const field = d.initializer as FieldExpr
+  assert.equal(field.kind, "FieldExpr")
+  assert.equal(field.target.kind, "PropagateExpr")
+
+  const indexed = e.initializer as IndexExpr
+  assert.equal(indexed.kind, "IndexExpr")
+  assert.equal(indexed.target.kind, "PropagateExpr")
+
+  const called = f.initializer as CallExpr
+  assert.equal(called.kind, "CallExpr")
+  assert.equal(called.callee.kind, "PropagateExpr")
+})
+
+test("错误传播后缀前不允许换行", () => {
+  const result = parseSource("let x = call()\n?")
+  assert.ok(result.diagnostics.length > 0)
+})
+
+test("AST 输出包含错误传播节点", () => {
+  const result = parseSource("let x = call()?")
+  const json = JSON.parse(serializeAstJson(result.program))
+
+  assert.equal(
+    json.ast.statements[0].initializer.kind,
+    "PropagateExpr"
+  )
+  assert.equal(
+    json.ast.statements[0].initializer.operand.kind,
+    "CallExpr"
+  )
+  assert.match(formatAstText(result.program), /PropagateExpr/)
 })
 
 test("AST JSON 保持类型标注字符串兼容", () => {

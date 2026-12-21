@@ -75,6 +75,8 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.target, node.index]
     case "FieldExpr":
       return [node.target, node.field]
+    case "PropagateExpr":
+      return [node.operand]
     case "StructLiteral":
       return [node.typeName, ...node.fields]
     case "StructFieldInit":

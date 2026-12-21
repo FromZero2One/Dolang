@@ -27,6 +27,7 @@ import type {
   MatchExpr,
   Param,
   Program,
+  PropagateExpr,
   ReturnStmt,
   Statement,
   StructDecl,
@@ -1575,7 +1576,12 @@ class Checker {
         this.#checkFieldAssignStmt(statement, scope)
         return
       case "ExprStmt":
-        this.#checkExpression(statement.expression, scope)
+        this.#checkExpression(
+          statement.expression,
+          scope,
+          undefined,
+          true
+        )
         return
       case "Block":
         this.#checkBlock(statement, scope)
@@ -1670,7 +1676,8 @@ class Checker {
     const initializerType = this.#checkExpression(
       decl.initializer,
       scope,
-      expectedType
+      expectedType,
+      true
     )
     const declaredType = invalidVoidType
       ? ERROR_TYPE
@@ -2225,7 +2232,12 @@ class Checker {
         "test 块和顶层不能使用 return"
       )
       if (stmt.value !== undefined) {
-        this.#checkExpression(stmt.value, scope)
+        this.#checkExpression(
+          stmt.value,
+          scope,
+          undefined,
+          true
+        )
       }
       return
     }
@@ -2237,7 +2249,8 @@ class Checker {
         this.#checkExpression(
           stmt.value,
           scope,
-          fn.invalidVoidReturnType
+          fn.invalidVoidReturnType,
+          true
         )
       }
       return
@@ -2245,7 +2258,12 @@ class Checker {
 
     if (fn.returnType === "Void") {
       if (stmt.value !== undefined) {
-        this.#checkExpression(stmt.value, scope)
+        this.#checkExpression(
+          stmt.value,
+          scope,
+          undefined,
+          true
+        )
         this.#report(
           "E3001",
           "Void 函数不能返回值",
@@ -2268,7 +2286,8 @@ class Checker {
     const valueType = this.#checkExpression(
       stmt.value,
       scope,
-      fn.returnType
+      fn.returnType,
+      true
     )
     if (valueType === ERROR_TYPE) {
       return
@@ -2304,7 +2323,12 @@ class Checker {
         `类型名不能作为值使用：${name}`,
         stmt.name.span
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2324,7 +2348,12 @@ class Checker {
           "检查拼写或先声明该名称"
         )
       }
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2342,7 +2371,8 @@ class Checker {
     const valueType = this.#checkExpression(
       stmt.value,
       scope,
-      symbol.type
+      symbol.type,
+      true
     )
     if (valueType === ERROR_TYPE || symbol.type === ERROR_TYPE) {
       return
@@ -2382,7 +2412,12 @@ class Checker {
         stmt.name.span
       )
       this.#checkExpression(stmt.index, scope, "Int")
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2403,7 +2438,12 @@ class Checker {
         )
       }
       this.#checkExpression(stmt.index, scope, "Int")
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2416,7 +2456,12 @@ class Checker {
     this.#checkIndexType(stmt.index, indexType)
 
     if (symbol.type === ERROR_TYPE) {
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2426,7 +2471,12 @@ class Checker {
         "Void 值不能使用索引",
         stmt.name.span
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2439,7 +2489,12 @@ class Checker {
         undefined,
         formatType(symbol.type)
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2452,7 +2507,12 @@ class Checker {
         undefined,
         formatType(symbol.type)
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2460,7 +2520,8 @@ class Checker {
     const valueType = this.#checkExpression(
       stmt.value,
       scope,
-      elementType
+      elementType,
+      true
     )
 
     if (valueType === ERROR_TYPE || elementType === ERROR_TYPE) {
@@ -2500,7 +2561,12 @@ class Checker {
         `类型名不能作为值使用：${name}`,
         stmt.target.span
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2520,14 +2586,24 @@ class Checker {
           "检查拼写或先声明该名称"
         )
       }
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
     this.#setType(stmt.target, symbol.type)
 
     if (symbol.type === ERROR_TYPE) {
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2537,7 +2613,12 @@ class Checker {
         "Void 值不能使用字段",
         stmt.target.span
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2550,7 +2631,12 @@ class Checker {
         undefined,
         formatType(symbol.type)
       )
-      this.#checkExpression(stmt.value, scope)
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
       return
     }
 
@@ -2585,7 +2671,8 @@ class Checker {
     const valueType = this.#checkExpression(
       stmt.value,
       scope,
-      fieldType
+      fieldType,
+      true
     )
     if (valueType === "Void") {
       this.#report(
@@ -2615,7 +2702,8 @@ class Checker {
   #checkExpression(
     expr: Expression,
     scope: Scope,
-    expected?: Type
+    expected?: Type,
+    allowPropagation = false
   ): Type {
     switch (expr.kind) {
       case "IntLiteral":
@@ -2648,7 +2736,126 @@ class Checker {
         return this.#checkStructLiteral(expr, scope, expected)
       case "MatchExpr":
         return this.#checkMatchExpr(expr, scope, expected)
+      case "PropagateExpr":
+        return this.#checkPropagateExpr(
+          expr,
+          scope,
+          allowPropagation
+        )
     }
+  }
+
+  #checkPropagateExpr(
+    expr: PropagateExpr,
+    scope: Scope,
+    allowPropagation: boolean
+  ): Type {
+    if (this.#currentFunction === null) {
+      this.#report(
+        "E3044",
+        "? 只能出现在函数体内",
+        expr.span,
+        "顶层和 test 块请使用 match 显式处理 Option 或 Result"
+      )
+      this.#checkExpression(expr.operand, scope)
+      return ERROR_TYPE
+    }
+
+    if (!allowPropagation) {
+      this.#report(
+        "E3043",
+        "? 只能作为语句值表达式的最外层操作",
+        expr.span,
+        "先把结果绑定到局部变量，再组合其他表达式"
+      )
+      this.#checkExpression(expr.operand, scope)
+      return ERROR_TYPE
+    }
+
+    const operandType = this.#checkExpression(
+      expr.operand,
+      scope
+    )
+    if (operandType === ERROR_TYPE) {
+      return ERROR_TYPE
+    }
+
+    const operandKind = this.#propagationKind(operandType)
+    if (operandKind === undefined) {
+      this.#report(
+        "E3040",
+        `? 只能用于 Option 或 Result，实际得到 ${formatType(operandType)}`,
+        expr.operand.span,
+        "检查操作数类型，或改用 match 显式处理",
+        "Option / Result",
+        formatType(operandType)
+      )
+      return ERROR_TYPE
+    }
+
+    const returnType = this.#currentFunction.returnType
+    if (returnType === ERROR_TYPE) {
+      return ERROR_TYPE
+    }
+
+    const returnKind = this.#propagationKind(returnType)
+    if (returnKind !== operandKind) {
+      this.#report(
+        "E3041",
+        `? 与函数返回类型不匹配：函数返回 ${formatType(returnType)}，操作数是 ${formatType(operandType)}`,
+        expr.span,
+        "在返回 Option 的函数中传播 Option，在返回 Result 的函数中传播 Result",
+        returnKind,
+        operandKind
+      )
+      return ERROR_TYPE
+    }
+
+    if (operandKind === "Result") {
+      const operandError = operandType.args[1]
+      const returnError = returnType.args[1]
+      if (
+        operandError !== ERROR_TYPE &&
+        returnError !== ERROR_TYPE &&
+        !typesEqual(operandError, returnError)
+      ) {
+        this.#report(
+          "E3042",
+          `? 传播的 Result 错误类型不匹配：期望 ${formatType(returnError)}，实际得到 ${formatType(operandError)}`,
+          expr.span,
+          "Result 错误类型必须严格一致，不做隐式转换",
+          formatType(returnError),
+          formatType(operandError)
+        )
+        return ERROR_TYPE
+      }
+    }
+
+    const resultType = operandType.args[0]
+    if (containsErrorType(resultType)) {
+      return ERROR_TYPE
+    }
+
+    this.#setType(expr, resultType)
+    return resultType
+  }
+
+  #propagationKind(
+    type: Type
+  ): "Option" | "Result" | undefined {
+    if (!isTypeApp(type)) {
+      return undefined
+    }
+
+    if (type.name === "Option" && type.args.length === 1) {
+      return "Option"
+    }
+
+    if (type.name === "Result" && type.args.length === 2) {
+      return "Result"
+    }
+
+    return undefined
   }
 
   #checkListLiteral(

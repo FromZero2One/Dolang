@@ -641,3 +641,34 @@ test("格式化接口、实现与类型参数约束", () => {
   assert.equal(second.text, result.text)
   assert.equal(second.changed, false)
 })
+
+test("格式化错误传播后缀与后续后缀", () => {
+  const result = format(
+    "let a=call( ) ?\n" +
+      "let b=call() ? . field\n" +
+      "let c=call() ? [ 0 ]\n" +
+      "let d=call() ? ( 1 )\n" +
+      "let e=call() ? ?\n" +
+      "let f=call() ? + 1\n" +
+      "let g=(call())?\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "let a = call()?\n" +
+      "\n" +
+      "let b = call()?.field\n" +
+      "\n" +
+      "let c = call()?[0]\n" +
+      "\n" +
+      "let d = call()?(1)\n" +
+      "\n" +
+      "let e = call()??\n" +
+      "\n" +
+      "let f = call()? + 1\n" +
+      "\n" +
+      "let g = (call())?\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+})

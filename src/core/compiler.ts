@@ -5,6 +5,7 @@ import type {
   ImplDecl,
   ImplMethod,
   Program,
+  PropagateExpr,
   Statement,
   TestDecl
 } from "./ast.ts"
@@ -27,6 +28,11 @@ import type {
 } from "./bytecode.ts"
 import type { Span } from "./span.ts"
 import type { SemanticModel } from "./semantic.ts"
+import { lowerToHir } from "./hir.ts"
+import type {
+  HirPropagation,
+  TypedHir
+} from "./hir.ts"
 import {
   PRELUDE_ENUM_NAMES,
   PRELUDE_STRUCT_NAMES
@@ -245,11 +251,13 @@ function tryFoldExpression(
     case "ListLiteral":
     case "IndexExpr":
     case "MatchExpr":
+    case "PropagateExpr":
       return undefined
   }
 }
 
 class Compiler {
+  #hir: TypedHir
   #semantic?: SemanticModel
   #constants: ConstantValue[] = []
   #functions: FunctionChunk[] = []
@@ -270,11 +278,13 @@ class Compiler {
   #localCount = 0
   #loopStack: LoopContext[] = []
 
-  constructor(semantic?: SemanticModel) {
-    this.#semantic = semantic
+  constructor(hir: TypedHir) {
+    this.#hir = hir
+    this.#semantic = hir.semantic
   }
 
-  compile(program: Program): CompiledProgram {
+  compile(): CompiledProgram {
+    const program = this.#hir.program
     this.#collectTypeNamesAndAliases(program)
     this.#collectFunctions(program)
     this.#collectImplMethods(program)
@@ -1066,12 +1076,122 @@ class Compiler {
       case "MatchExpr":
         this.#compileMatchExpr(expression)
         return
+      case "PropagateExpr":
+        this.#compilePropagateExpr(expression)
+        return
       case "IntLiteral":
       case "FloatLiteral":
       case "StringLiteral":
       case "BoolLiteral":
         throw new Error("内部错误：字面量未被折叠")
     }
+  }
+
+  #compilePropagateExpr(expression: PropagateExpr): void {
+    const propagation = this.#hir.propagations.get(
+      expression
+    )
+    if (propagation === undefined) {
+      throw new Error(
+        "内部错误：错误传播表达式缺少 HIR 降级信息"
+      )
+    }
+
+    const scrutineeSlot = this.#localCount
+    this.#localCount += 1
+
+    this.#compileExpression(expression.operand)
+    this.#emit(
+      "STORE_LOCAL",
+      scrutineeSlot,
+      expression.operand.span
+    )
+
+    this.#emit("LOAD_LOCAL", scrutineeSlot, expression.span)
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(propagation.kind),
+      expression.span
+    )
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(propagation.earlyVariant),
+      expression.span
+    )
+    this.#emit("ENUM_IS", undefined, expression.span)
+    const jumpEarly = this.#emit(
+      "JUMP_IF_TRUE",
+      undefined,
+      expression.span
+    )
+
+    this.#emit("LOAD_LOCAL", scrutineeSlot, expression.span)
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(0n),
+      expression.span
+    )
+    this.#emit(
+      "LOAD_ENUM_PAYLOAD",
+      undefined,
+      expression.span
+    )
+    const jumpEnd = this.#emit(
+      "JUMP",
+      undefined,
+      expression.span
+    )
+
+    this.#patch(jumpEarly, this.#code.length)
+    this.#emitEarlyReturn(
+      propagation,
+      scrutineeSlot,
+      expression.span
+    )
+    this.#patch(jumpEnd, this.#code.length)
+  }
+
+  #emitEarlyReturn(
+    propagation: HirPropagation,
+    scrutineeSlot: number,
+    span: Span
+  ): void {
+    // 提前返回统一走这里，后续 use 清理只需接入这一处。
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(propagation.kind),
+      span
+    )
+    this.#emit(
+      "PUSH_CONST",
+      this.#addConstant(propagation.earlyVariant),
+      span
+    )
+
+    if (propagation.earlyPayloadIndex !== undefined) {
+      this.#emit("LOAD_LOCAL", scrutineeSlot, span)
+      this.#emit(
+        "PUSH_CONST",
+        this.#addConstant(
+          BigInt(propagation.earlyPayloadIndex)
+        ),
+        span
+      )
+      this.#emit(
+        "LOAD_ENUM_PAYLOAD",
+        undefined,
+        span
+      )
+    }
+
+    this.#emit(
+      "MAKE_ENUM",
+      propagation.earlyPayloadIndex === undefined
+        ? 0
+        : 1,
+      span
+    )
+    this.#emit("RETURN", undefined, span)
   }
 
   #compileEnumVariant(
@@ -1398,5 +1518,11 @@ export function compile(
   program: Program,
   semantic?: SemanticModel
 ): CompiledProgram {
-  return new Compiler(semantic).compile(program)
+  return compileHir(lowerToHir(program, semantic))
+}
+
+export function compileHir(
+  hir: TypedHir
+): CompiledProgram {
+  return new Compiler(hir).compile()
 }

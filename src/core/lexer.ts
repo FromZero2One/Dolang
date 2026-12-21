@@ -387,6 +387,11 @@ class Lexer {
       return
     }
 
+    if (char === "?") {
+      this.#scanFixedToken("Question")
+      return
+    }
+
     switch (char) {
       case "(":
         this.#scanFixedToken("LParen")

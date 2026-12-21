@@ -53,6 +53,7 @@ export type TokenKind =
   | "Greater"
   | "GreaterEqual"
   | "Dot"
+  | "Question"
   | "Invalid"
   | "EOF"
 
