@@ -1,9 +1,11 @@
 import { DiagnosticBag } from "../core/diagnostics.ts"
 import type { Diagnostic } from "../core/diagnostics.ts"
-import { checkProgram } from "../core/checker.ts"
-import { compile } from "../core/compiler.ts"
 import { formatSource } from "../core/formatter.ts"
 import { parse } from "../core/parser.ts"
+import {
+  analyzeSource,
+  compileSource
+} from "../core/pipeline.ts"
 import { execute, executeTests } from "../core/vm.ts"
 import { formatAstText, serializeAstJson } from "./astOutput.ts"
 import { parseCliArgs } from "./args.ts"
@@ -115,13 +117,11 @@ function runCheck(
   invocation: CommandInvocation,
   readResult: SourceFileReadSuccess
 ): CliResult {
-  const parseResult = parse(readResult.text, readResult.file)
-  let diagnostics = parseResult.diagnostics
-
-  if (!hasErrors(diagnostics)) {
-    const checkResult = checkProgram(parseResult.program)
-    diagnostics = [...diagnostics, ...checkResult.diagnostics]
-  }
+  const analysis = analyzeSource(
+    readResult.text,
+    readResult.file
+  )
+  let diagnostics = analysis.diagnostics
 
   diagnostics = applyDenyWarnings(
     diagnostics,
@@ -182,15 +182,15 @@ function runParse(
     }
   }
 
-  const checkResult = checkProgram(parseResult.program)
-  const diagnostics = [
-    ...parseResult.diagnostics,
-    ...checkResult.diagnostics
-  ]
+  const analysis = analyzeSource(
+    readResult.text,
+    readResult.file
+  )
+  const diagnostics = analysis.diagnostics
   const bag = diagnosticsToBag(diagnostics)
   const stdout = invocation.json
-    ? serializeAstJson(checkResult.program)
-    : formatAstText(checkResult.program, true)
+    ? serializeAstJson(analysis.program)
+    : formatAstText(analysis.program, true)
   const stderr =
     diagnostics.length > 0
       ? diagnosticOutput(bag, invocation.json)
@@ -207,24 +207,14 @@ function runRun(
   invocation: CommandInvocation,
   readResult: SourceFileReadSuccess
 ): CliResult {
-  const parseResult = parse(readResult.text, readResult.file)
-  let compileDiagnostics = parseResult.diagnostics
-  let checkResult:
-    | ReturnType<typeof checkProgram>
-    | undefined
-
-  if (!hasErrors(compileDiagnostics)) {
-    checkResult = checkProgram(parseResult.program)
-    compileDiagnostics = [
-      ...compileDiagnostics,
-      ...checkResult.diagnostics
-    ]
-  }
-
-  compileDiagnostics = applyDenyWarnings(
-    compileDiagnostics,
-    invocation.denyWarnings
+  const compilation = compileSource(
+    readResult.text,
+    readResult.file,
+    {
+      denyWarnings: invocation.denyWarnings
+    }
   )
+  const compileDiagnostics = compilation.diagnostics
 
   if (hasErrors(compileDiagnostics)) {
     return {
@@ -237,11 +227,11 @@ function runRun(
     }
   }
 
-  const compiled = compile(
-    parseResult.program,
-    checkResult?.semantic
-  )
-  const execution = execute(compiled)
+  if (compilation.compiled === undefined) {
+    throw new Error("内部错误：编译成功但缺少字节码")
+  }
+
+  const execution = execute(compilation.compiled)
   const diagnostics = [
     ...compileDiagnostics,
     ...execution.diagnostics
@@ -265,24 +255,14 @@ function runTest(
   invocation: CommandInvocation,
   readResult: SourceFileReadSuccess
 ): CliResult {
-  const parseResult = parse(readResult.text, readResult.file)
-  let compileDiagnostics = parseResult.diagnostics
-  let checkResult:
-    | ReturnType<typeof checkProgram>
-    | undefined
-
-  if (!hasErrors(compileDiagnostics)) {
-    checkResult = checkProgram(parseResult.program)
-    compileDiagnostics = [
-      ...compileDiagnostics,
-      ...checkResult.diagnostics
-    ]
-  }
-
-  compileDiagnostics = applyDenyWarnings(
-    compileDiagnostics,
-    invocation.denyWarnings
+  const compilation = compileSource(
+    readResult.text,
+    readResult.file,
+    {
+      denyWarnings: invocation.denyWarnings
+    }
   )
+  const compileDiagnostics = compilation.diagnostics
 
   if (hasErrors(compileDiagnostics)) {
     return {
@@ -295,11 +275,11 @@ function runTest(
     }
   }
 
-  const compiled = compile(
-    parseResult.program,
-    checkResult?.semantic
-  )
-  const execution = executeTests(compiled)
+  if (compilation.compiled === undefined) {
+    throw new Error("内部错误：编译成功但缺少字节码")
+  }
+
+  const execution = executeTests(compilation.compiled)
   const diagnostics = [
     ...compileDiagnostics,
     ...execution.diagnostics
