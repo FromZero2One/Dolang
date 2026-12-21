@@ -767,7 +767,7 @@ test("解析泛型声明、类型参数与类型实参", () => {
       "struct Box[T] {\n" +
       "    value: T\n" +
       "}\n" +
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
       "    Some(T)\n" +
       "    None\n" +
       "}\n" +

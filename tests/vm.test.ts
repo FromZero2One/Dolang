@@ -942,22 +942,22 @@ test("泛型函数、结构体与枚举运行语义", () => {
       "struct Box[T] {\n" +
       "    value: T\n" +
       "}\n" +
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
       "    Some(T)\n" +
       "    None\n" +
       "}\n" +
-      "type IntOption = Option[Int]\n" +
-      "fn unwrap_or[T](value: Option[T], fallback: T) -> T {\n" +
+      "type IntMaybe = Maybe[Int]\n" +
+      "fn unwrap_or[T](value: Maybe[T], fallback: T) -> T {\n" +
       "    return match value {\n" +
-      "        Option.Some(inner) => inner\n" +
-      "        Option.None => fallback\n" +
+      "        Maybe.Some(inner) => inner\n" +
+      "        Maybe.None => fallback\n" +
       "    }\n" +
       "}\n" +
       "let box = Box { value: 1 }\n" +
       "box.value = 2\n" +
-      "let some = Option.Some(\"ok\")\n" +
-      "let none: Option[Int] = Option.None\n" +
-      "let alias: IntOption = IntOption.Some(11)\n" +
+      "let some = Maybe.Some(\"ok\")\n" +
+      "let none: Maybe[Int] = Maybe.None\n" +
+      "let alias: IntMaybe = IntMaybe.Some(11)\n" +
       "print(identity(7))\n" +
       "print(first([8, 9]))\n" +
       "print(box)\n" +
@@ -973,10 +973,58 @@ test("泛型函数、结构体与枚举运行语义", () => {
     "7\n" +
       "8\n" +
       "Box { value: 2 }\n" +
-      "Option.Some(\"ok\")\n" +
-      "Option.Some(11)\n" +
+      "Maybe.Some(\"ok\")\n" +
+      "Maybe.Some(11)\n" +
       "ok\n" +
       "10\n"
+  )
+})
+
+test("预置 Option、Result 与 Error 运行语义", () => {
+  const result = runSource(
+    "fn unwrap[T](value: Option[T], fallback: T) -> T {\n" +
+      "    return match value {\n" +
+      "        Option.Some(inner) => inner\n" +
+      "        Option.None => fallback\n" +
+      "    }\n" +
+      "}\n" +
+      "fn unwrap_result[T, E](\n" +
+      "    value: Result[T, E],\n" +
+      "    fallback: T\n" +
+      ") -> T {\n" +
+      "    return match value {\n" +
+      "        Result.Ok(inner) => inner\n" +
+      "        Result.Err(failure) => fallback\n" +
+      "    }\n" +
+      "}\n" +
+      "let some = Option.Some(1)\n" +
+      "let none: Option[Int] = Option.None\n" +
+      "let ok: Result[Int, String] = Result.Ok(1)\n" +
+      "let err: Result[Int, String] = Result.Err(\"bad\")\n" +
+      "let error = Error { code: \"E1\", message: \"bad\" }\n" +
+      "print(some)\n" +
+      "print(none)\n" +
+      "print(ok)\n" +
+      "print(err)\n" +
+      "print(error)\n" +
+      "print(unwrap(some, 0))\n" +
+      "print(unwrap(none, 2))\n" +
+      "print(unwrap_result(ok, 0))\n" +
+      "print(unwrap_result(err, 4))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Option.Some(1)\n" +
+      "Option.None\n" +
+      "Result.Ok(1)\n" +
+      "Result.Err(\"bad\")\n" +
+      "Error { code: \"E1\", message: \"bad\" }\n" +
+      "1\n" +
+      "2\n" +
+      "1\n" +
+      "4\n"
   )
 })
 

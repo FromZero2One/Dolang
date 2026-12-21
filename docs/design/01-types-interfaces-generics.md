@@ -112,25 +112,25 @@ fn sort[T: Comparable](xs: [T]) -> Void {
 第一阶段优先使用 `enum` / ADT 表达 tagged union：
 
 ```do
-enum Option[T] {
-    Some(T)
-    None
+enum Maybe[T] {
+    Just(T)
+    Nothing
 }
 ```
 
 T6 已落地非泛型版本，构造与匹配使用显式枚举名：`Shape.Circle(3.0)`、`Shape.Empty`、`Shape.Circle(radius) => ...`。
 
-T7 设计泛型枚举：
+T7 设计泛型枚举；`Option[T]` 与 `Result[T, E]` 是 1.3 预置的同类泛型枚举：
 
 ```do
-enum Option[T] {
-    Some(T)
-    None
+enum Maybe[T] {
+    Just(T)
+    Nothing
 }
 
-enum Result[T, E] {
-    Ok(T)
-    Err(E)
+enum Outcome[T, E] {
+    Success(T)
+    Failure(E)
 }
 ```
 
@@ -211,7 +211,7 @@ match shape {
 7. 首版不做调用点显式类型实参，类型实参由参数、构造载荷和期望类型推断。
 8. 泛型数据运行时擦除类型实参；泛型函数编译期单态化。
 9. 类型收窄只发生在 `match` 分支，不引入 `is`、匿名联合或流敏感收窄。
-10. 泛型枚举语法为 `enum Option[T]`，构造为 `Option.Some(1)` / `Option.None`，模式不写类型实参。
+10. 泛型枚举语法为 `enum Maybe[T]`；预置 `Option` / `Result` 使用同一机制，构造为 `Option.Some(1)` / `Option.None`，模式不写类型实参。
 11. 递归类型不在首版泛型范围内，现有 `E3018` 继续生效。
 
 ### 5.2 后续单独立项
@@ -313,16 +313,6 @@ fn first[T](xs: [T]) -> T {
 
 struct Box[T] {
     value: T
-}
-
-enum Option[T] {
-    Some(T)
-    None
-}
-
-enum Result[T, E] {
-    Ok(T)
-    Err(E)
 }
 
 interface Comparable {
@@ -441,7 +431,7 @@ let result = match value {
 - 穷尽性按枚举分支集合检查，与类型实参无关。
 - `match` 是首版唯一的类型收窄机制；不引入 `is`、匿名联合类型、类型守卫或流敏感收窄。
 - 分支结束后不保留收窄状态；分支绑定不可变、禁止遮蔽并遵守保留名规则。
-- `Option` / `Result` 后续作为标准库泛型枚举实现，不享有编译器特殊语法；`?` / `try` 传播语法由错误模型批次单独设计。
+- `Option` / `Result` 已作为预置泛型枚举实现，不享有编译器特殊语法；`?` / `try` 传播语法由错误模型后续批次单独设计。
 
 ### 9.8 递归类型
 
@@ -501,7 +491,7 @@ let result = match value {
 3. 泛型结构体与泛型枚举：构造推断、字段访问、模式匹配、穷尽性（已实现）。
 4. 接口与实现：显式 `impl`、签名匹配、约束登记与受约束方法调用（已实现）。
 5. 泛型函数：调用推断、约束检查、单态化与多态递归限制（已实现）。
-6. 泛型 `Option` / `Result` 与标准接口在后续错误处理批次落地（待实现）。
+6. 预置 `Option` / `Result` / `Error` 已落地；`?` 错误传播与标准错误接口待实现。
 
 验收标准：
 

@@ -1084,7 +1084,7 @@ test("泛型函数、结构体与枚举类型推断", () => {
       "struct Box[T] {\n" +
       "    value: T\n" +
       "}\n" +
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
       "    Some(T)\n" +
       "    None\n" +
       "}\n" +
@@ -1095,22 +1095,22 @@ test("泛型函数、结构体与枚举类型推断", () => {
       "let d: [Int] = wrap([])\n" +
       "let box: IntBox = Box { value: 1 }\n" +
       "box.value = 2\n" +
-      "let some = Option.Some(\"ok\")\n" +
-      "let none: Option[Int] = Option.None\n" +
+      "let some = Maybe.Some(\"ok\")\n" +
+      "let none: Maybe[Int] = Maybe.None\n" +
       "let text = match some {\n" +
-      "    Option.Some(value) => value\n" +
-      "    Option.None => \"none\"\n" +
+      "    Maybe.Some(value) => value\n" +
+      "    Maybe.None => \"none\"\n" +
       "}\n"
   )
 
   assert.equal(checked.diagnostics.length, 0)
   assert.equal(
     (checked.program.statements[12] as VarDecl).type,
-    "Option[String]"
+    "Maybe[String]"
   )
   assert.equal(
     (checked.program.statements[13] as VarDecl).type,
-    "Option[Int]"
+    "Maybe[Int]"
   )
 })
 
@@ -1136,11 +1136,11 @@ test("泛型类型不透明与错误诊断", () => {
   )
   assert.deepEqual(
     codes(
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
         "    Some(T)\n" +
         "    None\n" +
         "}\n" +
-        "let x = Option.None"
+        "let x = Maybe.None"
     ),
     ["E3032"]
   )
@@ -1318,13 +1318,13 @@ test("泛型期望类型传播到 match 分支", () => {
         "    Yes\n" +
         "    No\n" +
         "}\n" +
-        "enum Option[T] {\n" +
+        "enum Maybe[T] {\n" +
         "    Some(T)\n" +
         "    None\n" +
         "}\n" +
-        "let value: Option[Int] = match Flag.Yes {\n" +
-        "    Flag.Yes => Option.None\n" +
-        "    Flag.No => Option.None\n" +
+        "let value: Maybe[Int] = match Flag.Yes {\n" +
+        "    Flag.Yes => Maybe.None\n" +
+        "    Flag.No => Maybe.None\n" +
         "}"
     ),
     []
@@ -1343,7 +1343,7 @@ test("泛型嵌套推断保持内层类型独立", () => {
         "struct Box[T] {\n" +
         "    value: T\n" +
         "}\n" +
-        "enum Option[T] {\n" +
+        "enum Maybe[T] {\n" +
         "    Some(T)\n" +
         "    None\n" +
         "}\n" +
@@ -1351,7 +1351,7 @@ test("泛型嵌套推断保持内层类型独立", () => {
         "let value = pair(identity(1), 2)\n" +
         "let nested: Box[[Int]] = Box { value: identity([]) }\n" +
         "let items: [[Int]] = [identity([])]\n" +
-        "let some: Option[[Int]] = Option.Some(identity([]))"
+        "let some: Maybe[[Int]] = Maybe.Some(identity([]))"
     ),
     []
   )
@@ -1366,14 +1366,14 @@ test("直接泛型递归保持类型实参并传播期望类型", () => {
         "    }\n" +
         "    return repeat([], n - 1)\n" +
         "}\n" +
-        "enum Option[T] {\n" +
+        "enum Maybe[T] {\n" +
         "    Some(T)\n" +
         "    None\n" +
         "}\n" +
-        "fn keep[T](value: Option[T]) -> Option[T] {\n" +
+        "fn keep[T](value: Maybe[T]) -> Maybe[T] {\n" +
         "    return match value {\n" +
-        "        Option.Some(inner) => Option.Some(inner)\n" +
-        "        Option.None => keep(Option.None)\n" +
+        "        Maybe.Some(inner) => Maybe.Some(inner)\n" +
+        "        Maybe.None => keep(Maybe.None)\n" +
         "    }\n" +
         "}"
     ),
@@ -1384,33 +1384,138 @@ test("直接泛型递归保持类型实参并传播期望类型", () => {
 test("泛型枚举别名的模式匹配保留类型实参", () => {
   assert.deepEqual(
     codes(
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
         "    Some(T)\n" +
         "    None\n" +
         "}\n" +
-        "type IntOption = Option[Int]\n" +
-        "let value: Option[Int] = Option.Some(1)\n" +
+        "type IntMaybe = Maybe[Int]\n" +
+        "let value: Maybe[Int] = Maybe.Some(1)\n" +
         "let result = match value {\n" +
-        "    IntOption.Some(n) => n\n" +
-        "    IntOption.None => 0\n" +
+        "    IntMaybe.Some(n) => n\n" +
+        "    IntMaybe.None => 0\n" +
         "}"
     ),
     []
   )
   assert.deepEqual(
     codes(
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
         "    Some(T)\n" +
         "    None\n" +
         "}\n" +
-        "type IntOption = Option[Int]\n" +
-        "let value: Option[String] = Option.Some(\"x\")\n" +
+        "type IntMaybe = Maybe[Int]\n" +
+        "let value: Maybe[String] = Maybe.Some(\"x\")\n" +
         "let result = match value {\n" +
-        "    IntOption.Some(n) => n\n" +
-        "    IntOption.None => \"\"\n" +
+        "    IntMaybe.Some(n) => n\n" +
+        "    IntMaybe.None => \"\"\n" +
         "}"
     ),
     ["E3022", "E3022"]
+  )
+})
+
+test("预置 Option、Result 与 Error 的类型检查和推断", () => {
+  const checked = checkSource(
+    "type IntOption = Option[Int]\n" +
+      "let some = Option.Some(1)\n" +
+      "let none: Option[Int] = Option.None\n" +
+      "let ok: Result[Int, String] = Result.Ok(1)\n" +
+      "let err: Result[Int, String] = Result.Err(\"bad\")\n" +
+      "let alias: IntOption = IntOption.Some(2)\n" +
+      "let error = Error { code: \"E1\", message: \"bad\" }\n" +
+      "let code: String = error.code\n" +
+      "let message: String = error.message\n" +
+      "let option_value = match some {\n" +
+      "    Option.Some(value) => value\n" +
+      "    Option.None => 0\n" +
+      "}\n" +
+      "let result_value = match ok {\n" +
+      "    Result.Ok(value) => value\n" +
+      "    Result.Err(failure) => 0\n" +
+      "}\n"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+  assert.equal(checked.program.statements.length, 11)
+  const variables = new Map(
+    checked.program.statements
+      .filter(
+        (statement): statement is VarDecl =>
+          statement.kind === "VarDecl"
+      )
+      .map((statement) => [
+        statement.name.name,
+        statement
+      ])
+  )
+  assert.equal(variables.get("some")?.type, "Option[Int]")
+  assert.equal(variables.get("none")?.type, "Option[Int]")
+  assert.equal(
+    variables.get("ok")?.type,
+    "Result[Int, String]"
+  )
+  assert.equal(
+    variables.get("err")?.type,
+    "Result[Int, String]"
+  )
+  assert.equal(variables.get("alias")?.type, "Option[Int]")
+  assert.equal(variables.get("error")?.type, "Error")
+  assert.equal(variables.get("code")?.type, "String")
+  assert.equal(variables.get("message")?.type, "String")
+  assert.equal(
+    variables.get("option_value")?.type,
+    "Int"
+  )
+  assert.equal(
+    variables.get("result_value")?.type,
+    "Int"
+  )
+})
+
+test("预置类型名不可重定义", () => {
+  assert.deepEqual(
+    codes(
+      "enum Option[T] {\n" +
+        "    Some(T)\n" +
+        "    None\n" +
+        "}"
+    ),
+    ["E3013"]
+  )
+  assert.deepEqual(
+    codes(
+      "enum Result[T, E] {\n" +
+        "    Ok(T)\n" +
+        "    Err(E)\n" +
+        "}"
+    ),
+    ["E3013"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Error {\n" +
+        "    message: String\n" +
+        "}"
+    ),
+    ["E3013"]
+  )
+  assert.deepEqual(codes("let Option = 1"), ["E3013"])
+  assert.deepEqual(
+    codes("fn Result() -> Void {}"),
+    ["E3013"]
+  )
+})
+
+test("预置泛型类型缺少期望类型时报 E3032", () => {
+  assert.deepEqual(codes("let value = Option.None"), [
+    "E3032"
+  ])
+  assert.deepEqual(codes("let value = Result.Ok(1)"), [
+    "E3032"
+  ])
+  assert.deepEqual(
+    codes("let value = Result.Err(\"bad\")"),
+    ["E3032"]
   )
 })
 

@@ -28,6 +28,10 @@ import type {
 import type { Span } from "./span.ts"
 import type { SemanticModel } from "./semantic.ts"
 import {
+  PRELUDE_ENUM_NAMES,
+  PRELUDE_STRUCT_NAMES
+} from "./prelude.ts"
+import {
   containsTypeVariable,
   formatType,
   substituteType
@@ -287,6 +291,13 @@ class Compiler {
 
   #collectTypeNamesAndAliases(program: Program): void {
     const aliasTargets = new Map<string, string>()
+
+    for (const name of PRELUDE_ENUM_NAMES) {
+      this.#enumNames.add(name)
+    }
+    for (const name of PRELUDE_STRUCT_NAMES) {
+      this.#structNames.add(name)
+    }
 
     for (const statement of program.statements) {
       if (statement.kind === "EnumDecl") {

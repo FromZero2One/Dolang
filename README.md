@@ -154,21 +154,20 @@ struct Box[T] {
     value: T
 }
 
-enum Option[T] {
-    Some(T)
-    None
-}
-
 let box: Box[[Int]] = Box { value: [1] }
 let some = Option.Some("ok")
 let none: Option[Int] = Option.None
+let ok: Result[Int, String] = Result.Ok(1)
+let error = Error { code: "E1", message: "bad" }
 
 print(identity(1))
 print(box)
 print(some)
+print(ok)
+print(error)
 ```
 
-泛型函数、泛型结构体和泛型枚举只能顶层声明，类型实参由调用或构造上下文推断。类型参数可声明单接口约束 `T: Interface`；多接口约束、泛型类型别名和调用点显式类型实参暂不支持。
+泛型函数、泛型结构体和泛型枚举只能顶层声明，类型实参由调用或构造上下文推断。`Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义。类型参数可声明单接口约束 `T: Interface`；多接口约束、泛型类型别名和调用点显式类型实参暂不支持。
 
 ### 接口与约束
 
@@ -348,7 +347,7 @@ npm test
 - 递归结构体、递归枚举和递归泛型类型
 - 泛型类型别名与调用点显式类型实参
 - 接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法和关联类型
-- 预置/标准库 `Option` / `Result` 与 `?` 错误传播
+- `?` 错误传播与标准错误接口
 - 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
 - 字符串插值、切片语法和标准库字符串函数

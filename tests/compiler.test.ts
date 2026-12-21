@@ -509,6 +509,30 @@ test("泛型结构体别名在运行时规范化为基础类型名", () => {
   assert.equal(program.constants.includes("IntBox"), false)
 })
 
+test("预置 Option、Result 与 Error 无需声明即可编译", () => {
+  const program = compileSource(
+    "let some = Option.Some(1)\n" +
+      "let none: Option[Int] = Option.None\n" +
+      "let ok: Result[Int, String] = Result.Ok(1)\n" +
+      "let err: Result[Int, String] = Result.Err(\"bad\")\n" +
+      "type IntOption = Option[Int]\n" +
+      "let alias: IntOption = IntOption.Some(2)\n" +
+      "type AppError = Error\n" +
+      "let app_error: AppError = AppError {\n" +
+      "    code: \"E2\",\n" +
+      "    message: \"bad\"\n" +
+      "}\n"
+  )
+
+  assert.ok(program.constants.includes("Option"))
+  assert.ok(program.constants.includes("Result"))
+  assert.ok(program.constants.includes("Error"))
+  assert.equal(program.constants.includes("IntOption"), false)
+  assert.equal(program.constants.includes("AppError"), false)
+  assert.ok(mainOps(program).includes("MAKE_ENUM"))
+  assert.ok(mainOps(program).includes("MAKE_STRUCT"))
+})
+
 test("泛型函数互相递归复用相同特化", () => {
   const program = compileSource(
     "fn f[T](x: T) -> Void {\n" +

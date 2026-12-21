@@ -65,6 +65,10 @@ import type {
   TypeVariable
 } from "./types.ts"
 import { SemanticModel } from "./semantic.ts"
+import {
+  PRELUDE_DECLARATIONS,
+  PRELUDE_TYPE_NAMES
+} from "./prelude.ts"
 
 export interface CheckResult {
   program: Program
@@ -84,7 +88,10 @@ const RESERVED_NAMES = new Set([
   "Float",
   "String",
   "Bool",
-  "Void"
+  "Void",
+  "Option",
+  "Result",
+  "Error"
 ])
 
 const BUILTIN_FUNCTIONS = new Set([
@@ -330,6 +337,7 @@ class Checker {
   #reportedGenericRecursionCycles = new Set<string>()
 
   check(program: Program): void {
+    this.#collectPreludeDeclarations()
     this.#collectTypeDeclarations(program)
     this.#prepareTypeParameters()
     this.#resolveAllTypeDeclarations()
@@ -338,6 +346,73 @@ class Checker {
     this.#collectImpls(program)
     this.#checkStatements(program.statements, this.#globalScope, true)
     this.#checkGenericRecursion()
+  }
+
+  #collectPreludeDeclarations(): void {
+    for (const statement of PRELUDE_DECLARATIONS) {
+      const typeParams = this.#createPreludeTypeParameters(
+        statement.typeParams
+      )
+      const typeEnvironment = new Map(
+        typeParams.map((param) => [
+          param.name,
+          param.variable
+        ])
+      )
+
+      if (statement.kind === "EnumDecl") {
+        const variants: EnumVariantSymbol[] =
+          statement.variants.map((variant) => ({
+            name: variant.name.name,
+            payloadTypeNodes: variant.payloadTypes,
+            payloadTypes: [],
+            span: variant.name.span
+          }))
+        this.#enums.set(statement.name.name, {
+          name: statement.name.name,
+          typeParamNodes: statement.typeParams,
+          typeParams,
+          typeEnvironment,
+          variants,
+          variantMap: new Map(
+            variants.map((variant) => [
+              variant.name,
+              variant
+            ])
+          ),
+          span: statement.name.span
+        })
+        continue
+      }
+
+      this.#structs.set(statement.name.name, {
+        name: statement.name.name,
+        typeParamNodes: statement.typeParams,
+        typeParams,
+        typeEnvironment,
+        fields: statement.fields,
+        fieldTypes: new Map(),
+        span: statement.name.span
+      })
+    }
+  }
+
+  #createPreludeTypeParameters(
+    nodes: TypeParam[]
+  ): TypeParameterSymbol[] {
+    return nodes.map((node) => {
+      const variable = typeVariable(
+        ++this.#nextTypeVariableId,
+        node.name.name
+      )
+      const symbol: TypeParameterSymbol = {
+        name: node.name.name,
+        variable,
+        span: node.name.span
+      }
+      this.#typeParametersById.set(variable.id, symbol)
+      return symbol
+    })
   }
 
   #collectTypeDeclarations(program: Program): void {
@@ -510,6 +585,9 @@ class Checker {
 
   #prepareTypeParameters(): void {
     for (const struct of this.#structs.values()) {
+      if (PRELUDE_TYPE_NAMES.has(struct.name)) {
+        continue
+      }
       struct.typeParams = this.#createTypeParameters(
         struct.typeParamNodes,
         struct.name
@@ -523,6 +601,9 @@ class Checker {
     }
 
     for (const enumSymbol of this.#enums.values()) {
+      if (PRELUDE_TYPE_NAMES.has(enumSymbol.name)) {
+        continue
+      }
       enumSymbol.typeParams = this.#createTypeParameters(
         enumSymbol.typeParamNodes,
         enumSymbol.name

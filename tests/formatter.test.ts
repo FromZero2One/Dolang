@@ -571,7 +571,7 @@ test("格式化泛型声明与类型实参", () => {
   const result = format(
     "fn first[T](xs:[T])->T{return xs[0]}\n" +
       "struct Box[T]{value:T}\n" +
-      "enum Option[T]{Some(T);None}\n" +
+      "enum Maybe[T]{Some(T);None}\n" +
       "let box:Box[[Int]]=Box{value:[1]}\n"
   )
 
@@ -586,12 +586,34 @@ test("格式化泛型声明与类型实参", () => {
       "    value: T\n" +
       "}\n" +
       "\n" +
-      "enum Option[T] {\n" +
+      "enum Maybe[T] {\n" +
       "    Some(T)\n" +
       "    None\n" +
       "}\n" +
       "\n" +
       "let box: Box[[Int]] = Box { value: [1] }\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+})
+
+test("格式化预置 Option、Result 与 Error 使用", () => {
+  const result = format(
+    "let some=Option.Some(1)\n" +
+      "let none:Option[Int]=Option.None\n" +
+      "let ok:Result[Int,String]=Result.Ok(1)\n" +
+      "let error=Error{code:\"E1\",message:\"bad\"}\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "let some = Option.Some(1)\n" +
+      "\n" +
+      "let none: Option[Int] = Option.None\n" +
+      "\n" +
+      "let ok: Result[Int, String] = Result.Ok(1)\n" +
+      "\n" +
+      "let error = Error { code: \"E1\", message: \"bad\" }\n"
   )
   assert.equal(result.diagnostics.length, 0)
 })

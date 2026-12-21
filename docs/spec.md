@@ -33,7 +33,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
   - 类型名匹配 `^[A-Z][A-Za-z0-9]*$`（`PascalCase`）
   - 违反时默认给 warning（`W1001` / `W1002`），`--deny-warnings` 时升级为 error
 - 禁止变量遮蔽：内层作用域不得声明与外层同名的变量
-- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void` 在**任何作用域**都不可重定义；`Self` 用于接口与实现签名，不能作为用户类型名或类型参数名
+- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void`、`Option`、`Result`、`Error` 在**任何作用域**都不可重定义；`Self` 用于接口与实现签名，不能作为用户类型名或类型参数名
 - 未来关键字：`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
 
 ## 3. 词法
@@ -322,14 +322,11 @@ struct Box[T] {
     value: T
 }
 
-enum Option[T] {
-    Some(T)
-    None
-}
-
 let box: Box[[Int]] = Box { value: [1] }
 let some = Option.Some("ok")
 let none: Option[Int] = Option.None
+let ok: Result[Int, String] = Result.Ok(1)
+let error = Error { code: "E1", message: "bad" }
 let text = match some {
     Option.Some(value) => value
     Option.None => "none"
@@ -387,7 +384,16 @@ assert(max(1, 2) == 2)
 - 接口不能作为变量、参数、字段或返回值的运行时类型，例如 `let x: Comparable = 1` 报 `E3037`。
 - 接口方法调用在泛型函数单态化后解析到具体 `impl`，不生成运行时虚表。
 - 暂不支持接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法、关联类型、泛型类型别名和调用点显式类型实参。
-- `Option` / `Result` 不是预置类型；用户可以自定义 `enum Option[T]`，但标准错误模型与 `?` 传播尚未实现。
+- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义；`?` 错误传播尚未实现。
+
+#### 4.5.1 预置类型
+
+- `Option[T]`：泛型枚举，分支为 `Option.Some(T)` 与 `Option.None`。
+- `Result[T, E]`：泛型枚举，分支为 `Result.Ok(T)` 与 `Result.Err(E)`。
+- `Error`：普通结构体，字段为 `code: String` 与 `message: String`。
+- 预置声明不注入用户 `Program` AST；检查器与编译器共享同一份预置定义，因此 `parse --json`、`parse --types` 和格式化输出不会凭空出现预置声明。
+- `Option` / `Result` / `Error` 是保留名；用户不能重新声明同名类型，也不能用这些名称声明变量、函数或参数。
+- `Option` / `Result` 复用普通泛型枚举的构造、类型推断、`match` 和穷尽性规则；`Error` 复用普通结构体的构造与字段访问规则。
 
 ### 4.6 完整示例
 
@@ -452,7 +458,7 @@ test "fib 前几项" {
 - 接口与 `impl` 只能顶层声明；接口显式实现，`Self` 只用于接口与实现签名；接口方法只能通过受约束泛型类型参数调用。
 - 类型不满足接口约束报 `E3033`；接口实现不匹配报 `E3034`；重复实现报 `E3035`；接口方法调用不可用报 `E3036`；接口作为运行时类型报 `E3037`。
 - 暂不支持接口值、动态分派、默认方法、接口继承、多接口约束、泛型类型别名、调用点显式类型实参、泛型 `impl`、泛型方法和关联类型。
-- `Option` / `Result` 不是预置类型；用户可以自定义 `enum Option[T]`，但标准错误模型与 `?` 传播尚未实现。
+- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义；`?` 错误传播尚未实现。
 - `match` 只支持枚举值；非枚举待匹配值报 `E3008`，`Void` 待匹配值报 `E3010`。
 - `match` 分支结果类型必须一致；`Void` 分支只能全部为 `Void`，与其他类型混用报 `E3010`。
 - `match` 必须穷尽枚举分支或使用 `_`；缺少分支报 `E3023`，重复分支或错误枚举报 `E3022`，未知分支报 `E3021`。
@@ -810,7 +816,7 @@ dolang --version
 - `const`（`let` 即不可变，已预留为关键字）
 - 递归结构体、递归枚举、递归泛型类型、泛型类型别名、调用点显式类型实参
 - 接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法和关联类型
-- 预置 `Option` / `Result`、`Error` 与 `?` 错误传播
+- `?` 错误传播与标准错误接口
 - 闭包与一等函数
 - 模块与导入（`import` 已预留为关键字）、多文件、程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
@@ -869,7 +875,7 @@ dolang --version
 非目标：
 
 - 不同时引入 Go 的固定数组和切片两套概念；先只做动态列表。
-- M9 阶段暂不支持映射和预置 `Option` / `Result`；泛型与枚举已分别由 T7 / T6 落地（见第 15、16 节），字符串基础语义见 5.5。
+- M9 阶段暂不支持映射；泛型与枚举已分别由 T7 / T6 落地（见第 15、16 节），1.3 已补预置 `Option` / `Result` / `Error`，`?` 仍待实现，字符串基础语义见 5.5。
 - 暂不支持列表 `==` / `!=`、切片语法和列表推导式。
 
 已确认的语义决策：
@@ -877,7 +883,7 @@ dolang --version
 - 列表采用引用语义，赋值和传参不复制列表。
 - `let` 只冻结变量绑定，不冻结列表内容。
 - `for` 采用浅快照遍历，不实时跟踪原列表长度变化。
-- 空列表 `pop` 先作为运行时错误 `E4007`，暂不引入 `Option` / `Result`。
+- 空列表 `pop` 仍作为运行时错误 `E4007`，不改为 `Option` / `Result`。
 - 列表禁止 `==` / `!=`，避免引用相等与内容相等混淆。
 - `range(n)` 返回真实 `[Int]` 列表，不是惰性范围；大 `n` 的内存风险留待后续优化。
 - `len` 在 M9 阶段先只支持列表；T3 已扩展为同时支持 `String`（见 5.4 / 5.5）。
@@ -984,7 +990,7 @@ for index in range(len(numbers)) {
 
 ### 14.7 实现设计
 
-- **类型系统**：内部 `Type` 从字符串联合扩展为结构化类型 `PrimitiveType | TypeApp | TypeVariable | ErrorType`；`TypeApp` 为 `{ name: string, args: Type[] }`，`[T]` 内部表示为 `TypeApp("List", [T])`，`Box[T]`、`Option[T]` 等用户泛型复用同一表示；`TypeVariable` 表示泛型声明中的类型参数。AST 的 `type` 字段和诊断中的类型文本仍序列化为 `"[Int]"` 形式。
+- **类型系统**：内部 `Type` 从字符串联合扩展为结构化类型 `PrimitiveType | TypeApp | TypeVariable | ErrorType`；`TypeApp` 为 `{ name: string, args: Type[] }`，`[T]` 内部表示为 `TypeApp("List", [T])`，`Box[T]`、`Option[T]` 等泛型复用同一表示；`TypeVariable` 表示泛型声明中的类型参数。AST 的 `type` 字段和诊断中的类型文本仍序列化为 `"[Int]"` 形式。
 - **AST**：已新增 `ListLiteral`、`IndexExpr`、`IndexAssignStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`。`typeAnnotation` / `returnType` 使用结构化 `TypeNode`；AST JSON 输出仍保持字符串形式以兼容。
 - **解析器**：已支持 `[` / `]` 括号深度（内部换行忽略）、列表字面量、索引表达式、索引赋值；索引赋值通过向前看 `IDENT "[" expression "]" "="` 区分普通表达式。已支持 `for` / `in` / `break` / `continue`。
 - **类型检查器**：已使用期望类型传播处理空列表；M9 阶段对 `len` / `push` / `pop` 做内建多态检查；T7 已引入用户泛型函数、泛型结构体和泛型枚举。已实现 `for` 循环变量作用域、`break` / `continue` 位置检查与不可达代码扩展。
@@ -1105,6 +1111,7 @@ let area = match shape {
 - 顶层 `interface`、显式 `impl`、`Self` 与单接口约束。
 - 受约束泛型类型参数上的接口方法调用，以及单态化后的静态实现解析。
 - `E3033`～`E3037` 接口约束与实现诊断。
+- 预置 `Option[T]`、`Result[T, E]` 泛型枚举与 `Error` 结构体（1.3 第一批）。
 
 暂不实现：
 
@@ -1112,7 +1119,7 @@ let area = match shape {
 - 泛型类型别名、泛型 `impl`、泛型方法和关联类型。
 - 调用点显式类型实参，例如 `identity[Int](1)`。
 - 递归结构体、递归枚举和递归泛型类型。
-- 预置 `Option` / `Result`、`Error` 与 `?` 错误传播。
+- `?` 错误传播与标准错误接口。
 
 ### 16.2 语法
 
@@ -1138,11 +1145,6 @@ fn identity[T](x: T) -> T {
 
 struct Box[T] {
     value: T
-}
-
-enum Option[T] {
-    Some(T)
-    None
 }
 
 let box: Box[[Int]] = Box { value: [1] }
@@ -1224,4 +1226,4 @@ fn max[T: Comparable](a: T, b: T) -> T {
 
 - **T7-Generics（已实现）**：泛型函数、泛型结构体、泛型枚举、类型参数与类型实参、类型推断、期望类型传播、泛型枚举模式匹配、编译期单态化、多态递归诊断、格式化器、AST 输出与专项测试。
 - **T7-Interfaces（已实现）**：`interface`、显式 `impl`、`Self`、单接口约束、受约束接口方法调用、编译期实现解析、`E3033`～`E3037`、格式化器、AST 输出与专项测试。
-- **后续**：1.3 错误模型与 `Option` / `Result`、1.4 集合、1.5 模块与包。
+- **后续**：1.3 `?` 错误传播与标准错误接口、1.4 集合、1.5 模块与包。

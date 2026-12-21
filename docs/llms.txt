@@ -51,14 +51,11 @@ struct Box[T] {
     value: T
 }
 
-enum Option[T] {
-    Some(T)
-    None
-}
-
 let box = Box { value: 1 }
 let some = Option.Some("ok")
 let none: Option[Int] = Option.None
+let ok: Result[Int, String] = Result.Ok(1)
+let error = Error { code: "E1", message: "bad" }
 
 let name = 1
 var count: Int = 0
@@ -164,7 +161,7 @@ to_string(42)
 - 接口方法只能在受约束的泛型类型参数上调用，例如 `a.compare(b)`；未约束类型参数、约束接口中不存在的方法、具体类型直接调用或把方法作为值使用报 `E3036`；参数数量或类型错误沿用 `E3005`。
 - 接口不能作为变量、参数、字段或返回值的运行时类型，例如 `let x: Comparable = 1` 报 `E3037`。
 - 接口方法调用在泛型函数单态化后解析到具体实现，不生成运行时虚表。
-- `Option` / `Result` 不是预置类型；可以自定义 `enum Option[T]`，但 `?` 错误传播和标准错误模型尚未实现。
+- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义；`?` 错误传播尚未实现。
 - 空列表 `[]` 必须能从类型标注或上下文推断元素类型，否则报 `E3016`。
 - 列表是引用值；`let ys = xs` 后两者共享同一列表；`push`、`pop`、索引赋值会修改列表内容。
 - 列表不支持 `==` / `!=`；需要比较时逐元素比较。
@@ -172,7 +169,7 @@ to_string(42)
 - 内层作用域不得声明与外层同名的变量；重复声明或遮蔽报 `E3003`。
 - `for` 循环变量不可变，作用域限于循环体，且不得遮蔽外层变量。
 - `break` / `continue` 只能出现在 `while` / `for` 循环内，否则报 `E3015`。
-- 保留名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string`、`Int`、`Float`、`String`、`Bool`、`Void` 不可重定义。
+- 保留名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string`、`Int`、`Float`、`String`、`Bool`、`Void`、`Option`、`Result`、`Error` 不可重定义。
 - 函数名只能用于调用，作为值使用报 `E3014`。
 
 ## 4. 运算符与优先级
@@ -451,7 +448,7 @@ let value: Int = 1.5
 - 字符串插值、切片语法和标准库字符串函数
 - `&&`、`||`、`!`、复合赋值、自增自减、三元表达式、一元 `+`
 - 递归枚举、泛型类型别名、调用点显式类型实参、接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法、关联类型、闭包、一等函数
-- 预置/标准库 `Option` / `Result` 与 `?` 错误传播
+- `?` 错误传播与标准错误接口
 - 模块与导入、多文件、程序输入
 - 文件、网络、环境变量访问
 - 标准库、JIT、原生编译后端、包管理
