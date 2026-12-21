@@ -16,8 +16,12 @@ import type {
   ForStmt,
   Ident,
   IfStmt,
+  ImplDecl,
+  ImplMethod,
   IndexAssignStmt,
   IndexExpr,
+  InterfaceDecl,
+  InterfaceMethod,
   ListLiteral,
   MatchBranch,
   MatchExpr,
@@ -117,9 +121,17 @@ interface TypeParameterSymbol {
   name: string
   variable: TypeVariable
   span: Span
+  constraint?: InterfaceSymbol
 }
 
-type TypeEnvironment = ReadonlyMap<string, TypeVariable>
+type TypeEnvironment = ReadonlyMap<string, Type>
+
+// 接口签名中的 Self 用保留类型变量占位，匹配 impl 时替换为目标类型
+const SELF_TYPE_VARIABLE: TypeVariable = {
+  kind: "typeVariable",
+  id: -1,
+  name: "Self"
+}
 
 interface TypeAliasSymbol {
   name: string
@@ -162,6 +174,28 @@ interface EnumReference {
 interface StructReference {
   symbol: StructSymbol
   typeArguments?: Type[]
+}
+
+interface InterfaceMethodSymbol {
+  name: string
+  params: Type[]
+  returnType: Type
+  span: Span
+}
+
+interface InterfaceSymbol {
+  name: string
+  methodNodes: InterfaceMethod[]
+  methods: InterfaceMethodSymbol[]
+  methodMap: Map<string, InterfaceMethodSymbol>
+  span: Span
+}
+
+interface ImplSymbol {
+  interfaceName: string
+  targetType: Type
+  methods: Map<string, ImplMethod>
+  span: Span
 }
 
 interface CallEdge {
@@ -278,6 +312,11 @@ class Checker {
   #typeAliases = new Map<string, TypeAliasSymbol>()
   #structs = new Map<string, StructSymbol>()
   #enums = new Map<string, EnumSymbol>()
+  #interfaces = new Map<string, InterfaceSymbol>()
+  #impls = new Map<string, Map<string, ImplSymbol>>()
+  #implTargets = new Map<ImplDecl, Type>()
+  #typeParametersById = new Map<number, TypeParameterSymbol>()
+  #reportedSelfSpans = new Set<string>()
   #resolvedTypes = new Map<string, Type>()
   #resolvedTypeDeclarations = new Set<string>()
   #resolvingTypes = new Set<string>()
@@ -294,7 +333,9 @@ class Checker {
     this.#collectTypeDeclarations(program)
     this.#prepareTypeParameters()
     this.#resolveAllTypeDeclarations()
+    this.#resolveInterfaces()
     this.#collectFunctions(program)
+    this.#collectImpls(program)
     this.#checkStatements(program.statements, this.#globalScope, true)
     this.#checkGenericRecursion()
   }
@@ -365,6 +406,37 @@ class Checker {
         continue
       }
 
+      if (statement.kind === "InterfaceDecl") {
+        if (!this.#registerTypeName(statement.name)) {
+          continue
+        }
+
+        const methodNames = new Set<string>()
+        for (const method of statement.methods) {
+          this.#checkName(
+            method.name.name,
+            method.name.span
+          )
+          if (methodNames.has(method.name.name)) {
+            this.#report(
+              "E3003",
+              `接口方法重复：${method.name.name}`,
+              method.name.span
+            )
+          }
+          methodNames.add(method.name.name)
+        }
+
+        this.#interfaces.set(statement.name.name, {
+          name: statement.name.name,
+          methodNodes: statement.methods,
+          methods: [],
+          methodMap: new Map(),
+          span: statement.name.span
+        })
+        continue
+      }
+
       if (statement.kind !== "StructDecl") {
         continue
       }
@@ -421,7 +493,8 @@ class Checker {
     if (
       this.#typeAliases.has(value) ||
       this.#structs.has(value) ||
-      this.#enums.has(value)
+      this.#enums.has(value) ||
+      this.#interfaces.has(value)
     ) {
       this.#report(
         "E3003",
@@ -504,11 +577,44 @@ class Checker {
         ++this.#nextTypeVariableId,
         name
       )
-      result.push({
+      let constraint: InterfaceSymbol | undefined
+      if (node.constraint !== undefined) {
+        const constraintName = node.constraint.name
+        const iface = this.#interfaces.get(constraintName)
+        if (iface !== undefined) {
+          constraint = iface
+        } else if (
+          isPrimitiveType(constraintName) ||
+          this.#typeAliases.has(constraintName) ||
+          this.#structs.has(constraintName) ||
+          this.#enums.has(constraintName)
+        ) {
+          this.#report(
+            "E3030",
+            `类型参数约束必须是接口：${constraintName}`,
+            node.constraint.span,
+            "约束位置只能填写 interface 名称"
+          )
+        } else {
+          this.#report(
+            "E3017",
+            `未知接口名：${constraintName}`,
+            node.constraint.span,
+            "先声明 interface，或检查接口名拼写"
+          )
+        }
+      }
+
+      const symbol: TypeParameterSymbol = {
         name,
         variable,
         span: node.name.span
-      })
+      }
+      if (constraint !== undefined) {
+        symbol.constraint = constraint
+      }
+      result.push(symbol)
+      this.#typeParametersById.set(variable.id, symbol)
     }
 
     return result
@@ -526,6 +632,111 @@ class Checker {
         enumSymbol.name,
         enumSymbol.span
       )
+    }
+  }
+
+  #resolveInterfaces(): void {
+    for (const iface of this.#interfaces.values()) {
+      for (const method of iface.methodNodes) {
+        const params: Type[] = []
+        const seen = new Set<string>()
+
+        for (const param of method.params) {
+          const name = param.name.name
+          if (RESERVED_NAMES.has(name)) {
+            this.#report(
+              "E3013",
+              `不能重定义保留名：${name}`,
+              param.name.span
+            )
+          } else {
+            this.#checkName(name, param.name.span)
+          }
+          if (seen.has(name)) {
+            this.#report(
+              "E3003",
+              `重复声明参数：${name}`,
+              param.name.span
+            )
+          }
+          seen.add(name)
+
+          let paramType = this.#resolveTypeNode(
+            param.typeAnnotation,
+            new Map(),
+            SELF_TYPE_VARIABLE
+          )
+          if (paramType === "Void") {
+            this.#report(
+              "E3010",
+              "参数不能声明为 Void",
+              param.name.span
+            )
+            paramType = ERROR_TYPE
+          } else if (
+            paramType !== ERROR_TYPE &&
+            containsVoidType(paramType)
+          ) {
+            this.#report(
+              "E3010",
+              "Void 不能作为列表元素",
+              param.name.span
+            )
+            paramType = ERROR_TYPE
+          }
+          params.push(paramType)
+        }
+
+        if (method.params.length === 0) {
+          this.#report(
+            "E3030",
+            `接口方法 ${method.name.name} 至少需要接收者参数`,
+            method.name.span,
+            "第一个参数写成 name: Self"
+          )
+        } else if (
+          method.params[0].typeAnnotation.kind !== "SelfType"
+        ) {
+          this.#report(
+            "E3030",
+            `接口方法 ${method.name.name} 的第一个参数必须是 Self`,
+            method.params[0].span,
+            "把接收者参数类型写成 Self"
+          )
+        }
+
+        const rawReturn = this.#resolveTypeNode(
+          method.returnType,
+          new Map(),
+          SELF_TYPE_VARIABLE
+        )
+        let returnType = this.#sanitizeType(rawReturn, true)
+        if (
+          rawReturn !== "Void" &&
+          rawReturn !== ERROR_TYPE &&
+          containsVoidType(rawReturn)
+        ) {
+          this.#report(
+            "E3010",
+            "Void 不能作为列表元素",
+            method.name.span
+          )
+          returnType = ERROR_TYPE
+        }
+
+        if (iface.methodMap.has(method.name.name)) {
+          continue
+        }
+
+        const symbol: InterfaceMethodSymbol = {
+          name: method.name.name,
+          params,
+          returnType,
+          span: method.name.span
+        }
+        iface.methodMap.set(symbol.name, symbol)
+        iface.methods.push(symbol)
+      }
     }
   }
 
@@ -666,7 +877,8 @@ class Checker {
 
   #resolveTypeNode(
     node: TypeNode,
-    typeEnvironment: TypeEnvironment = new Map()
+    typeEnvironment: TypeEnvironment = new Map(),
+    selfType?: Type
   ): Type {
     switch (node.kind) {
       case "PrimitiveType":
@@ -674,7 +886,8 @@ class Checker {
       case "ListType": {
         const elementType = this.#resolveTypeNode(
           node.element,
-          typeEnvironment
+          typeEnvironment,
+          selfType
         )
         return (
           elementType === ERROR_TYPE
@@ -683,18 +896,40 @@ class Checker {
         )
       }
       case "NamedType":
-        return this.#resolveNamedType(node, typeEnvironment)
+        return this.#resolveNamedType(
+          node,
+          typeEnvironment,
+          selfType
+        )
       case "SelfType":
-        // 接口与实现的 Self 解析在 1.2 后续子任务接入，先静默传播避免崩溃
+        if (selfType !== undefined) {
+          return selfType
+        }
+        this.#reportSelfOutsideSignature(node.span)
         return ERROR_TYPE
       case "ErrorType":
         return ERROR_TYPE
     }
   }
 
+  #reportSelfOutsideSignature(span: Span): void {
+    const key = `${span.file}:${span.line}:${span.column}:${span.length}`
+    if (this.#reportedSelfSpans.has(key)) {
+      return
+    }
+    this.#reportedSelfSpans.add(key)
+    this.#report(
+      "E3030",
+      "Self 只能出现在接口与实现签名中",
+      span,
+      "在 interface 或 impl 的签名中使用 Self"
+    )
+  }
+
   #resolveNamedType(
     node: NamedTypeNode,
-    typeEnvironment: TypeEnvironment
+    typeEnvironment: TypeEnvironment,
+    selfType?: Type
   ): Type {
     const typeParameter = typeEnvironment.get(node.name)
     if (typeParameter !== undefined) {
@@ -723,11 +958,23 @@ class Checker {
       return this.#resolveAlias(node.name, node.span)
     }
 
+    const iface = this.#interfaces.get(node.name)
+    if (iface !== undefined) {
+      this.#report(
+        "E3037",
+        `接口 ${node.name} 不能作为运行时类型`,
+        node.span,
+        `接口只能用于泛型约束，例如 T: ${node.name}`
+      )
+      return ERROR_TYPE
+    }
+
     const struct = this.#structs.get(node.name)
     if (struct !== undefined) {
       const args = this.#resolveTypeArguments(
         node.args,
-        typeEnvironment
+        typeEnvironment,
+        selfType
       )
       if (
         !this.#checkTypeArity(
@@ -756,6 +1003,15 @@ class Checker {
       if (args.some((arg) => arg === ERROR_TYPE)) {
         return ERROR_TYPE
       }
+      if (
+        !this.#checkTypeArgumentConstraints(
+          args,
+          struct.typeParams,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
       this.#resolveStructTemplate(node.name, node.span)
       return {
         kind: "typeApp",
@@ -768,7 +1024,8 @@ class Checker {
     if (enumSymbol !== undefined) {
       const args = this.#resolveTypeArguments(
         node.args,
-        typeEnvironment
+        typeEnvironment,
+        selfType
       )
       if (
         !this.#checkTypeArity(
@@ -797,6 +1054,15 @@ class Checker {
       if (args.some((arg) => arg === ERROR_TYPE)) {
         return ERROR_TYPE
       }
+      if (
+        !this.#checkTypeArgumentConstraints(
+          args,
+          enumSymbol.typeParams,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
       this.#resolveEnumTemplate(node.name, node.span)
       return {
         kind: "typeApp",
@@ -816,10 +1082,15 @@ class Checker {
 
   #resolveTypeArguments(
     nodes: TypeNode[],
-    typeEnvironment: TypeEnvironment
+    typeEnvironment: TypeEnvironment,
+    selfType?: Type
   ): Type[] {
     return nodes.map((node) =>
-      this.#resolveTypeNode(node, typeEnvironment)
+      this.#resolveTypeNode(
+        node,
+        typeEnvironment,
+        selfType
+      )
     )
   }
 
@@ -909,6 +1180,231 @@ class Checker {
     }
   }
 
+  #collectImpls(program: Program): void {
+    for (const statement of program.statements) {
+      if (statement.kind !== "ImplDecl") {
+        continue
+      }
+
+      const interfaceName = statement.interfaceName.name
+      const iface = this.#interfaces.get(interfaceName)
+      if (iface === undefined) {
+        if (this.#isTypeName(interfaceName)) {
+          this.#report(
+            "E3030",
+            `${interfaceName} 不是接口`,
+            statement.interfaceName.span,
+            "impl 只能实现 interface"
+          )
+        } else {
+          this.#report(
+            "E3017",
+            `未知接口名：${interfaceName}`,
+            statement.interfaceName.span,
+            "先声明 interface，或检查接口名拼写"
+          )
+        }
+        continue
+      }
+
+      const targetType = this.#resolveTypeNode(
+        statement.targetType
+      )
+      if (targetType === ERROR_TYPE) {
+        continue
+      }
+      if (!this.#isValidImplTarget(targetType)) {
+        this.#report(
+          "E3030",
+          `首版不支持该 impl 目标类型：${formatType(targetType)}`,
+          statement.targetType.span,
+          "impl 目标只支持内置标量、结构体和枚举"
+        )
+        continue
+      }
+
+      const typeKey = this.#typeKey(targetType)
+      let byType = this.#impls.get(interfaceName)
+      if (byType === undefined) {
+        byType = new Map()
+        this.#impls.set(interfaceName, byType)
+      }
+      if (byType.has(typeKey)) {
+        this.#report(
+          "E3035",
+          `重复实现接口 ${interfaceName} for ${formatType(targetType)}`,
+          statement.span,
+          "同一接口与目标类型只允许一个 impl"
+        )
+        continue
+      }
+
+      byType.set(typeKey, {
+        interfaceName,
+        targetType,
+        methods: new Map(
+          statement.methods.map((method) => [
+            method.name.name,
+            method
+          ])
+        ),
+        span: statement.span
+      })
+      this.#implTargets.set(statement, targetType)
+      this.#checkImplSignatures(
+        statement,
+        iface,
+        targetType
+      )
+    }
+  }
+
+  #isValidImplTarget(type: Type): boolean {
+    if (
+      type === "Int" ||
+      type === "Float" ||
+      type === "String" ||
+      type === "Bool"
+    ) {
+      return true
+    }
+
+    if (!isTypeApp(type)) {
+      return false
+    }
+
+    return (
+      type.args.length === 0 &&
+      (this.#structs.has(type.name) ||
+        this.#enums.has(type.name))
+    )
+  }
+
+  #checkImplSignatures(
+    declaration: ImplDecl,
+    iface: InterfaceSymbol,
+    targetType: Type
+  ): void {
+    const selfSubstitutions = new Map<number, Type>([
+      [SELF_TYPE_VARIABLE.id, targetType]
+    ])
+    const seen = new Set<string>()
+
+    for (const method of declaration.methods) {
+      const name = method.name.name
+      this.#checkName(name, method.name.span)
+
+      if (seen.has(name)) {
+        this.#report(
+          "E3034",
+          `实现方法重复：${name}`,
+          method.name.span
+        )
+        continue
+      }
+      seen.add(name)
+
+      const ifaceMethod = iface.methodMap.get(name)
+      if (ifaceMethod === undefined) {
+        this.#report(
+          "E3034",
+          `实现包含接口未声明的方法：${name}`,
+          method.name.span,
+          `删除该方法，或先在接口 ${iface.name} 中声明`
+        )
+        continue
+      }
+
+      const actualParams = method.params.map((param) =>
+        this.#resolveTypeNode(
+          param.typeAnnotation,
+          new Map(),
+          targetType
+        )
+      )
+      const actualReturn = this.#resolveTypeNode(
+        method.returnType,
+        new Map(),
+        targetType
+      )
+      const expectedParams = ifaceMethod.params.map((param) =>
+        substituteType(param, selfSubstitutions)
+      )
+      const expectedReturn = substituteType(
+        ifaceMethod.returnType,
+        selfSubstitutions
+      )
+
+      if (
+        containsErrorType(actualReturn) ||
+        containsErrorType(expectedReturn) ||
+        actualParams.some(containsErrorType) ||
+        expectedParams.some(containsErrorType)
+      ) {
+        continue
+      }
+
+      const mismatch = this.#signatureMismatch(
+        expectedParams,
+        expectedReturn,
+        actualParams,
+        actualReturn
+      )
+      if (mismatch !== undefined) {
+        this.#report(
+          "E3034",
+          `实现方法 ${name} 的签名与接口不匹配：${mismatch}`,
+          method.name.span,
+          `期望 ${this.#formatSignature(expectedParams, expectedReturn)}`
+        )
+      }
+    }
+
+    for (const ifaceMethod of iface.methods) {
+      if (!seen.has(ifaceMethod.name)) {
+        this.#report(
+          "E3034",
+          `实现缺少接口方法：${ifaceMethod.name}`,
+          declaration.interfaceName.span,
+          `为 ${formatType(targetType)} 补充 ${ifaceMethod.name}`
+        )
+      }
+    }
+  }
+
+  #signatureMismatch(
+    expectedParams: Type[],
+    expectedReturn: Type,
+    actualParams: Type[],
+    actualReturn: Type
+  ): string | undefined {
+    if (actualParams.length !== expectedParams.length) {
+      return `参数数量期望 ${expectedParams.length}，实际 ${actualParams.length}`
+    }
+
+    for (
+      let index = 0;
+      index < expectedParams.length;
+      index += 1
+    ) {
+      if (
+        !typesEqual(actualParams[index], expectedParams[index])
+      ) {
+        return `第 ${index + 1} 个参数期望 ${formatType(expectedParams[index])}，实际 ${formatType(actualParams[index])}`
+      }
+    }
+
+    if (!typesEqual(actualReturn, expectedReturn)) {
+      return `返回类型期望 ${formatType(expectedReturn)}，实际 ${formatType(actualReturn)}`
+    }
+
+    return undefined
+  }
+
+  #formatSignature(params: Type[], returnType: Type): string {
+    return `(${params.map(formatType).join(", ")}) -> ${formatType(returnType)}`
+  }
+
   #checkStatements(
     statements: Statement[],
     scope: Scope,
@@ -954,6 +1450,11 @@ class Checker {
       case "StructDecl":
         return
       case "EnumDecl":
+        return
+      case "InterfaceDecl":
+        return
+      case "ImplDecl":
+        this.#checkImplDecl(statement)
         return
       case "FnDecl":
         this.#checkFnDecl(statement)
@@ -1257,11 +1758,114 @@ class Checker {
     this.#loopDepth = previousLoopDepth
   }
 
+  #checkImplDecl(decl: ImplDecl): void {
+    const iface = this.#interfaces.get(decl.interfaceName.name)
+    const targetType = this.#implTargets.get(decl)
+    if (iface === undefined || targetType === undefined) {
+      return
+    }
+
+    for (const method of decl.methods) {
+      this.#checkImplMethodBody(method, iface, targetType)
+    }
+  }
+
+  #checkImplMethodBody(
+    method: ImplMethod,
+    iface: InterfaceSymbol,
+    targetType: Type
+  ): void {
+    const typeEnvironment: TypeEnvironment = new Map()
+    const params = method.params.map((param) =>
+      this.#signatureParamType(
+        this.#resolveTypeNode(
+          param.typeAnnotation,
+          typeEnvironment,
+          targetType
+        )
+      )
+    )
+    const rawReturnType = this.#resolveTypeNode(
+      method.returnType,
+      typeEnvironment,
+      targetType
+    )
+    let returnType = this.#sanitizeType(rawReturnType, true)
+    const invalidVoidReturn =
+      rawReturnType !== "Void" &&
+      rawReturnType !== ERROR_TYPE &&
+      containsVoidType(rawReturnType)
+    if (invalidVoidReturn) {
+      this.#report(
+        "E3010",
+        "Void 不能作为列表元素",
+        method.name.span
+      )
+      returnType = ERROR_TYPE
+    }
+
+    const functionSymbol: FunctionSymbol = {
+      name: `${iface.name}.${method.name.name}`,
+      typeParams: [],
+      params,
+      returnType,
+      span: method.name.span
+    }
+    if (invalidVoidReturn) {
+      functionSymbol.invalidVoidReturnType =
+        this.#replaceVoidWithError(rawReturnType)
+    }
+
+    const previousFunction = this.#currentFunction
+    const previousLoopDepth = this.#loopDepth
+    const previousTypeEnvironment =
+      this.#currentTypeEnvironment
+    this.#currentFunction = functionSymbol
+    this.#currentTypeEnvironment = typeEnvironment
+    this.#loopDepth = 0
+    const methodScope = new Scope(this.#globalScope)
+
+    for (const param of method.params) {
+      this.#checkParam(
+        param,
+        methodScope,
+        functionSymbol.name,
+        typeEnvironment,
+        targetType
+      )
+    }
+
+    const alwaysReturns = this.#checkStatements(
+      method.body.statements,
+      methodScope,
+      false
+    )
+
+    if (
+      functionSymbol.returnType !== "Void" &&
+      functionSymbol.returnType !== ERROR_TYPE &&
+      !alwaysReturns
+    ) {
+      this.#report(
+        "E3006",
+        `非 Void 函数 ${functionSymbol.name} 缺少返回路径`,
+        method.name.span,
+        "确保所有控制流路径都以 return 结束"
+      )
+    }
+
+    this.#setType(method, functionSymbol.returnType)
+    this.#currentFunction = previousFunction
+    this.#currentTypeEnvironment = previousTypeEnvironment
+    this.#loopDepth = previousLoopDepth
+  }
+
   #checkParam(
     param: Param,
     functionScope: Scope,
     functionName: string,
-    typeEnvironment: TypeEnvironment
+    typeEnvironment: TypeEnvironment,
+    selfType?: Type
   ): void {
     const name = param.name.name
     const reserved = RESERVED_NAMES.has(name)
@@ -1306,7 +1910,8 @@ class Checker {
 
     let paramType = this.#resolveTypeNode(
       param.typeAnnotation,
-      typeEnvironment
+      typeEnvironment,
+      selfType
     )
     if (paramType === "Void") {
       this.#report(
@@ -2228,7 +2833,12 @@ class Checker {
       if (!this.#validateInferredTypeArguments(
         typeArguments,
         expr.span
-      )) {
+      ) ||
+        !this.#checkTypeArgumentConstraints(
+          typeArguments,
+          enumSymbol.typeParams,
+          expr.span
+        )) {
         return ERROR_TYPE
       }
 
@@ -2520,6 +3130,11 @@ class Checker {
       missing.length === 0 &&
       this.#validateInferredTypeArguments(
         typeArguments,
+        expr.span
+      ) &&
+      this.#checkTypeArgumentConstraints(
+        typeArguments,
+        symbol.typeParams,
         expr.span
       )
 
@@ -3857,6 +4472,68 @@ class Checker {
     return true
   }
 
+  #checkTypeArgumentConstraints(
+    typeArguments: Type[],
+    typeParams: TypeParameterSymbol[],
+    span: Span
+  ): boolean {
+    let satisfied = true
+
+    for (
+      let index = 0;
+      index < typeParams.length;
+      index += 1
+    ) {
+      const param = typeParams[index]
+      const arg = typeArguments[index]
+      if (
+        param.constraint === undefined ||
+        arg === undefined ||
+        arg === ERROR_TYPE
+      ) {
+        continue
+      }
+
+      if (this.#satisfiesConstraint(arg, param.constraint)) {
+        continue
+      }
+
+      const hint = isTypeVariable(arg)
+        ? `为类型参数 ${arg.name} 补充约束 : ${param.constraint.name}`
+        : `为 ${formatType(arg)} 实现 ${param.constraint.name}`
+      this.#report(
+        "E3033",
+        `类型 ${formatType(arg)} 不满足接口约束 ${param.constraint.name}`,
+        span,
+        hint
+      )
+      satisfied = false
+    }
+
+    return satisfied
+  }
+
+  #satisfiesConstraint(
+    type: Type,
+    constraint: InterfaceSymbol
+  ): boolean {
+    if (type === ERROR_TYPE) {
+      return true
+    }
+
+    if (isTypeVariable(type)) {
+      if (type.id === SELF_TYPE_VARIABLE.id) {
+        // Self 的具体类型到 impl 签名匹配时才确定，这里延后检查
+        return true
+      }
+      const symbol = this.#typeParametersById.get(type.id)
+      return symbol?.constraint?.name === constraint.name
+    }
+
+    const impls = this.#impls.get(constraint.name)
+    return impls?.has(this.#typeKey(type)) ?? false
+  }
+
   #unifyType(
     template: Type,
     actual: Type,
@@ -4203,7 +4880,12 @@ class Checker {
     if (!this.#validateInferredTypeArguments(
       typeArguments,
       call.span
-    )) {
+    ) ||
+      !this.#checkTypeArgumentConstraints(
+        typeArguments,
+        fn.typeParams,
+        call.span
+      )) {
       return ERROR_TYPE
     }
     this.#recordCallEdge(
@@ -4375,6 +5057,11 @@ class Checker {
       this.#validateInferredTypeArguments(
         typeArguments,
         call.span
+      ) &&
+      this.#checkTypeArgumentConstraints(
+        typeArguments,
+        enumSymbol.typeParams,
+        call.span
       )
 
     const result: Type =
@@ -4509,7 +5196,8 @@ class Checker {
       this.#currentTypeEnvironment.has(name) ||
       this.#typeAliases.has(name) ||
       this.#structs.has(name) ||
-      this.#enums.has(name)
+      this.#enums.has(name) ||
+      this.#interfaces.has(name)
     )
   }
 

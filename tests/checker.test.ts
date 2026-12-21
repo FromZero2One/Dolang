@@ -1197,7 +1197,7 @@ test("泛型声明约束与多态递归诊断", () => {
         "    return x\n" +
         "}"
     ),
-    ["E3030"]
+    ["E3030", "E3030", "E3030"]
   )
   assert.deepEqual(
     codes(
@@ -1411,5 +1411,323 @@ test("泛型枚举别名的模式匹配保留类型实参", () => {
         "}"
     ),
     ["E3022", "E3022"]
+  )
+})
+
+test("接口与实现声明通过检查", () => {
+  assert.deepEqual(
+    codes(
+      "interface Comparable {\n" +
+        "    fn compare(a: Self, b: Self) -> Int\n" +
+        "}\n" +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: Int) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}\n" +
+        "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+        "    return a\n" +
+        "}\n" +
+        "let value = max(1, 2)\n"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      "interface Comparable {\n" +
+        "    fn compare(a: Self, b: Self) -> Int\n" +
+        "}\n" +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Self, b: Self) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      "interface Named {\n" +
+        "    fn name(a: Self) -> String\n" +
+        "}\n" +
+        "struct Point {\n" +
+        "    x: Int\n" +
+        "}\n" +
+        "impl Named for Point {\n" +
+        "    fn name(a: Point) -> String {\n" +
+        "        return \"point\"\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    []
+  )
+})
+
+test("接口实现诊断", () => {
+  const iface =
+    "interface Comparable {\n" +
+    "    fn compare(a: Self, b: Self) -> Int\n" +
+    "}\n"
+
+  assert.deepEqual(
+    codes(iface + "impl Comparable for Int {\n}\n"),
+    ["E3034"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: Int) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "    fn extra(a: Int) -> Int {\n" +
+        "        return 1\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    ["E3034"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: String) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    ["E3034"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: Int) -> Bool {\n" +
+        "        return true\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    ["E3034"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: Int) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}\n" +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: Int) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    ["E3035"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "impl Comparable for Int {\n" +
+        "    fn compare(a: Int, b: Int) -> Int {\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    ["E3006"]
+  )
+})
+
+test("泛型接口约束满足性检查", () => {
+  const iface =
+    "interface Comparable {\n" +
+    "    fn compare(a: Self, b: Self) -> Int\n" +
+    "}\n"
+  const intImpl =
+    "impl Comparable for Int {\n" +
+    "    fn compare(a: Int, b: Int) -> Int {\n" +
+    "        return 0\n" +
+    "    }\n" +
+    "}\n"
+  const maxFn =
+    "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+    "    return a\n" +
+    "}\n"
+
+  assert.deepEqual(
+    codes(
+      iface + maxFn + "let value = max(\"a\", \"b\")\n"
+    ),
+    ["E3033"]
+  )
+  assert.deepEqual(
+    codes(
+      iface + intImpl + maxFn + "let value = max(1, 2)\n"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "struct Box[T: Comparable] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "let box: Box[Int] = Box { value: 1 }\n"
+    ),
+    ["E3033", "E3033"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "struct Box[T: Comparable] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "let box: Box[Int] = Box { value: 1 }\n"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "fn inner[U: Comparable](x: U) -> U {\n" +
+        "    return x\n" +
+        "}\n" +
+        "fn outer[T: Comparable](x: T) -> T {\n" +
+        "    return inner(x)\n" +
+        "}\n"
+    ),
+    []
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "fn inner[U: Comparable](x: U) -> U {\n" +
+        "    return x\n" +
+        "}\n" +
+        "fn outer[T](x: T) -> T {\n" +
+        "    return inner(x)\n" +
+        "}\n"
+    ),
+    ["E3033"]
+  )
+})
+
+test("接口类型位置与声明诊断", () => {
+  const iface =
+    "interface Comparable {\n" +
+    "    fn compare(a: Self, b: Self) -> Int\n" +
+    "}\n"
+
+  assert.deepEqual(
+    codes(iface + "let x: Comparable = 1\n"),
+    ["E3037"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f[T: Missing](x: T) -> T {\n" +
+        "    return x\n" +
+        "}\n"
+    ),
+    ["E3017"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f[T: Int](x: T) -> T {\n" +
+        "    return x\n" +
+        "}\n"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      "interface A {\n" +
+        "    fn a(x: Int) -> Int\n" +
+        "}\n"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      "interface A {\n" +
+        "    fn a() -> Int\n" +
+        "}\n"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f(x: Self) -> Self {\n" +
+        "    return x\n" +
+        "}\n"
+    ),
+    ["E3030", "E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      iface + "impl Comparable for [Int] {\n}\n"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "struct Box[T] {\n" +
+        "    value: T\n" +
+        "}\n" +
+        "impl Comparable for Box[Int] {\n" +
+        "    fn compare(a: Box[Int], b: Box[Int]) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}\n"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes("impl Missing for Int {\n}\n"),
+    ["E3017"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Comparable {\n" +
+        "    x: Int\n" +
+        "}\n" +
+        "impl Comparable for Int {\n}\n"
+    ),
+    ["E3030"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        "struct Comparable {\n" +
+        "    x: Int\n" +
+        "}\n"
+    ),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes(
+      "interface Int {\n" +
+        "    fn a(x: Self) -> Int\n" +
+        "}\n"
+    ),
+    ["E3013"]
+  )
+  assert.deepEqual(
+    codes(
+      "interface A {\n" +
+        "    fn a(x: Self) -> Int\n" +
+        "    fn a(x: Self) -> Int\n" +
+        "}\n"
+    ),
+    ["E3003"]
+  )
+  assert.deepEqual(
+    codes(
+      "interface comparable {\n" +
+        "    fn Compare(a: Self) -> Int\n" +
+        "}\n"
+    ),
+    ["W1001", "W1002"]
   )
 })
