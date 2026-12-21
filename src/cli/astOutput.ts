@@ -10,7 +10,9 @@ function childrenOf(node: AstNode): AstNode[] {
     case "TypeAliasDecl":
       return [node.name]
     case "TypeParam":
-      return [node.name]
+      return node.constraint === undefined
+        ? [node.name]
+        : [node.name, node.constraint]
     case "StructDecl":
       return [node.name, ...node.typeParams, ...node.fields]
     case "StructField":
@@ -26,6 +28,14 @@ function childrenOf(node: AstNode): AstNode[] {
         ...node.params,
         node.body
       ]
+    case "InterfaceDecl":
+      return [node.name, ...node.methods]
+    case "InterfaceMethod":
+      return [node.name, ...node.params]
+    case "ImplDecl":
+      return [node.interfaceName, ...node.methods]
+    case "ImplMethod":
+      return [node.name, ...node.params, node.body]
     case "Param":
       return [node.name]
     case "IfStmt":

@@ -595,3 +595,35 @@ test("格式化泛型声明与类型实参", () => {
   )
   assert.equal(result.diagnostics.length, 0)
 })
+
+test("格式化接口、实现与类型参数约束", () => {
+  const result = format(
+    "interface Comparable{fn compare(a:Self,b:Self)->Int}\n" +
+      "impl Comparable for Int{fn compare(a:Int,b:Int)->Int{return 0}}\n" +
+      "fn max[T:Comparable](a:T,b:T)->T{return a}\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "interface Comparable {\n" +
+      "    fn compare(a: Self, b: Self) -> Int\n" +
+      "}\n" +
+      "\n" +
+      "impl Comparable for Int {\n" +
+      "    fn compare(a: Int, b: Int) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "\n" +
+      "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+      "    return a\n" +
+      "}\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})

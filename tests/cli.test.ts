@@ -115,6 +115,38 @@ test("parse --json 输出 AST JSON", (t) => {
   assert.equal(parsed.ast.statements[0].kind, "VarDecl")
 })
 
+test("parse --json 输出接口与实现 AST", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "interface.do")
+  writeFileSync(
+    file,
+    "interface Comparable {\n" +
+      "    fn compare(a: Self, b: Self) -> Int\n" +
+      "}\n" +
+      "impl Comparable for Int {\n" +
+      "    fn compare(a: Int, b: Int) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n",
+    "utf8"
+  )
+
+  const result = runCli(["parse", file, "--json"])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+
+  const parsed = JSON.parse(result.stdout)
+  assert.equal(parsed.ast.statements[0].kind, "InterfaceDecl")
+  assert.equal(parsed.ast.statements[1].kind, "ImplDecl")
+  assert.equal(
+    parsed.ast.statements[0].methods[0].params[0]
+      .typeAnnotation,
+    "Self"
+  )
+})
+
 test("parse 语法错误不输出 AST", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "do-parse-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

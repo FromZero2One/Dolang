@@ -30,7 +30,11 @@ import type {
   IfStmt,
   IndexAssignStmt,
   IndexExpr,
+  ImplDecl,
+  ImplMethod,
   IntLiteral,
+  InterfaceDecl,
+  InterfaceMethod,
   ListLiteral,
   MatchBranch,
   MatchExpr,
@@ -155,6 +159,26 @@ class Parser {
           )
         }
         return this.#parseEnumDecl()
+      case "Interface":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "interface 只能出现在顶层",
+            token.span,
+            "把接口声明移到顶层"
+          )
+        }
+        return this.#parseInterfaceDecl()
+      case "Impl":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "impl 只能出现在顶层",
+            token.span,
+            "把实现声明移到顶层"
+          )
+        }
+        return this.#parseImplDecl()
       case "If":
         return this.#parseIfStmt()
       case "While":
@@ -266,7 +290,214 @@ class Parser {
     const start = this.#advance()
     const name = this.#parseIdentifier("函数名")
     const typeParams = this.#parseTypeParamList()
-    const opened = this.#consumeLParen("函数声明缺少 (")
+    const params = this.#parseParamList("函数声明")
+
+    this.#expect("Arrow", "函数声明缺少 ->")
+    const returnType = this.#parseTypeName()
+    const body = this.#parseBlockWithBraceRule("fn 声明")
+
+    return {
+      kind: "FnDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      typeParams,
+      params,
+      returnType,
+      body
+    }
+  }
+
+  #parseInterfaceDecl(): InterfaceDecl {
+    const start = this.#advance()
+    const name = this.#parseIdentifier("接口名")
+
+    if (!this.#check("LBrace")) {
+      this.#report(
+        "E2001",
+        "接口声明缺少 {",
+        this.#peek().span,
+        "接口方法必须放在 { } 中"
+      )
+      return {
+        kind: "InterfaceDecl",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        name,
+        methods: []
+      }
+    }
+
+    const open = this.#advance()
+    const methods: InterfaceMethod[] = []
+
+    while (!this.#isAtEnd() && !this.#check("RBrace")) {
+      this.#skipSemicolons()
+      if (this.#check("RBrace")) {
+        break
+      }
+
+      const before = this.#index
+      if (!this.#check("Fn")) {
+        this.#report(
+          "E2001",
+          "接口方法缺少 fn",
+          this.#peek().span,
+          "接口方法写成 fn name(...) -> Type"
+        )
+        this.#synchronize()
+        if (this.#index === before) {
+          this.#advance()
+        }
+        continue
+      }
+
+      const methodStart = this.#advance()
+      const methodName = this.#parseIdentifier("接口方法名")
+      const params = this.#parseParamList("接口方法")
+      this.#expect("Arrow", "接口方法缺少 ->")
+      const returnType = this.#parseTypeName()
+
+      if (this.#check("LBrace")) {
+        this.#report(
+          "E2002",
+          "接口方法不能有函数体",
+          this.#peek().span,
+          "接口只声明签名，把实现放到 impl 中"
+        )
+        this.#parseBlock()
+      }
+
+      methods.push({
+        kind: "InterfaceMethod",
+        span: this.#spanFrom(methodStart, this.#previous ?? methodStart),
+        name: methodName,
+        params,
+        returnType
+      })
+
+      this.#consumeMemberSeparator("接口方法之间必须有换行或 ;")
+      if (this.#index === before) {
+        this.#advance()
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "接口未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    if (methods.length === 0) {
+      this.#report(
+        "E2002",
+        "接口至少需要一个方法",
+        open.span,
+        "补充接口方法，或删除该接口声明"
+      )
+    }
+
+    return {
+      kind: "InterfaceDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      methods
+    }
+  }
+
+  #parseImplDecl(): ImplDecl {
+    const start = this.#advance()
+    const interfaceName = this.#parseIdentifier("接口名")
+    this.#expect("For", "impl 声明缺少 for")
+    const targetType = this.#parseTypeName()
+
+    if (!this.#check("LBrace")) {
+      this.#report(
+        "E2001",
+        "impl 声明缺少 {",
+        this.#peek().span,
+        "实现方法必须放在 { } 中"
+      )
+      return {
+        kind: "ImplDecl",
+        span: this.#spanFrom(start, this.#previous ?? start),
+        interfaceName,
+        targetType,
+        methods: []
+      }
+    }
+
+    this.#advance()
+    const methods: ImplMethod[] = []
+
+    while (!this.#isAtEnd() && !this.#check("RBrace")) {
+      this.#skipSemicolons()
+      if (this.#check("RBrace")) {
+        break
+      }
+
+      const before = this.#index
+      if (!this.#check("Fn")) {
+        this.#report(
+          "E2001",
+          "实现方法缺少 fn",
+          this.#peek().span,
+          "实现方法写成 fn name(...) -> Type { ... }"
+        )
+        this.#synchronize()
+        if (this.#index === before) {
+          this.#advance()
+        }
+        continue
+      }
+
+      const methodStart = this.#advance()
+      const methodName = this.#parseIdentifier("实现方法名")
+      const params = this.#parseParamList("实现方法")
+      this.#expect("Arrow", "实现方法缺少 ->")
+      const returnType = this.#parseTypeName()
+      const body = this.#parseBlockWithBraceRule("实现方法")
+
+      methods.push({
+        kind: "ImplMethod",
+        span: this.#spanFrom(methodStart, this.#previous ?? methodStart),
+        name: methodName,
+        params,
+        returnType,
+        body
+      })
+
+      this.#consumeMemberSeparator("实现方法之间必须有换行或 ;")
+      if (this.#index === before) {
+        this.#advance()
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "impl 未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    return {
+      kind: "ImplDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      interfaceName,
+      targetType,
+      methods
+    }
+  }
+
+  #parseParamList(context: string): Param[] {
+    const opened = this.#consumeLParen(`${context}缺少 (`)
     const params: Param[] = []
 
     if (opened) {
@@ -303,22 +534,10 @@ class Parser {
         }
       }
 
-      this.#expectRParen(opened, "函数声明缺少 )")
+      this.#expectRParen(opened, `${context}缺少 )`)
     }
 
-    this.#expect("Arrow", "函数声明缺少 ->")
-    const returnType = this.#parseTypeName()
-    const body = this.#parseBlockWithBraceRule("fn 声明")
-
-    return {
-      kind: "FnDecl",
-      span: this.#spanFrom(start, this.#previous ?? start),
-      name,
-      typeParams,
-      params,
-      returnType,
-      body
-    }
+    return params
   }
 
   #parseTypeAliasDecl(): TypeAliasDecl {
@@ -1466,6 +1685,22 @@ class Parser {
 
     if (token.kind === "Identifier") {
       this.#advance()
+      if (token.lexeme === "Self") {
+        if (this.#check("LBracket")) {
+          this.#report(
+            "E2002",
+            "Self 不能带类型实参",
+            this.#peek().span,
+            "删除类型实参"
+          )
+          this.#parseTypeArgumentList()
+        }
+        return {
+          kind: "SelfType",
+          span: token.span
+        }
+      }
+
       if (isPrimitiveType(token.lexeme)) {
         if (this.#check("LBracket")) {
           this.#report(
@@ -1540,25 +1775,32 @@ class Parser {
       while (true) {
         const start = this.#peek()
         const name = this.#parseIdentifier("类型参数名")
+        let constraint: Ident | undefined
 
-        if (this.#check("Colon")) {
-          this.#report(
-            "E2002",
-            "类型参数约束将在 1.2 支持",
-            this.#peek().span,
-            "首版泛型声明暂不支持 T: Interface"
-          )
-          this.#advance()
-          if (this.#check("Identifier")) {
-            this.#advance()
+        if (this.#match("Colon")) {
+          constraint = this.#parseIdentifier("接口约束名")
+          if (this.#check("Plus")) {
+            this.#report(
+              "E2002",
+              "首版每个类型参数最多一个接口约束",
+              this.#peek().span,
+              "删除多余的 + 约束"
+            )
+            while (this.#match("Plus")) {
+              this.#parseIdentifier("接口约束名")
+            }
           }
         }
 
-        typeParams.push({
+        const param: TypeParam = {
           kind: "TypeParam",
           span: this.#spanFrom(start, this.#previous ?? start),
           name
-        })
+        }
+        if (constraint !== undefined) {
+          param.constraint = constraint
+        }
+        typeParams.push(param)
 
         if (!this.#match("Comma")) {
           break
@@ -1708,6 +1950,33 @@ class Parser {
       "枚举分支之间必须有换行或 ;",
       next.span,
       "每个分支单独一行，或使用分号分隔"
+    )
+  }
+
+  #consumeMemberSeparator(message: string): void {
+    if (this.#isAtEnd()) {
+      return
+    }
+
+    const next = this.#peek()
+    if (next.kind === "RBrace") {
+      return
+    }
+
+    if (next.kind === "Semicolon") {
+      this.#skipSemicolons()
+      return
+    }
+
+    if (tokenHasLineBreakBefore(next)) {
+      return
+    }
+
+    this.#report(
+      "E2003",
+      message,
+      next.span,
+      "每个成员单独一行，或使用分号分隔"
     )
   }
 

@@ -12,8 +12,10 @@ import type {
   FnDecl,
   ForStmt,
   IfStmt,
+  ImplDecl,
   IndexAssignStmt,
   IndexExpr,
+  InterfaceDecl,
   IntLiteral,
   ListLiteral,
   MatchExpr,
@@ -822,10 +824,21 @@ test("泛型语法校验与首版边界", () => {
   assert.ok(
     errorCodes("fn f[T,]() -> Void {}").includes("E2002")
   )
-  assert.ok(
+  assert.deepEqual(
     errorCodes(
       "fn f[T: Comparable](x: T) -> T { return x }"
+    ),
+    []
+  )
+  assert.ok(
+    errorCodes(
+      "fn f[T: A + B](x: T) -> T { return x }"
     ).includes("E2002")
+  )
+  assert.ok(
+    errorCodes(
+      "fn f[T:](x: T) -> T { return x }"
+    ).includes("E2001")
   )
   assert.ok(
     errorCodes("type Pair[T] = [T]").includes("E2002")
@@ -844,6 +857,125 @@ test("泛型语法校验与首版边界", () => {
         "    value: T\n" +
         "}\n" +
         "let box: Box[Int,] = Box { value: 1 }"
+    ).includes("E2002")
+  )
+})
+
+test("解析接口、实现与 Self 类型", () => {
+  const result = parseSource(
+    "interface Comparable {\n" +
+      "    fn compare(a: Self, b: Self) -> Int\n" +
+      "}\n" +
+      "impl Comparable for Int {\n" +
+      "    fn compare(a: Int, b: Int) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+      "    return a\n" +
+      "}\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+
+  const iface = result.program.statements[0] as InterfaceDecl
+  assert.equal(iface.kind, "InterfaceDecl")
+  assert.equal(iface.name.name, "Comparable")
+  assert.equal(iface.methods.length, 1)
+  assert.equal(iface.methods[0].name.name, "compare")
+  assert.equal(iface.methods[0].params.length, 2)
+  assert.equal(
+    iface.methods[0].params[0].typeAnnotation.kind,
+    "SelfType"
+  )
+  assert.equal(iface.methods[0].returnType.kind, "PrimitiveType")
+
+  const impl = result.program.statements[1] as ImplDecl
+  assert.equal(impl.kind, "ImplDecl")
+  assert.equal(impl.interfaceName.name, "Comparable")
+  assert.equal(impl.targetType.kind, "PrimitiveType")
+  if (impl.targetType.kind === "PrimitiveType") {
+    assert.equal(impl.targetType.name, "Int")
+  }
+  assert.equal(impl.methods.length, 1)
+  assert.equal(impl.methods[0].name.name, "compare")
+  assert.equal(impl.methods[0].body.kind, "Block")
+
+  const fn = result.program.statements[2] as FnDecl
+  assert.equal(fn.typeParams[0].constraint?.name, "Comparable")
+
+  const text = formatAstText(result.program)
+  assert.match(text, /InterfaceDecl/)
+  assert.match(text, /ImplDecl/)
+
+  const json = JSON.parse(
+    serializeAstJson(result.program)
+  ) as {
+    ast: {
+      statements: Array<{
+        kind: string
+        methods?: Array<{
+          params?: Array<{ typeAnnotation?: unknown }>
+        }>
+      }>
+    }
+  }
+  assert.equal(json.ast.statements[0].kind, "InterfaceDecl")
+  assert.equal(
+    json.ast.statements[0].methods?.[0].params?.[0]
+      .typeAnnotation,
+    "Self"
+  )
+})
+
+test("接口与实现语法校验", () => {
+  assert.ok(
+    errorCodes(
+      "fn f() -> Void {\n" +
+        "    interface A {\n" +
+        "        fn a(x: Self) -> Int\n" +
+        "    }\n" +
+        "}"
+    ).includes("E2002")
+  )
+  assert.ok(
+    errorCodes(
+      "fn f() -> Void {\n" +
+        "    impl A for Int {\n" +
+        "        fn a(x: Int) -> Int { return 0 }\n" +
+        "    }\n" +
+        "}"
+    ).includes("E2002")
+  )
+  assert.ok(
+    errorCodes("interface Empty {}").includes("E2002")
+  )
+  assert.ok(
+    errorCodes(
+      "interface A {\n" +
+        "    fn a(x: Self) -> Int {\n" +
+        "        return 0\n" +
+        "    }\n" +
+        "}"
+    ).includes("E2002")
+  )
+  assert.ok(errorCodes("interface A").includes("E2001"))
+  assert.ok(errorCodes("impl A Int {}").includes("E2001"))
+  assert.ok(
+    errorCodes(
+      "interface A {\n    fn a(x: Self) -> Int\n"
+    ).includes("E2004")
+  )
+  assert.ok(
+    errorCodes(
+      "interface A {\n    let x = 1\n}"
+    ).includes("E2001")
+  )
+  assert.ok(
+    errorCodes(
+      "interface A {\n" +
+        "    fn a(x: Self[Int]) -> Int\n" +
+        "}"
     ).includes("E2002")
   )
 })

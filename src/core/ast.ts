@@ -48,6 +48,7 @@ export interface TypeParam {
   span: Span
   type?: string
   name: Ident
+  constraint?: Ident
 }
 
 export interface StructField {
@@ -93,6 +94,42 @@ export interface FnDecl {
   params: Param[]
   returnType: TypeNode
   body: Block
+}
+
+export interface InterfaceMethod {
+  kind: "InterfaceMethod"
+  span: Span
+  type?: string
+  name: Ident
+  params: Param[]
+  returnType: TypeNode
+}
+
+export interface InterfaceDecl {
+  kind: "InterfaceDecl"
+  span: Span
+  type?: string
+  name: Ident
+  methods: InterfaceMethod[]
+}
+
+export interface ImplMethod {
+  kind: "ImplMethod"
+  span: Span
+  type?: string
+  name: Ident
+  params: Param[]
+  returnType: TypeNode
+  body: Block
+}
+
+export interface ImplDecl {
+  kind: "ImplDecl"
+  span: Span
+  type?: string
+  interfaceName: Ident
+  targetType: TypeNode
+  methods: ImplMethod[]
 }
 
 export interface Param {
@@ -334,6 +371,8 @@ export type Statement =
   | StructDecl
   | EnumDecl
   | FnDecl
+  | InterfaceDecl
+  | ImplDecl
   | IfStmt
   | WhileStmt
   | ForStmt
@@ -370,6 +409,8 @@ export type AstNode =
   | StructField
   | StructFieldInit
   | EnumVariant
+  | InterfaceMethod
+  | ImplMethod
   | MatchBranch
   | EnumPattern
   | WildcardPattern

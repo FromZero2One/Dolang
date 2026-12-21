@@ -684,6 +684,9 @@ class Checker {
       }
       case "NamedType":
         return this.#resolveNamedType(node, typeEnvironment)
+      case "SelfType":
+        // 接口与实现的 Self 解析在 1.2 后续子任务接入，先静默传播避免崩溃
+        return ERROR_TYPE
       case "ErrorType":
         return ERROR_TYPE
     }

@@ -83,6 +83,13 @@ test("识别枚举、match 与分支箭头", () => {
   ])
 })
 
+test("识别接口与实现关键字", () => {
+  assert.deepEqual(
+    tokenKinds("interface impl Self"),
+    ["Interface", "Impl", "Identifier", "EOF"]
+  )
+})
+
 test("识别全部运算符与标点", () => {
   const result = lexSource(
     "( ) { } , : -> ; + - * / % = == != < <= > >="

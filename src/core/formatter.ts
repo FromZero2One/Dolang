@@ -2,6 +2,8 @@ import type {
   Block,
   EnumDecl,
   IfStmt,
+  ImplDecl,
+  InterfaceDecl,
   MatchExpr,
   Program,
   Statement,
@@ -415,6 +417,12 @@ class Formatter {
       case "EnumDecl":
         this.#printEnumDecl(statement)
         return
+      case "InterfaceDecl":
+        this.#printInterfaceDecl(statement)
+        return
+      case "ImplDecl":
+        this.#printImplDecl(statement)
+        return
       case "ReturnStmt": {
         const startIndex = this.#startTokenIndex(statement)
         const endIndex = this.#endTokenIndex(statement)
@@ -705,6 +713,113 @@ class Formatter {
         variantStart,
         this.#endTokenIndex(variant)
       )
+    }
+
+    this.#consumeLeadingComments(closeIndex)
+    this.#writer.ensureNewline()
+    this.#writer.indentLevel -= 1
+    this.#printToken(closeIndex)
+  }
+
+  #printInterfaceDecl(statement: InterfaceDecl): void {
+    const startIndex = this.#startTokenIndex(statement)
+    const closeIndex = this.#endTokenIndex(statement)
+    let openIndex = -1
+
+    for (
+      let index = startIndex;
+      index <= closeIndex;
+      index += 1
+    ) {
+      if (this.#tokens[index]?.kind === "LBrace") {
+        openIndex = index
+        break
+      }
+    }
+
+    if (openIndex < 0) {
+      throw new Error("内部错误：接口声明缺少 {")
+    }
+
+    this.#printTokenRange(startIndex, openIndex)
+    this.#writer.indentLevel += 1
+
+    const firstMethodIndex =
+      statement.methods.length > 0
+        ? this.#startTokenIndex(statement.methods[0])
+        : closeIndex
+    this.#consumeLeadingComments(firstMethodIndex)
+    this.#writer.ensureNewline()
+
+    for (
+      let index = 0;
+      index < statement.methods.length;
+      index += 1
+    ) {
+      const method = statement.methods[index]
+      const methodStart = this.#startTokenIndex(method)
+      if (index > 0) {
+        this.#consumeLeadingComments(methodStart)
+        this.#writer.ensureNewline()
+      }
+      this.#printTokenRange(
+        methodStart,
+        this.#endTokenIndex(method)
+      )
+    }
+
+    this.#consumeLeadingComments(closeIndex)
+    this.#writer.ensureNewline()
+    this.#writer.indentLevel -= 1
+    this.#printToken(closeIndex)
+  }
+
+  #printImplDecl(statement: ImplDecl): void {
+    const startIndex = this.#startTokenIndex(statement)
+    const closeIndex = this.#endTokenIndex(statement)
+    let openIndex = -1
+
+    for (
+      let index = startIndex;
+      index <= closeIndex;
+      index += 1
+    ) {
+      if (this.#tokens[index]?.kind === "LBrace") {
+        openIndex = index
+        break
+      }
+    }
+
+    if (openIndex < 0) {
+      throw new Error("内部错误：impl 声明缺少 {")
+    }
+
+    this.#printTokenRange(startIndex, openIndex)
+    this.#writer.indentLevel += 1
+
+    const firstMethodIndex =
+      statement.methods.length > 0
+        ? this.#startTokenIndex(statement.methods[0])
+        : closeIndex
+    this.#consumeLeadingComments(firstMethodIndex)
+    this.#writer.ensureNewline()
+
+    for (
+      let index = 0;
+      index < statement.methods.length;
+      index += 1
+    ) {
+      const method = statement.methods[index]
+      const methodStart = this.#startTokenIndex(method)
+      if (index > 0) {
+        this.#writer.blankLine()
+        this.#consumeLeadingComments(methodStart)
+      }
+      const bodyOpenIndex = this.#startTokenIndex(
+        method.body
+      )
+      this.#printTokenRange(methodStart, bodyOpenIndex)
+      this.#printBlock(method.body, true)
     }
 
     this.#consumeLeadingComments(closeIndex)

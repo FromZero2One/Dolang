@@ -32,6 +32,8 @@ const KEYWORDS: Record<string, TokenKind> = {
   type: "Type",
   struct: "Struct",
   enum: "Enum",
+  interface: "Interface",
+  impl: "Impl",
   match: "Match"
 }
 

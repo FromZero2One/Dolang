@@ -41,6 +41,11 @@ export interface NamedTypeNode {
   args: TypeNode[]
 }
 
+export interface SelfTypeNode {
+  kind: "SelfType"
+  span: Span
+}
+
 export interface ErrorTypeNode {
   kind: "ErrorType"
   span: Span
@@ -50,6 +55,7 @@ export type TypeNode =
   | PrimitiveTypeNode
   | ListTypeNode
   | NamedTypeNode
+  | SelfTypeNode
   | ErrorTypeNode
 
 export const ERROR_TYPE: ErrorType = "Error"
@@ -192,6 +198,8 @@ export function formatTypeNode(node: TypeNode): string {
       return `${node.name}[${node.args
         .map(formatTypeNode)
         .join(", ")}]`
+    case "SelfType":
+      return "Self"
     case "ErrorType":
       return ""
   }
@@ -207,6 +215,7 @@ export function isTypeNode(value: unknown): value is TypeNode {
     kind === "PrimitiveType" ||
     kind === "ListType" ||
     kind === "NamedType" ||
+    kind === "SelfType" ||
     kind === "ErrorType"
   )
 }

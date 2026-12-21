@@ -26,6 +26,8 @@ export type TokenKind =
   | "Type"
   | "Struct"
   | "Enum"
+  | "Interface"
+  | "Impl"
   | "Match"
   | "LParen"
   | "RParen"
