@@ -2,6 +2,8 @@ import type {
   BinaryOperator,
   Expression,
   FnDecl,
+  ImplDecl,
+  ImplMethod,
   Program,
   Statement,
   TestDecl
@@ -251,6 +253,7 @@ class Compiler {
   #functionIndices = new Map<string, number>()
   #genericFunctions = new Map<string, FnDecl>()
   #activeGenericFunctions = new Map<string, string>()
+  #implMethodIndices = new Map<string, number>()
   #currentTypeBindings = new Map<number, Type>()
   #enumNames = new Set<string>()
   #enumAliases = new Map<string, string>()
@@ -270,6 +273,7 @@ class Compiler {
   compile(program: Program): CompiledProgram {
     this.#collectTypeNamesAndAliases(program)
     this.#collectFunctions(program)
+    this.#collectImplMethods(program)
     const main = this.#compileMain(program)
 
     return {
@@ -365,6 +369,85 @@ class Compiler {
     }
   }
 
+  #collectImplMethods(program: Program): void {
+    for (const statement of program.statements) {
+      if (statement.kind !== "ImplDecl") {
+        continue
+      }
+
+      const target = this.#semantic?.getImplTarget(statement)
+      if (target === undefined) {
+        throw new Error(
+          "内部错误：impl 声明缺少语义模型"
+        )
+      }
+
+      for (const method of statement.methods) {
+        const key = this.#implMethodKey(
+          target.interfaceName,
+          target.targetType,
+          method.name.name
+        )
+        if (this.#implMethodIndices.has(key)) {
+          throw new Error(
+            `内部错误：接口方法实现重复 ${target.interfaceName}.${method.name.name}`
+          )
+        }
+
+        const index = this.#functions.length
+        const chunkName = this.#implMethodChunkName(
+          target.interfaceName,
+          target.targetType,
+          method.name.name
+        )
+        this.#functions.push({
+          name: chunkName,
+          arity: method.params.length,
+          localCount: 0,
+          code: [],
+          span: method.span
+        })
+        this.#functionIndices.set(chunkName, index)
+        this.#implMethodIndices.set(key, index)
+      }
+    }
+  }
+
+  #implMethodKey(
+    interfaceName: string,
+    targetType: Type,
+    methodName: string
+  ): string {
+    return `${interfaceName}|${formatType(targetType)}|${methodName}`
+  }
+
+  #implMethodChunkName(
+    interfaceName: string,
+    targetType: Type,
+    methodName: string
+  ): string {
+    return `${interfaceName}<${formatType(targetType)}>.${methodName}`
+  }
+
+  #implMethodIndex(
+    interfaceName: string,
+    targetType: Type,
+    methodName: string
+  ): number {
+    const key = this.#implMethodKey(
+      interfaceName,
+      targetType,
+      methodName
+    )
+    const index = this.#implMethodIndices.get(key)
+    if (index === undefined) {
+      throw new Error(
+        `内部错误：未找到接口方法实现 ${interfaceName}.${methodName} for ${formatType(targetType)}`
+      )
+    }
+    return index
+  }
+
   #compileMain(program: Program): FunctionChunk {
     this.#code = []
     this.#localScopes = [new Map()]
@@ -387,6 +470,11 @@ class Compiler {
 
       if (statement.kind === "TestDecl") {
         this.#compileTest(statement)
+        continue
+      }
+
+      if (statement.kind === "ImplDecl") {
+        this.#compileImplDecl(statement)
         continue
       }
 
@@ -442,6 +530,74 @@ class Compiler {
       localCount: this.#localCount,
       code: this.#code,
       span: fn.span
+    }
+
+    this.#code = savedCode
+    this.#localScopes = savedScopes
+    this.#localCount = savedLocalCount
+    this.#loopStack = savedLoopStack
+    this.#currentTypeBindings = savedTypeBindings
+  }
+
+  #compileImplDecl(decl: ImplDecl): void {
+    const target = this.#semantic?.getImplTarget(decl)
+    if (target === undefined) {
+      throw new Error(
+        "内部错误：impl 声明缺少语义模型"
+      )
+    }
+
+    for (const method of decl.methods) {
+      const index = this.#implMethodIndex(
+        target.interfaceName,
+        target.targetType,
+        method.name.name
+      )
+      const chunkName = this.#implMethodChunkName(
+        target.interfaceName,
+        target.targetType,
+        method.name.name
+      )
+      this.#compileImplMethod(method, index, chunkName)
+    }
+  }
+
+  #compileImplMethod(
+    method: ImplMethod,
+    index: number,
+    chunkName: string
+  ): void {
+    const savedCode = this.#code
+    const savedScopes = this.#localScopes
+    const savedLocalCount = this.#localCount
+    const savedLoopStack = this.#loopStack
+    const savedTypeBindings = this.#currentTypeBindings
+
+    this.#code = []
+    this.#localScopes = [new Map()]
+    this.#localCount = 0
+    this.#loopStack = []
+    this.#currentTypeBindings = new Map()
+
+    for (const param of method.params) {
+      const slot = this.#localCount
+      this.#localCount += 1
+      this.#localScopes[0].set(param.name.name, slot)
+    }
+
+    for (const statement of method.body.statements) {
+      this.#compileStatement(statement, false)
+    }
+
+    this.#emit("PUSH_VOID", undefined, method.span)
+    this.#emit("RETURN", undefined, method.span)
+
+    this.#functions[index] = {
+      name: chunkName,
+      arity: method.params.length,
+      localCount: this.#localCount,
+      code: this.#code,
+      span: method.span
     }
 
     this.#code = savedCode
@@ -793,6 +949,8 @@ class Compiler {
       case "TypeAliasDecl":
       case "StructDecl":
       case "EnumDecl":
+      case "InterfaceDecl":
+      case "ImplDecl":
         return
     }
   }
@@ -1067,22 +1225,47 @@ class Compiler {
   #compileCall(
     expression: Extract<Expression, { kind: "CallExpr" }>
   ): void {
-    if (
-      expression.callee.kind === "FieldExpr" &&
-      expression.callee.target.kind === "Ident"
-    ) {
-      const enumName = this.#resolveEnumName(
-        expression.callee.target.name
-      )
-      if (enumName !== undefined) {
-        this.#compileEnumVariant(
-          enumName,
-          expression.callee.field.name,
-          expression.arguments,
-          expression.span
+    if (expression.callee.kind === "FieldExpr") {
+      if (expression.callee.target.kind === "Ident") {
+        const enumName = this.#resolveEnumName(
+          expression.callee.target.name
         )
-        return
+        if (enumName !== undefined) {
+          this.#compileEnumVariant(
+            enumName,
+            expression.callee.field.name,
+            expression.arguments,
+            expression.span
+          )
+          return
+        }
       }
+
+      const binding =
+        this.#semantic?.getInterfaceMethodCall(expression)
+      if (binding === undefined) {
+        throw new Error(
+          "内部错误：接口方法调用缺少语义信息"
+        )
+      }
+
+      this.#compileExpression(expression.callee.target)
+      for (const argument of expression.arguments) {
+        this.#compileExpression(argument)
+      }
+
+      // 同一方法调用节点会在不同泛型特化中复用，必须先替换接收者类型再查找实现。
+      const concreteReceiverType = substituteType(
+        binding.receiverType,
+        this.#currentTypeBindings
+      )
+      const index = this.#implMethodIndex(
+        binding.interfaceName,
+        concreteReceiverType,
+        binding.methodName
+      )
+      this.#emit("CALL", index, expression.span)
+      return
     }
 
     if (expression.callee.kind !== "Ident") {

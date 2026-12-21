@@ -997,3 +997,53 @@ test("泛型函数递归与测试模式特化", () => {
   assert.equal(result.tests.length, 1)
   assert.equal(result.tests[0].passed, true)
 })
+
+test("受约束接口方法调用按具体实现运行", () => {
+  const result = runSource(
+    "interface Comparable {\n" +
+      "    fn compare(a: Self, b: Self) -> Int\n" +
+      "}\n" +
+      "impl Comparable for Int {\n" +
+      "    fn compare(a: Int, b: Int) -> Int {\n" +
+      "        if a < b {\n" +
+      "            return -1\n" +
+      "        }\n" +
+      "        if a > b {\n" +
+      "            return 1\n" +
+      "        }\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "impl Comparable for String {\n" +
+      "    fn compare(a: String, b: String) -> Int {\n" +
+      "        if a == b {\n" +
+      "            return 0\n" +
+      "        }\n" +
+      "        return 1\n" +
+      "    }\n" +
+      "}\n" +
+      "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+      "    if a.compare(b) < 0 {\n" +
+      "        return b\n" +
+      "    }\n" +
+      "    return a\n" +
+      "}\n" +
+      "interface Cloneable {\n" +
+      "    fn clone(a: Self) -> Self\n" +
+      "}\n" +
+      "impl Cloneable for Int {\n" +
+      "    fn clone(a: Int) -> Int {\n" +
+      "        return a\n" +
+      "    }\n" +
+      "}\n" +
+      "fn copy[T: Cloneable](x: T) -> T {\n" +
+      "    return x.clone()\n" +
+      "}\n" +
+      "print(max(1, 2))\n" +
+      "print(max(\"a\", \"b\"))\n" +
+      "print(copy(7))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(result.stdout, "2\na\n7\n")
+})

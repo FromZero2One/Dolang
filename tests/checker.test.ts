@@ -1731,3 +1731,147 @@ test("接口类型位置与声明诊断", () => {
     ["W1001", "W1002"]
   )
 })
+
+test("受约束泛型类型参数支持接口方法调用", () => {
+  const iface =
+    "interface Comparable {\n" +
+    "    fn compare(a: Self, b: Self) -> Int\n" +
+    "}\n"
+  const intImpl =
+    "impl Comparable for Int {\n" +
+    "    fn compare(a: Int, b: Int) -> Int {\n" +
+    "        return 0\n" +
+    "    }\n" +
+    "}\n"
+  const stringImpl =
+    "impl Comparable for String {\n" +
+    "    fn compare(a: String, b: String) -> Int {\n" +
+    "        return 0\n" +
+    "    }\n" +
+    "}\n"
+  const maxFn =
+    "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+    "    if a.compare(b) < 0 {\n" +
+    "        return b\n" +
+    "    }\n" +
+    "    return a\n" +
+    "}\n"
+
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        stringImpl +
+        maxFn +
+        "let number = max(1, 2)\n" +
+        "let text = max(\"a\", \"b\")\n"
+    ),
+    []
+  )
+
+  const cloneable =
+    "interface Cloneable {\n" +
+    "    fn clone(a: Self) -> Self\n" +
+    "}\n"
+  const intClone =
+    "impl Cloneable for Int {\n" +
+    "    fn clone(a: Int) -> Int {\n" +
+    "        return a\n" +
+    "    }\n" +
+    "}\n"
+  const copy =
+    "fn copy[T: Cloneable](x: T) -> T {\n" +
+    "    return x.clone()\n" +
+    "}\n"
+
+  assert.deepEqual(
+    codes(cloneable + intClone + copy + "let value = copy(1)\n"),
+    []
+  )
+})
+
+test("接口方法调用诊断", () => {
+  const iface =
+    "interface Comparable {\n" +
+    "    fn compare(a: Self, b: Self) -> Int\n" +
+    "}\n"
+  const intImpl =
+    "impl Comparable for Int {\n" +
+    "    fn compare(a: Int, b: Int) -> Int {\n" +
+    "        return 0\n" +
+    "    }\n" +
+    "}\n"
+
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "fn f[T: Comparable](a: T, b: T) -> Int {\n" +
+        "    return a.compare()\n" +
+        "}\n"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "fn f[T: Comparable](a: T) -> Int {\n" +
+        "    return a.compare(1)\n" +
+        "}\n"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "fn f[T: Comparable](a: T) -> Int {\n" +
+        "    return a.less(1)\n" +
+        "}\n"
+    ),
+    ["E3036"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "fn f[T](a: T) -> Int {\n" +
+        "    return a.compare(1)\n" +
+        "}\n"
+    ),
+    ["E3036"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "let x = 1\n" +
+        "x.compare(2)\n"
+    ),
+    ["E3036"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "fn f[T: Comparable](a: T) -> Int {\n" +
+        "    let x = a.compare\n" +
+        "    return 0\n" +
+        "}\n"
+    ),
+    ["E3036"]
+  )
+  assert.deepEqual(
+    codes(
+      iface +
+        intImpl +
+        "struct Point {\n" +
+        "    x: Int\n" +
+        "}\n" +
+        "let p = Point { x: 1 }\n" +
+        "p.x()\n"
+    ),
+    ["E3009"]
+  )
+})

@@ -1251,6 +1251,10 @@ class Checker {
         span: statement.span
       })
       this.#implTargets.set(statement, targetType)
+      this.semantic.setImplTarget(statement, {
+        interfaceName: iface.name,
+        targetType
+      })
       this.#checkImplSignatures(
         statement,
         iface,
@@ -2867,6 +2871,36 @@ class Checker {
       return ERROR_TYPE
     }
 
+    if (isTypeVariable(targetType)) {
+      const typeParam = this.#typeParametersById.get(
+        targetType.id
+      )
+      const iface = typeParam?.constraint
+      if (iface === undefined) {
+        this.#report(
+          "E3036",
+          `类型参数 ${targetType.name} 没有接口约束，不能访问方法：${expr.field.name}`,
+          expr.field.span,
+          `为 ${targetType.name} 添加 : Interface 约束`
+        )
+      } else if (!iface.methodMap.has(expr.field.name)) {
+        this.#report(
+          "E3036",
+          `接口 ${iface.name} 没有方法：${expr.field.name}`,
+          expr.field.span,
+          "检查方法名拼写或接口声明"
+        )
+      } else {
+        this.#report(
+          "E3036",
+          `接口方法 ${iface.name}.${expr.field.name} 只能调用，不能作为值使用`,
+          expr.field.span,
+          "在方法名后加括号调用"
+        )
+      }
+      return ERROR_TYPE
+    }
+
     if (!this.#isStructType(targetType)) {
       this.#report(
         "E3008",
@@ -2879,6 +2913,16 @@ class Checker {
       return ERROR_TYPE
     }
 
+    return this.#checkStructFieldAccess(
+      expr,
+      targetType
+    )
+  }
+
+  #checkStructFieldAccess(
+    expr: FieldExpr,
+    targetType: TypeApp
+  ): Type {
     const struct = this.#structs.get(targetType.name)
     const fieldTemplate = struct?.fieldTypes.get(expr.field.name)
     if (fieldTemplate === undefined) {
@@ -3868,6 +3912,138 @@ class Checker {
     return resultType
   }
 
+  #checkInterfaceMethodCall(
+    call: CallExpr,
+    callee: FieldExpr,
+    scope: Scope
+  ): Type {
+    const receiverType = this.#checkExpression(
+      callee.target,
+      scope
+    )
+
+    if (receiverType === ERROR_TYPE) {
+      this.#checkArgumentExpressions(call, scope)
+      return ERROR_TYPE
+    }
+
+    if (receiverType === "Void") {
+      this.#report(
+        "E3010",
+        "Void 值不能调用方法",
+        callee.target.span
+      )
+      this.#checkArgumentExpressions(call, scope)
+      return ERROR_TYPE
+    }
+
+    const methodName = callee.field.name
+
+    if (!isTypeVariable(receiverType)) {
+      if (this.#isStructType(receiverType)) {
+        const struct = this.#structs.get(receiverType.name)
+        if (struct?.fieldTypes.has(methodName)) {
+          const fieldType = this.#checkStructFieldAccess(
+            callee,
+            receiverType
+          )
+          this.#checkArgumentExpressions(call, scope)
+          if (fieldType === ERROR_TYPE) {
+            return ERROR_TYPE
+          }
+          if (fieldType === "Void") {
+            this.#report(
+              "E3010",
+              "Void 值不能作为调用目标",
+              callee.span
+            )
+            return ERROR_TYPE
+          }
+          this.#report(
+            "E3009",
+            `不能调用非函数值：${formatType(fieldType)}`,
+            callee.span,
+            "只有函数可以调用",
+            "函数",
+            formatType(fieldType)
+          )
+          return ERROR_TYPE
+        }
+      }
+
+      this.#report(
+        "E3036",
+        `首版不支持在具体类型 ${formatType(receiverType)} 上直接调用方法：${methodName}`,
+        callee.field.span,
+        "把接收者改为带接口约束的泛型类型参数"
+      )
+      this.#checkArgumentExpressions(call, scope)
+      return ERROR_TYPE
+    }
+
+    const typeParam = this.#typeParametersById.get(
+      receiverType.id
+    )
+    const iface = typeParam?.constraint
+    if (iface === undefined) {
+      this.#report(
+        "E3036",
+        `类型参数 ${receiverType.name} 没有接口约束，不能调用方法：${methodName}`,
+        callee.field.span,
+        `为 ${receiverType.name} 添加 : Interface 约束`
+      )
+      this.#checkArgumentExpressions(call, scope)
+      return ERROR_TYPE
+    }
+
+    const method = iface.methodMap.get(methodName)
+    if (method === undefined) {
+      this.#report(
+        "E3036",
+        `接口 ${iface.name} 没有方法：${methodName}`,
+        callee.field.span,
+        "检查方法名拼写或接口声明"
+      )
+      this.#checkArgumentExpressions(call, scope)
+      return ERROR_TYPE
+    }
+
+    const substitutions = new Map<number, Type>([
+      [SELF_TYPE_VARIABLE.id, receiverType]
+    ])
+    const expectedParams = method.params
+      .slice(1)
+      .map((param) =>
+        substituteType(param, substitutions)
+      )
+    const resultType = substituteType(
+      method.returnType,
+      substitutions
+    )
+    const methodSymbol: FunctionSymbol = {
+      name: `${iface.name}.${methodName}`,
+      typeParams: [],
+      params: expectedParams,
+      returnType: resultType,
+      span: method.span
+    }
+
+    const argTypes = this.#checkArgumentExpressions(
+      call,
+      scope,
+      expectedParams
+    )
+    this.#checkUserCall(call, argTypes, methodSymbol)
+    this.semantic.setInterfaceMethodCall(call, {
+      interfaceName: iface.name,
+      methodName,
+      receiverType
+    })
+    this.#setType(callee, resultType)
+    this.#setType(call, resultType)
+    return resultType
+  }
+
   #checkCall(
     call: CallExpr,
     scope: Scope,
@@ -3929,6 +4105,14 @@ class Checker {
         enumReference,
         variant,
         expected
+      )
+    }
+
+    if (call.callee.kind === "FieldExpr") {
+      return this.#checkInterfaceMethodCall(
+        call,
+        call.callee,
+        scope
       )
     }
 

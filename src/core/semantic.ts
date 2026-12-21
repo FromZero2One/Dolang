@@ -2,6 +2,7 @@ import type {
   AstNode,
   CallExpr,
   FnDecl,
+  ImplDecl,
   StructLiteral
 } from "./ast.ts"
 import type { Type, TypeVariable } from "./types.ts"
@@ -14,6 +15,18 @@ export interface CallInstantiation {
 export interface StructInstantiation {
   typeName: string
   typeArguments: Type[]
+}
+
+export interface ImplTarget {
+  interfaceName: string
+  targetType: Type
+}
+
+export interface InterfaceMethodCall {
+  interfaceName: string
+  methodName: string
+  // 泛型函数体只检查一次，接收者保留抽象类型，编译特化时再解析具体 impl。
+  receiverType: Type
 }
 
 export class SemanticModel {
@@ -29,6 +42,11 @@ export class SemanticModel {
   #functionTypeParameters = new WeakMap<
     FnDecl,
     TypeVariable[]
+  >()
+  #implTargets = new WeakMap<ImplDecl, ImplTarget>()
+  #interfaceMethodCalls = new WeakMap<
+    CallExpr,
+    InterfaceMethodCall
   >()
 
   setNodeType(node: AstNode, type: Type): void {
@@ -50,6 +68,19 @@ export class SemanticModel {
     call: CallExpr
   ): CallInstantiation | undefined {
     return this.#callInstantiations.get(call)
+  }
+
+  setInterfaceMethodCall(
+    call: CallExpr,
+    binding: InterfaceMethodCall
+  ): void {
+    this.#interfaceMethodCalls.set(call, binding)
+  }
+
+  getInterfaceMethodCall(
+    call: CallExpr
+  ): InterfaceMethodCall | undefined {
+    return this.#interfaceMethodCalls.get(call)
   }
 
   setStructInstantiation(
@@ -76,5 +107,18 @@ export class SemanticModel {
     declaration: FnDecl
   ): TypeVariable[] | undefined {
     return this.#functionTypeParameters.get(declaration)
+  }
+
+  setImplTarget(
+    declaration: ImplDecl,
+    target: ImplTarget
+  ): void {
+    this.#implTargets.set(declaration, target)
+  }
+
+  getImplTarget(
+    declaration: ImplDecl
+  ): ImplTarget | undefined {
+    return this.#implTargets.get(declaration)
   }
 }

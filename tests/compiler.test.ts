@@ -525,3 +525,61 @@ test("泛型函数互相递归复用相同特化", () => {
     ["f<Int>", "g<Int>"]
   )
 })
+
+test("受约束接口方法调用绑定到具体实现", () => {
+  const program = compileSource(
+    "interface Comparable {\n" +
+      "    fn compare(a: Self, b: Self) -> Int\n" +
+      "}\n" +
+      "impl Comparable for Int {\n" +
+      "    fn compare(a: Int, b: Int) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "impl Comparable for String {\n" +
+      "    fn compare(a: String, b: String) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "fn max[T: Comparable](a: T, b: T) -> T {\n" +
+      "    if a.compare(b) < 0 {\n" +
+      "        return b\n" +
+      "    }\n" +
+      "    return a\n" +
+      "}\n" +
+      "print(max(1, 2))\n" +
+      "print(max(\"a\", \"b\"))"
+  )
+
+  assert.deepEqual(
+    program.functions.map((chunk) => chunk.name),
+    [
+      "Comparable<Int>.compare",
+      "Comparable<String>.compare",
+      "max<Int>",
+      "max<String>"
+    ]
+  )
+
+  const intCompare = program.functions.find(
+    (chunk) => chunk.name === "Comparable<Int>.compare"
+  )
+  assert.equal(intCompare?.arity, 2)
+
+  const maxInt = program.functions.find(
+    (chunk) => chunk.name === "max<Int>"
+  )
+  const maxString = program.functions.find(
+    (chunk) => chunk.name === "max<String>"
+  )
+  assert.equal(
+    maxInt?.code.find((instruction) => instruction.op === "CALL")
+      ?.operand,
+    0
+  )
+  assert.equal(
+    maxString?.code.find((instruction) => instruction.op === "CALL")
+      ?.operand,
+    1
+  )
+})
