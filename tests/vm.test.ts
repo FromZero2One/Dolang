@@ -1028,6 +1028,102 @@ test("预置 Option、Result 与 Error 运行语义", () => {
   )
 })
 
+test("错误传播解包 Option 并在 None 时提前返回", () => {
+  const result = runSource(
+    "fn pass_some() -> Option[Int] {\n" +
+      "    let source: Option[Int] = Option.Some(7)\n" +
+      "    let value = source?\n" +
+      "    print(value)\n" +
+      "    return Option.Some(value + 1)\n" +
+      "}\n" +
+      "fn pass_none() -> Option[Int] {\n" +
+      "    print(\"before\")\n" +
+      "    let source: Option[Int] = Option.None\n" +
+      "    let value = source?\n" +
+      "    print(\"unreachable\")\n" +
+      "    return Option.Some(value)\n" +
+      "}\n" +
+      "print(pass_some())\n" +
+      "print(pass_none())\n" +
+      "print(\"after\")\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "7\nOption.Some(8)\nbefore\nOption.None\nafter\n"
+  )
+})
+
+test("错误传播解包 Result 并保留 Err 载荷", () => {
+  const result = runSource(
+    "fn pass_ok() -> Result[Int, String] {\n" +
+      "    let source: Result[Int, String] = Result.Ok(4)\n" +
+      "    let value = source?\n" +
+      "    print(value)\n" +
+      "    return Result.Ok(value + 1)\n" +
+      "}\n" +
+      "fn pass_err() -> Result[Int, String] {\n" +
+      "    let source: Result[Int, String] = Result.Err(\"bad\")\n" +
+      "    let value = source?\n" +
+      "    print(\"unreachable\")\n" +
+      "    return Result.Ok(value)\n" +
+      "}\n" +
+      "print(pass_ok())\n" +
+      "print(pass_err())\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "4\nResult.Ok(5)\nResult.Err(\"bad\")\n"
+  )
+})
+
+test("错误传播操作数只求值一次", () => {
+  const result = runSource(
+    "var calls = 0\n" +
+      "fn next(ok: Bool) -> Option[Int] {\n" +
+      "    calls = calls + 1\n" +
+      "    if ok { return Option.Some(3) }\n" +
+      "    return Option.None\n" +
+      "}\n" +
+      "fn use(ok: Bool) -> Option[Int] {\n" +
+      "    let value = next(ok)?\n" +
+      "    return Option.Some(value)\n" +
+      "}\n" +
+      "print(use(true))\n" +
+      "print(use(false))\n" +
+      "print(calls)\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Option.Some(3)\nOption.None\n2\n"
+  )
+})
+
+test("错误传播不捕获运行时故障", () => {
+  const result = runSource(
+    "fn source() -> Result[Int, String] {\n" +
+      "    return Result.Ok(1 / 0)\n" +
+      "}\n" +
+      "fn caller() -> Result[Int, String] {\n" +
+      "    let value = source()?\n" +
+      "    return Result.Ok(value)\n" +
+      "}\n" +
+      "caller()\n"
+  )
+
+  assert.equal(result.stdout, "")
+  assert.equal(result.diagnostics[0]?.code, "E4001")
+  assert.deepEqual(
+    result.diagnostics[0].stack?.map((frame) => frame.function),
+    ["source", "caller", "<main>"]
+  )
+})
+
 test("泛型函数递归与测试模式特化", () => {
   const result = runTestsSource(
     "fn count_down[T](x: T, n: Int) -> T {\n" +
