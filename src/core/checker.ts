@@ -82,6 +82,110 @@ export interface CheckResult {
   program: Program
   diagnostics: Diagnostic[]
   semantic: SemanticModel
+  exports: ModuleExports
+}
+
+export interface ModuleInterfaceMethodExport {
+  name: string
+  params: readonly Type[]
+  returnType: Type
+  span: Span
+}
+
+export interface ModuleInterfaceExport {
+  name: string
+  identity: string
+  ownerModulePath?: string
+  methods: ReadonlyMap<string, ModuleInterfaceMethodExport>
+  span: Span
+}
+
+export interface ModuleTypeParameterExport {
+  name: string
+  variable: TypeVariable
+  constraint?: ModuleInterfaceExport
+  span: Span
+}
+
+export interface ModuleFunctionExport {
+  name: string
+  typeParams: readonly ModuleTypeParameterExport[]
+  params: readonly Type[]
+  returnType: Type
+  span: Span
+}
+
+export interface ModuleValueExport {
+  name: string
+  type: Type
+  span: Span
+}
+
+export interface ModuleStructFieldExport {
+  name: string
+  type: Type
+  span: Span
+}
+
+export interface ModuleStructExport {
+  name: string
+  identity: string
+  ownerModulePath?: string
+  typeParams: readonly ModuleTypeParameterExport[]
+  fields: ReadonlyMap<string, ModuleStructFieldExport>
+  span: Span
+}
+
+export interface ModuleEnumVariantExport {
+  name: string
+  payloadTypes: readonly Type[]
+  span: Span
+}
+
+export interface ModuleEnumExport {
+  name: string
+  identity: string
+  ownerModulePath?: string
+  typeParams: readonly ModuleTypeParameterExport[]
+  variants: ReadonlyMap<string, ModuleEnumVariantExport>
+  span: Span
+}
+
+export interface ModuleTypeAliasExport {
+  name: string
+  identity: string
+  target: Type
+  span: Span
+}
+
+export interface ModuleExports {
+  functions: ReadonlyMap<string, ModuleFunctionExport>
+  values: ReadonlyMap<string, ModuleValueExport>
+  structs: ReadonlyMap<string, ModuleStructExport>
+  enums: ReadonlyMap<string, ModuleEnumExport>
+  typeAliases: ReadonlyMap<string, ModuleTypeAliasExport>
+  interfaces: ReadonlyMap<string, ModuleInterfaceExport>
+  declaredFunctions: ReadonlySet<string>
+  declaredValues: ReadonlySet<string>
+  declaredTypes: ReadonlySet<string>
+  exportedTypes: ReadonlySet<string>
+}
+
+export interface ModuleImportBinding {
+  modulePath: string
+  exports: ModuleExports
+}
+
+export interface ModuleImplRegistry {
+  declarations: Map<string, Set<string>>
+  implementations: Map<string, Set<string>>
+}
+
+export interface CheckOptions {
+  imports?: ReadonlyMap<string, ModuleImportBinding>
+  modulePath?: string
+  implRegistry?: ModuleImplRegistry
+  typeVariableIdBase?: number
 }
 
 const RESERVED_NAMES = new Set([
@@ -145,6 +249,7 @@ interface VariableSymbol {
 
 interface FunctionSymbol {
   name: string
+  modulePath?: string
   typeParams: TypeParameterSymbol[]
   params: Type[]
   returnType: Type
@@ -170,12 +275,15 @@ const SELF_TYPE_VARIABLE: TypeVariable = {
 
 interface TypeAliasSymbol {
   name: string
+  identity: string
   target: TypeNode
   span: Span
 }
 
 interface StructSymbol {
   name: string
+  identity: string
+  ownerModulePath?: string
   typeParamNodes: TypeParam[]
   typeParams: TypeParameterSymbol[]
   typeEnvironment: TypeEnvironment
@@ -193,6 +301,8 @@ interface EnumVariantSymbol {
 
 interface EnumSymbol {
   name: string
+  identity: string
+  ownerModulePath?: string
   typeParamNodes: TypeParam[]
   typeParams: TypeParameterSymbol[]
   typeEnvironment: TypeEnvironment
@@ -220,16 +330,11 @@ interface InterfaceMethodSymbol {
 
 interface InterfaceSymbol {
   name: string
+  identity: string
+  ownerModulePath?: string
   methodNodes: InterfaceMethod[]
   methods: InterfaceMethodSymbol[]
   methodMap: Map<string, InterfaceMethodSymbol>
-  span: Span
-}
-
-interface ImplSymbol {
-  interfaceName: string
-  targetType: Type
-  methods: Map<string, ImplMethod>
   span: Span
 }
 
@@ -347,23 +452,192 @@ class Checker {
   #typeAliases = new Map<string, TypeAliasSymbol>()
   #structs = new Map<string, StructSymbol>()
   #enums = new Map<string, EnumSymbol>()
+  #structsByIdentity = new Map<string, StructSymbol>()
+  #enumsByIdentity = new Map<string, EnumSymbol>()
   #interfaces = new Map<string, InterfaceSymbol>()
-  #impls = new Map<string, Map<string, ImplSymbol>>()
+  #interfacesByIdentity = new Map<string, InterfaceSymbol>()
+  #impls: ModuleImplRegistry
   #implTargets = new Map<ImplDecl, Type>()
+  #implInterfaces = new Map<ImplDecl, InterfaceSymbol>()
   #typeParametersById = new Map<number, TypeParameterSymbol>()
   #reportedSelfSpans = new Set<string>()
   #reportedCollectionKeySpans = new Set<string>()
   #resolvedTypes = new Map<string, Type>()
   #resolvedTypeDeclarations = new Set<string>()
   #resolvingTypes = new Set<string>()
-  #nextTypeVariableId = 0
+  #nextTypeVariableId: number
   #testNames = new Set<string>()
   #globalScope = new Scope(null)
+  #moduleImports: ReadonlyMap<string, ModuleImportBinding>
+  #modulePath: string | undefined
+  #exportedFunctionNames = new Set<string>()
+  #exportedValueNames = new Set<string>()
+  #declaredTypeNames = new Set<string>()
+  #exportedTypeNames = new Set<string>()
   #currentFunction: FunctionSymbol | null = null
   #currentTypeEnvironment: TypeEnvironment = new Map()
   #loopDepth = 0
   #callEdges: CallEdge[] = []
   #reportedGenericRecursionCycles = new Set<string>()
+
+  constructor(options: CheckOptions = {}) {
+    this.#moduleImports = options.imports ?? new Map()
+    this.#modulePath = options.modulePath
+    this.#impls = options.implRegistry ?? {
+      declarations: new Map(),
+      implementations: new Map()
+    }
+    this.#nextTypeVariableId = options.typeVariableIdBase ?? 0
+    this.#registerImportedTypeSymbols()
+  }
+
+  #canonicalTypeName(name: string): string {
+    return this.#modulePath === undefined
+      ? name
+      : `${this.#modulePath}.${name}`
+  }
+
+  #importTypeParameters(
+    exported: readonly ModuleTypeParameterExport[]
+  ): TypeParameterSymbol[] {
+    return exported.map((param) => {
+      const symbol: TypeParameterSymbol = {
+        name: param.name,
+        variable: param.variable,
+        span: param.span
+      }
+      if (param.constraint !== undefined) {
+        symbol.constraint = this.#importInterfaceSymbol(
+          param.constraint
+        )
+      }
+      return symbol
+    })
+  }
+
+  #importInterfaceSymbol(
+    exported: ModuleInterfaceExport
+  ): InterfaceSymbol {
+    const cached = this.#interfacesByIdentity.get(exported.identity)
+    if (cached !== undefined) {
+      return cached
+    }
+
+    const methods: InterfaceMethodSymbol[] = [
+      ...exported.methods.values()
+    ].map((method) => ({
+      name: method.name,
+      params: [...method.params],
+      returnType: method.returnType,
+      span: method.span
+    }))
+    const symbol: InterfaceSymbol = {
+      name: exported.name,
+      identity: exported.identity,
+      methodNodes: [],
+      methods,
+      methodMap: new Map(
+        methods.map((method) => [method.name, method])
+      ),
+      span: exported.span
+    }
+    if (exported.ownerModulePath !== undefined) {
+      symbol.ownerModulePath = exported.ownerModulePath
+    }
+    this.#interfacesByIdentity.set(exported.identity, symbol)
+    return symbol
+  }
+
+  #registerImportedTypeSymbols(): void {
+    for (const binding of this.#moduleImports.values()) {
+      for (const exported of binding.exports.structs.values()) {
+        this.#importStructSymbol(exported)
+      }
+      for (const exported of binding.exports.enums.values()) {
+        this.#importEnumSymbol(exported)
+      }
+    }
+  }
+
+  #importStructSymbol(
+    exported: ModuleStructExport
+  ): StructSymbol {
+    const cached = this.#structsByIdentity.get(exported.identity)
+    if (cached !== undefined) {
+      return cached
+    }
+
+    const typeParams = this.#importTypeParameters(exported.typeParams)
+    const symbol: StructSymbol = {
+      name: exported.name,
+      identity: exported.identity,
+      typeParamNodes: [],
+      typeParams,
+      typeEnvironment: new Map(
+        typeParams.map((param) => [
+          param.name,
+          param.variable
+        ])
+      ),
+      fields: [],
+      fieldTypes: new Map(
+        [...exported.fields].map(([name, field]) => [
+          name,
+          field.type
+        ])
+      ),
+      span: exported.span
+    }
+    if (exported.ownerModulePath !== undefined) {
+      symbol.ownerModulePath = exported.ownerModulePath
+    }
+    this.#structsByIdentity.set(exported.identity, symbol)
+    return symbol
+  }
+
+  #importEnumSymbol(
+    exported: ModuleEnumExport
+  ): EnumSymbol {
+    const cached = this.#enumsByIdentity.get(exported.identity)
+    if (cached !== undefined) {
+      return cached
+    }
+
+    const typeParams = this.#importTypeParameters(exported.typeParams)
+    const variants: EnumVariantSymbol[] = [
+      ...exported.variants.values()
+    ].map((variant) => ({
+      name: variant.name,
+      payloadTypeNodes: [],
+      payloadTypes: [...variant.payloadTypes],
+      span: variant.span
+    }))
+    const symbol: EnumSymbol = {
+      name: exported.name,
+      identity: exported.identity,
+      typeParamNodes: [],
+      typeParams,
+      typeEnvironment: new Map(
+        typeParams.map((param) => [
+          param.name,
+          param.variable
+        ])
+      ),
+      variants,
+      variantMap: new Map(
+        variants.map((variant) => [
+          variant.name,
+          variant
+        ])
+      ),
+      span: exported.span
+    }
+    if (exported.ownerModulePath !== undefined) {
+      symbol.ownerModulePath = exported.ownerModulePath
+    }
+    this.#enumsByIdentity.set(exported.identity, symbol)
+    return symbol
+  }
 
   check(program: Program): void {
     this.#collectPreludeDeclarations()
@@ -375,6 +649,11 @@ class Checker {
     this.#collectImpls(program)
     this.#checkStatements(program.statements, this.#globalScope, true)
     this.#checkGenericRecursion()
+    this.#checkPublicApiClosure()
+  }
+
+  getModuleExports(): ModuleExports {
+    return this.#buildModuleExports()
   }
 
   #collectPreludeDeclarations(): void {
@@ -399,6 +678,7 @@ class Checker {
           }))
         this.#enums.set(statement.name.name, {
           name: statement.name.name,
+          identity: statement.name.name,
           typeParamNodes: statement.typeParams,
           typeParams,
           typeEnvironment,
@@ -411,11 +691,16 @@ class Checker {
           ),
           span: statement.name.span
         })
+        this.#enumsByIdentity.set(
+          statement.name.name,
+          this.#enums.get(statement.name.name)!
+        )
         continue
       }
 
       this.#structs.set(statement.name.name, {
         name: statement.name.name,
+        identity: statement.name.name,
         typeParamNodes: statement.typeParams,
         typeParams,
         typeEnvironment,
@@ -423,6 +708,10 @@ class Checker {
         fieldTypes: new Map(),
         span: statement.name.span
       })
+      this.#structsByIdentity.set(
+        statement.name.name,
+        this.#structs.get(statement.name.name)!
+      )
     }
   }
 
@@ -450,9 +739,16 @@ class Checker {
         if (!this.#registerTypeName(statement.name)) {
           continue
         }
+        this.#declaredTypeNames.add(statement.name.name)
+        if (statement.exported === true) {
+          this.#exportedTypeNames.add(statement.name.name)
+        }
 
         this.#typeAliases.set(statement.name.name, {
           name: statement.name.name,
+          identity: this.#canonicalTypeName(
+            statement.name.name
+          ),
           target: statement.target,
           span: statement.name.span
         })
@@ -462,6 +758,10 @@ class Checker {
       if (statement.kind === "EnumDecl") {
         if (!this.#registerTypeName(statement.name)) {
           continue
+        }
+        this.#declaredTypeNames.add(statement.name.name)
+        if (statement.exported === true) {
+          this.#exportedTypeNames.add(statement.name.name)
         }
 
         const variantNames = new Set<string>()
@@ -496,8 +796,11 @@ class Checker {
           )
         }
 
-        this.#enums.set(statement.name.name, {
+        const symbol: EnumSymbol = {
           name: statement.name.name,
+          identity: this.#canonicalTypeName(
+            statement.name.name
+          ),
           typeParamNodes: statement.typeParams,
           typeParams: [],
           typeEnvironment: new Map(),
@@ -506,13 +809,22 @@ class Checker {
             variants.map((variant) => [variant.name, variant])
           ),
           span: statement.name.span
-        })
+        }
+        if (this.#modulePath !== undefined) {
+          symbol.ownerModulePath = this.#modulePath
+        }
+        this.#enums.set(statement.name.name, symbol)
+        this.#enumsByIdentity.set(symbol.identity, symbol)
         continue
       }
 
       if (statement.kind === "InterfaceDecl") {
         if (!this.#registerTypeName(statement.name)) {
           continue
+        }
+        this.#declaredTypeNames.add(statement.name.name)
+        if (statement.exported === true) {
+          this.#exportedTypeNames.add(statement.name.name)
         }
 
         const methodNames = new Set<string>()
@@ -531,13 +843,19 @@ class Checker {
           methodNames.add(method.name.name)
         }
 
-        this.#interfaces.set(statement.name.name, {
+        const symbol: InterfaceSymbol = {
           name: statement.name.name,
+          identity: this.#canonicalTypeName(statement.name.name),
           methodNodes: statement.methods,
           methods: [],
           methodMap: new Map(),
           span: statement.name.span
-        })
+        }
+        if (this.#modulePath !== undefined) {
+          symbol.ownerModulePath = this.#modulePath
+        }
+        this.#interfaces.set(statement.name.name, symbol)
+        this.#interfacesByIdentity.set(symbol.identity, symbol)
         continue
       }
 
@@ -547,6 +865,10 @@ class Checker {
 
       if (!this.#registerTypeName(statement.name)) {
         continue
+      }
+      this.#declaredTypeNames.add(statement.name.name)
+      if (statement.exported === true) {
+        this.#exportedTypeNames.add(statement.name.name)
       }
 
       const fieldNames = new Set<string>()
@@ -571,15 +893,23 @@ class Checker {
         )
       }
 
-      this.#structs.set(statement.name.name, {
+      const symbol: StructSymbol = {
         name: statement.name.name,
+        identity: this.#canonicalTypeName(
+          statement.name.name
+        ),
         typeParamNodes: statement.typeParams,
         typeParams: [],
         typeEnvironment: new Map(),
         fields: statement.fields,
         fieldTypes: new Map(),
         span: statement.name.span
-      })
+      }
+      if (this.#modulePath !== undefined) {
+        symbol.ownerModulePath = this.#modulePath
+      }
+      this.#structs.set(statement.name.name, symbol)
+      this.#structsByIdentity.set(symbol.identity, symbol)
     }
   }
 
@@ -689,30 +1019,10 @@ class Checker {
       )
       let constraint: InterfaceSymbol | undefined
       if (node.constraint !== undefined) {
-        const constraintName = node.constraint.name
-        const iface = this.#interfaces.get(constraintName)
-        if (iface !== undefined) {
-          constraint = iface
-        } else if (
-          isPrimitiveType(constraintName) ||
-          this.#typeAliases.has(constraintName) ||
-          this.#structs.has(constraintName) ||
-          this.#enums.has(constraintName)
-        ) {
-          this.#report(
-            "E3030",
-            `类型参数约束必须是接口：${constraintName}`,
-            node.constraint.span,
-            "约束位置只能填写 interface 名称"
-          )
-        } else {
-          this.#report(
-            "E3017",
-            `未知接口名：${constraintName}`,
-            node.constraint.span,
-            "先声明 interface，或检查接口名拼写"
-          )
-        }
+        constraint = this.#resolveInterfaceReference(
+          node.constraint,
+          node.constraintModuleAlias
+        )
       }
 
       const symbol: TypeParameterSymbol = {
@@ -728,6 +1038,75 @@ class Checker {
     }
 
     return result
+  }
+
+  #resolveInterfaceReference(
+    name: Ident,
+    moduleAlias?: Ident
+  ): InterfaceSymbol | undefined {
+    if (moduleAlias === undefined) {
+      const local = this.#interfaces.get(name.name)
+      if (local !== undefined) {
+        return local
+      }
+      if (this.#isTypeName(name.name)) {
+        this.#report(
+          "E3030",
+          `${name.name} 不是接口`,
+          name.span,
+          "impl 和类型参数约束只能使用 interface"
+        )
+      } else {
+        this.#report(
+          "E3017",
+          `未知接口名：${name.name}`,
+          name.span,
+          "先声明 interface，或检查接口名拼写"
+        )
+      }
+      return undefined
+    }
+
+    const binding = this.#moduleImports.get(moduleAlias.name)
+    const qualifiedName = `${moduleAlias.name}.${name.name}`
+    if (binding === undefined) {
+      this.#report(
+        "E3017",
+        `未知接口名：${qualifiedName}`,
+        name.span,
+        "先导入对应模块，或检查模块别名拼写"
+      )
+      return undefined
+    }
+
+    const exported = binding.exports.interfaces.get(name.name)
+    if (exported !== undefined) {
+      return this.#importInterfaceSymbol(exported)
+    }
+
+    if (binding.exports.exportedTypes.has(name.name)) {
+      this.#report(
+        "E3030",
+        `${qualifiedName} 不是接口`,
+        name.span,
+        "impl 和类型参数约束只能使用 interface"
+      )
+    } else if (binding.exports.declaredTypes.has(name.name)) {
+      this.#report(
+        "E3054",
+        `不能访问模块私有接口或类型：${binding.modulePath}.${name.name}`,
+        name.span,
+        "在定义模块中使用 export 导出该接口"
+      )
+    } else {
+      this.#report(
+        "E3017",
+        `未知接口名：${qualifiedName}`,
+        name.span,
+        "检查接口名拼写或模块导出声明"
+      )
+    }
+    return undefined
   }
 
   #resolveAllTypeDeclarations(): void {
@@ -1041,6 +1420,14 @@ class Checker {
     typeEnvironment: TypeEnvironment,
     selfType?: Type
   ): Type {
+    if (node.moduleAlias !== undefined) {
+      return this.#resolveImportedNamedType(
+        node,
+        typeEnvironment,
+        selfType
+      )
+    }
+
     const typeParameter = typeEnvironment.get(node.name)
     if (typeParameter !== undefined) {
       if (node.args.length > 0) {
@@ -1133,7 +1520,7 @@ class Checker {
       this.#resolveStructTemplate(node.name, node.span)
       return {
         kind: "typeApp",
-        name: node.name,
+        name: struct.identity,
         args
       }
     }
@@ -1184,7 +1571,7 @@ class Checker {
       this.#resolveEnumTemplate(node.name, node.span)
       return {
         kind: "typeApp",
-        name: node.name,
+        name: enumSymbol.identity,
         args
       }
     }
@@ -1194,6 +1581,172 @@ class Checker {
       `未知类型名：${node.name}`,
       node.span,
       "先声明 type、struct 或 enum，或检查类型名拼写"
+    )
+    return ERROR_TYPE
+  }
+
+  #resolveImportedNamedType(
+    node: NamedTypeNode,
+    typeEnvironment: TypeEnvironment,
+    selfType?: Type
+  ): Type {
+    const moduleAlias = node.moduleAlias
+    if (moduleAlias === undefined) {
+      return ERROR_TYPE
+    }
+
+    const binding = this.#moduleImports.get(moduleAlias)
+    if (binding === undefined) {
+      this.#report(
+        "E3017",
+        `未知类型名：${moduleAlias}.${node.name}`,
+        node.span,
+        "先导入对应模块，或检查模块别名拼写"
+      )
+      return ERROR_TYPE
+    }
+
+    const structExport = binding.exports.structs.get(node.name)
+    if (structExport !== undefined) {
+      const symbol = this.#importStructSymbol(structExport)
+      const args = this.#resolveTypeArguments(
+        node.args,
+        typeEnvironment,
+        selfType
+      )
+      if (
+        !this.#checkTypeArity(
+          node.name,
+          args,
+          symbol.typeParams.length,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      if (
+        args.some(
+          (arg) =>
+            arg === "Void" || containsVoidType(arg)
+        )
+      ) {
+        this.#report(
+          "E3010",
+          "Void 不能作为泛型类型实参",
+          node.span,
+          "为泛型类型提供非 Void 的类型实参"
+        )
+        return ERROR_TYPE
+      }
+      if (args.some((arg) => arg === ERROR_TYPE)) {
+        return ERROR_TYPE
+      }
+      if (
+        !this.#checkTypeArgumentConstraints(
+          args,
+          symbol.typeParams,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      return {
+        kind: "typeApp",
+        name: symbol.identity,
+        args
+      }
+    }
+
+    const enumExport = binding.exports.enums.get(node.name)
+    if (enumExport !== undefined) {
+      const symbol = this.#importEnumSymbol(enumExport)
+      const args = this.#resolveTypeArguments(
+        node.args,
+        typeEnvironment,
+        selfType
+      )
+      if (
+        !this.#checkTypeArity(
+          node.name,
+          args,
+          symbol.typeParams.length,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      if (
+        args.some(
+          (arg) =>
+            arg === "Void" || containsVoidType(arg)
+        )
+      ) {
+        this.#report(
+          "E3010",
+          "Void 不能作为泛型类型实参",
+          node.span,
+          "为泛型类型提供非 Void 的类型实参"
+        )
+        return ERROR_TYPE
+      }
+      if (args.some((arg) => arg === ERROR_TYPE)) {
+        return ERROR_TYPE
+      }
+      if (
+        !this.#checkTypeArgumentConstraints(
+          args,
+          symbol.typeParams,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      return {
+        kind: "typeApp",
+        name: symbol.identity,
+        args
+      }
+    }
+
+    const aliasExport = binding.exports.typeAliases.get(node.name)
+    if (aliasExport !== undefined) {
+      if (node.args.length > 0) {
+        this.#report(
+          "E3031",
+          `类型别名 ${moduleAlias}.${node.name} 不是泛型类型`,
+          node.span,
+          "泛型类型别名首版不支持"
+        )
+        return ERROR_TYPE
+      }
+      return aliasExport.target
+    }
+
+    if (binding.exports.exportedTypes.has(node.name)) {
+      this.#report(
+        "E3037",
+        `接口 ${moduleAlias}.${node.name} 不能作为运行时类型`,
+        node.span,
+        `接口只能用于泛型约束，例如 T: ${moduleAlias}.${node.name}`
+      )
+      return ERROR_TYPE
+    }
+
+    if (binding.exports.declaredTypes.has(node.name)) {
+      this.#report(
+        "E3054",
+        `不能访问模块私有类型：${binding.modulePath}.${node.name}`,
+        node.span,
+        "在定义模块中使用 export 导出该类型"
+      )
+      return ERROR_TYPE
+    }
+
+    this.#report(
+      "E3017",
+      `未知类型名：${moduleAlias}.${node.name}`,
+      node.span,
+      "检查类型名拼写或模块导出声明"
     )
     return ERROR_TYPE
   }
@@ -1360,6 +1913,9 @@ class Checker {
         ),
         span: statement.name.span
       })
+      if (statement.exported === true) {
+        this.#exportedFunctionNames.add(name)
+      }
     }
   }
 
@@ -1370,23 +1926,11 @@ class Checker {
       }
 
       const interfaceName = statement.interfaceName.name
-      const iface = this.#interfaces.get(interfaceName)
+      const iface = this.#resolveInterfaceReference(
+        statement.interfaceName,
+        statement.interfaceModuleAlias
+      )
       if (iface === undefined) {
-        if (this.#isTypeName(interfaceName)) {
-          this.#report(
-            "E3030",
-            `${interfaceName} 不是接口`,
-            statement.interfaceName.span,
-            "impl 只能实现 interface"
-          )
-        } else {
-          this.#report(
-            "E3017",
-            `未知接口名：${interfaceName}`,
-            statement.interfaceName.span,
-            "先声明 interface，或检查接口名拼写"
-          )
-        }
         continue
       }
 
@@ -1405,37 +1949,52 @@ class Checker {
         )
         continue
       }
-
       const typeKey = this.#typeKey(targetType)
-      let byType = this.#impls.get(interfaceName)
-      if (byType === undefined) {
-        byType = new Map()
-        this.#impls.set(interfaceName, byType)
+      let declarations = this.#impls.declarations.get(iface.identity)
+      if (declarations === undefined) {
+        declarations = new Set()
+        this.#impls.declarations.set(iface.identity, declarations)
       }
-      if (byType.has(typeKey)) {
+      const duplicate = declarations.has(typeKey)
+      if (duplicate) {
         this.#report(
           "E3035",
           `重复实现接口 ${interfaceName} for ${formatType(targetType)}`,
           statement.span,
           "同一接口与目标类型只允许一个 impl"
         )
+      } else {
+        declarations.add(typeKey)
+      }
+
+      const ownershipValid = this.#checkImplOwnership(
+        statement,
+        iface,
+        targetType
+      )
+      if (!ownershipValid) {
         continue
       }
 
-      byType.set(typeKey, {
-        interfaceName,
-        targetType,
-        methods: new Map(
-          statement.methods.map((method) => [
-            method.name.name,
-            method
-          ])
-        ),
-        span: statement.span
-      })
+      let implementations = this.#impls.implementations.get(
+        iface.identity
+      )
+      if (implementations === undefined) {
+        implementations = new Set()
+        this.#impls.implementations.set(
+          iface.identity,
+          implementations
+        )
+      }
+      if (implementations.has(typeKey)) {
+        continue
+      }
+      implementations.add(typeKey)
       this.#implTargets.set(statement, targetType)
+      this.#implInterfaces.set(statement, iface)
       this.semantic.setImplTarget(statement, {
         interfaceName: iface.name,
+        interfaceIdentity: iface.identity,
         targetType
       })
       this.#checkImplSignatures(
@@ -1444,6 +2003,49 @@ class Checker {
         targetType
       )
     }
+  }
+
+  #checkImplOwnership(
+    declaration: ImplDecl,
+    iface: InterfaceSymbol,
+    targetType: Type
+  ): boolean {
+    if (this.#modulePath === undefined) {
+      return true
+    }
+
+    const scalarTarget =
+      targetType === "Int" ||
+      targetType === "Float" ||
+      targetType === "String" ||
+      targetType === "Bool"
+    let ownerModulePath: string | undefined
+    if (scalarTarget) {
+      ownerModulePath = iface.ownerModulePath
+    } else if (isTypeApp(targetType)) {
+      const symbol =
+        this.#structsByIdentity.get(targetType.name) ??
+        this.#enumsByIdentity.get(targetType.name)
+      ownerModulePath = symbol?.ownerModulePath
+    }
+
+    if (
+      ownerModulePath === undefined ||
+      ownerModulePath === this.#modulePath
+    ) {
+      return true
+    }
+
+    const message = scalarTarget
+      ? `impl 必须写在接口 ${iface.name} 的声明模块中`
+      : `impl 必须写在目标类型 ${formatType(targetType)} 的声明模块中`
+    this.#report(
+      "E3061",
+      message,
+      declaration.span,
+      `将 impl 移到模块 ${ownerModulePath}`
+    )
+    return false
   }
 
   #isValidImplTarget(type: Type): boolean {
@@ -1462,8 +2064,8 @@ class Checker {
 
     return (
       type.args.length === 0 &&
-      (this.#structs.has(type.name) ||
-        this.#enums.has(type.name))
+      (this.#structsByIdentity.has(type.name) ||
+        this.#enumsByIdentity.has(type.name))
     )
   }
 
@@ -1842,6 +2444,13 @@ class Checker {
         kind: "variable",
         span: decl.name.span
       })
+      if (
+        topLevel &&
+        decl.exported === true &&
+        !decl.mutable
+      ) {
+        this.#exportedValueNames.add(name)
+      }
     }
   }
 
@@ -1952,7 +2561,7 @@ class Checker {
   }
 
   #checkImplDecl(decl: ImplDecl): void {
-    const iface = this.#interfaces.get(decl.interfaceName.name)
+    const iface = this.#implInterfaces.get(decl)
     const targetType = this.#implTargets.get(decl)
     if (iface === undefined || targetType === undefined) {
       return
@@ -2707,6 +3316,18 @@ class Checker {
   ): void {
     const name = stmt.target.name
 
+    if (scope.lookupVariable(name) === undefined) {
+      const binding = this.#moduleImports.get(name)
+      if (binding !== undefined) {
+        this.#checkModuleFieldAssign(
+          stmt,
+          binding,
+          scope
+        )
+        return
+      }
+    }
+
     if (this.#isTypeName(name)) {
       this.#report(
         "E3002",
@@ -2792,7 +3413,7 @@ class Checker {
       return
     }
 
-    const struct = this.#structs.get(symbol.type.name)
+    const struct = this.#structsByIdentity.get(symbol.type.name)
     const fieldTemplate = struct?.fieldTypes.get(stmt.field.name)
     if (fieldTemplate === undefined) {
       this.#report(
@@ -3417,6 +4038,16 @@ class Checker {
     scope: Scope,
     expected?: Type
   ): Type {
+    if (expr.target.kind === "Ident") {
+      const binding = this.#moduleBindingForName(
+        expr.target.name,
+        scope
+      )
+      if (binding !== undefined) {
+        return this.#checkModuleFieldExpr(expr, binding)
+      }
+    }
+
     if (
       expr.target.kind === "Ident" &&
       (this.#enums.has(expr.target.name) ||
@@ -3428,128 +4059,36 @@ class Checker {
       if (enumReference === undefined) {
         return ERROR_TYPE
       }
-
-      const enumSymbol = enumReference.symbol
-      const variant = enumSymbol.variantMap.get(
-        expr.field.name
+      return this.#checkEnumValueExpr(
+        expr,
+        enumReference,
+        expected
       )
-      if (variant === undefined) {
-        this.#report(
-          "E3021",
-          `枚举 ${enumSymbol.name} 没有分支：${expr.field.name}`,
-          expr.field.span,
-          "检查分支名拼写或枚举声明"
-        )
-        return ERROR_TYPE
-      }
+    }
 
-      if (variant.payloadTypes.length > 0) {
-        this.#report(
-          "E3022",
-          `枚举分支 ${enumSymbol.name}.${variant.name} 需要参数`,
-          expr.span,
-          "使用括号提供分支载荷"
-        )
-        return ERROR_TYPE
-      }
-
-      const bindings = new Map<number, Type>()
-      const templateVariables = new Set(
-        enumSymbol.typeParams.map((param) => param.variable.id)
+    if (
+      expr.target.kind === "FieldExpr" &&
+      expr.target.target.kind === "Ident"
+    ) {
+      const binding = this.#moduleBindingForName(
+        expr.target.target.name,
+        scope
       )
-      let conflict = false
-      if (
-        enumReference.typeArguments !== undefined &&
-        enumReference.typeArguments.length ===
-          enumSymbol.typeParams.length
-      ) {
-        for (
-          let index = 0;
-          index < enumSymbol.typeParams.length;
-          index += 1
-        ) {
-          bindings.set(
-            enumSymbol.typeParams[index].variable.id,
-            enumReference.typeArguments[index]
+      if (binding !== undefined) {
+        const enumReference =
+          this.#resolveImportedEnumReference(
+            binding,
+            expr.target.field
           )
-        }
-      }
-
-      if (
-        expected !== undefined &&
-        expected !== ERROR_TYPE &&
-        isTypeApp(expected) &&
-        expected.name === enumSymbol.name &&
-        expected.args.length === enumSymbol.typeParams.length
-      ) {
-        for (
-          let index = 0;
-          index < enumSymbol.typeParams.length;
-          index += 1
-        ) {
-          if (
-            !this.#unifyType(
-              enumSymbol.typeParams[index].variable,
-              expected.args[index],
-              bindings,
-              templateVariables
-            )
-          ) {
-            conflict = true
-          }
-        }
-      }
-
-      if (conflict) {
-        this.#report(
-          "E3001",
-          `枚举 ${enumSymbol.name} 的类型实参与期望类型冲突`,
-          expr.span,
-          "检查枚举分支的期望类型"
-        )
-        return ERROR_TYPE
-      }
-
-      const missing: string[] = []
-      const typeArguments = enumSymbol.typeParams.map((param) => {
-        const bound = bindings.get(param.variable.id)
-        if (bound === undefined) {
-          missing.push(param.name)
+        if (enumReference === undefined) {
           return ERROR_TYPE
         }
-        return this.#applyTypeBindings(bound, bindings)
-      })
-
-      if (missing.length > 0) {
-        this.#report(
-          "E3032",
-          `无法推断枚举 ${enumSymbol.name} 的类型实参：${missing.join("、")}`,
-          expr.span,
-          "为变量、参数或函数返回类型添加类型标注"
+        return this.#checkEnumValueExpr(
+          expr,
+          enumReference,
+          expected
         )
-        return ERROR_TYPE
       }
-
-      if (!this.#validateInferredTypeArguments(
-        typeArguments,
-        expr.span
-      ) ||
-        !this.#checkTypeArgumentConstraints(
-          typeArguments,
-          enumSymbol.typeParams,
-          expr.span
-        )) {
-        return ERROR_TYPE
-      }
-
-      const result: Type = {
-        kind: "typeApp",
-        name: enumSymbol.name,
-        args: typeArguments
-      }
-      this.#setType(expr, result)
-      this.#setType(expr.target, result)
-      return result
     }
 
     const targetType = this.#checkExpression(expr.target, scope)
@@ -3615,11 +4154,139 @@ class Checker {
     )
   }
 
+  #checkEnumValueExpr(
+    expr: FieldExpr,
+    enumReference: EnumReference,
+    expected?: Type
+  ): Type {
+    const enumSymbol = enumReference.symbol
+    const variant = enumSymbol.variantMap.get(expr.field.name)
+    if (variant === undefined) {
+      this.#report(
+        "E3021",
+        `枚举 ${enumSymbol.name} 没有分支：${expr.field.name}`,
+        expr.field.span,
+        "检查分支名拼写或枚举声明"
+      )
+      return ERROR_TYPE
+    }
+
+    if (variant.payloadTypes.length > 0) {
+      this.#report(
+        "E3022",
+        `枚举分支 ${enumSymbol.name}.${variant.name} 需要参数`,
+        expr.span,
+        "使用括号提供分支载荷"
+      )
+      return ERROR_TYPE
+    }
+
+    const bindings = new Map<number, Type>()
+    const templateVariables = new Set(
+      enumSymbol.typeParams.map((param) => param.variable.id)
+    )
+    let conflict = false
+    if (
+      enumReference.typeArguments !== undefined &&
+      enumReference.typeArguments.length ===
+        enumSymbol.typeParams.length
+    ) {
+      for (
+        let index = 0;
+        index < enumSymbol.typeParams.length;
+        index += 1
+      ) {
+        bindings.set(
+          enumSymbol.typeParams[index].variable.id,
+          enumReference.typeArguments[index]
+        )
+      }
+    }
+
+    if (
+      expected !== undefined &&
+      expected !== ERROR_TYPE &&
+      isTypeApp(expected) &&
+      expected.name === enumSymbol.identity &&
+      expected.args.length === enumSymbol.typeParams.length
+    ) {
+      for (
+        let index = 0;
+        index < enumSymbol.typeParams.length;
+        index += 1
+      ) {
+        if (
+          !this.#unifyType(
+            enumSymbol.typeParams[index].variable,
+            expected.args[index],
+            bindings,
+            templateVariables
+          )
+        ) {
+          conflict = true
+        }
+      }
+    }
+
+    if (conflict) {
+      this.#report(
+        "E3001",
+        `枚举 ${enumSymbol.name} 的类型实参与期望类型冲突`,
+        expr.span,
+        "检查枚举分支的期望类型"
+      )
+      return ERROR_TYPE
+    }
+
+    const missing: string[] = []
+    const typeArguments = enumSymbol.typeParams.map((param) => {
+      const bound = bindings.get(param.variable.id)
+      if (bound === undefined) {
+        missing.push(param.name)
+        return ERROR_TYPE
+      }
+      return this.#applyTypeBindings(bound, bindings)
+    })
+
+    if (missing.length > 0) {
+      this.#report(
+        "E3032",
+        `无法推断枚举 ${enumSymbol.name} 的类型实参：${missing.join("、")}`,
+        expr.span,
+        "为变量、参数或函数返回类型添加类型标注"
+      )
+      return ERROR_TYPE
+    }
+
+    if (
+      !this.#validateInferredTypeArguments(
+        typeArguments,
+        expr.span
+      ) ||
+      !this.#checkTypeArgumentConstraints(
+        typeArguments,
+        enumSymbol.typeParams,
+        expr.span
+      )
+    ) {
+      return ERROR_TYPE
+    }
+
+    const result: Type = {
+      kind: "typeApp",
+      name: enumSymbol.identity,
+      args: typeArguments
+    }
+    this.#setType(expr, result)
+    this.#setType(expr.target, result)
+    return result
+  }
+
   #checkStructFieldAccess(
     expr: FieldExpr,
     targetType: TypeApp
   ): Type {
-    const struct = this.#structs.get(targetType.name)
+    const struct = this.#structsByIdentity.get(targetType.name)
     const fieldTemplate = struct?.fieldTypes.get(expr.field.name)
     if (fieldTemplate === undefined) {
       this.#report(
@@ -3671,7 +4338,7 @@ class Checker {
     }
 
     if (this.#isEnumType(resolved)) {
-      const symbol = this.#enums.get(resolved.name)
+      const symbol = this.#enumsByIdentity.get(resolved.name)
       if (symbol === undefined) {
         return undefined
       }
@@ -3690,12 +4357,89 @@ class Checker {
     return undefined
   }
 
+  #resolveImportedEnumReference(
+    binding: ModuleImportBinding,
+    typeName: Ident
+  ): EnumReference | undefined {
+    const enumExport = binding.exports.enums.get(typeName.name)
+    if (enumExport !== undefined) {
+      return {
+        symbol: this.#importEnumSymbol(enumExport)
+      }
+    }
+
+    const aliasExport =
+      binding.exports.typeAliases.get(typeName.name)
+    if (aliasExport !== undefined) {
+      const resolved = aliasExport.target
+      if (resolved === ERROR_TYPE) {
+        return undefined
+      }
+      if (this.#isEnumType(resolved)) {
+        const symbol = this.#enumsByIdentity.get(resolved.name)
+        if (symbol === undefined) {
+          return undefined
+        }
+        return {
+          symbol,
+          typeArguments: resolved.args
+        }
+      }
+      this.#report(
+        "E3022",
+        `类型 ${binding.modulePath}.${typeName.name} 不是枚举`,
+        typeName.span,
+        "枚举分支访问必须使用枚举类型"
+      )
+      return undefined
+    }
+
+    if (binding.exports.exportedTypes.has(typeName.name)) {
+      this.#report(
+        "E3022",
+        `类型 ${binding.modulePath}.${typeName.name} 不是枚举`,
+        typeName.span,
+        "枚举分支访问必须使用枚举类型"
+      )
+      return undefined
+    }
+
+    if (binding.exports.declaredTypes.has(typeName.name)) {
+      this.#report(
+        "E3054",
+        `不能访问模块私有类型：${binding.modulePath}.${typeName.name}`,
+        typeName.span,
+        "在定义模块中使用 export 导出该类型"
+      )
+      return undefined
+    }
+
+    this.#report(
+      "E3021",
+      `未知枚举类型：${binding.modulePath}.${typeName.name}`,
+      typeName.span,
+      "检查枚举类型名拼写或模块导出声明"
+    )
+    return undefined
+  }
+
   #checkStructLiteral(
     expr: StructLiteral,
     scope: Scope,
     expected?: Type
   ): Type {
-    const reference = this.#resolveStructReference(expr.typeName)
+    const binding =
+      expr.moduleAlias === undefined
+        ? undefined
+        : this.#moduleBindingForName(
+            expr.moduleAlias.name,
+            scope
+          )
+    const reference = this.#resolveStructReference(
+      expr.typeName,
+      expr.moduleAlias,
+      binding
+    )
     const symbol = reference?.symbol
     const seen = new Set<string>()
     const bindings = new Map<number, Type>()
@@ -3726,7 +4470,7 @@ class Checker {
         expected !== undefined &&
         expected !== ERROR_TYPE &&
         isTypeApp(expected) &&
-        expected.name === symbol.name &&
+        expected.name === symbol.identity &&
         expected.args.length === symbol.typeParams.length
       ) {
         for (
@@ -3827,11 +4571,11 @@ class Checker {
       return ERROR_TYPE
     }
 
-    for (const field of symbol.fields) {
-      if (!seen.has(field.name.name)) {
+    for (const fieldName of symbol.fieldTypes.keys()) {
+      if (!seen.has(fieldName)) {
         this.#report(
           "E3020",
-          `结构体字面量缺少字段：${field.name.name}`,
+          `结构体字面量缺少字段：${fieldName}`,
           expr.typeName.span,
           "为结构体字面量补充所有字段"
         )
@@ -3883,12 +4627,12 @@ class Checker {
         ? ERROR_TYPE
         : {
             kind: "typeApp",
-            name: symbol.name,
+            name: symbol.identity,
             args: typeArguments
           }
 
     this.semantic.setStructInstantiation(expr, {
-      typeName: symbol.name,
+      typeName: symbol.identity,
       typeArguments
     })
     this.#setType(expr, result)
@@ -3925,7 +4669,7 @@ class Checker {
         formatType(scrutineeType)
       )
     } else {
-      enumSymbol = this.#enums.get(scrutineeType.name)
+      enumSymbol = this.#enumsByIdentity.get(scrutineeType.name)
     }
 
     const payloadSubstitutions = new Map<number, Type>()
@@ -3998,9 +4742,18 @@ class Checker {
         }
 
         const pattern = branch.pattern
+        const patternBinding =
+          pattern.moduleAlias === undefined
+            ? undefined
+            : this.#moduleBindingForName(
+                pattern.moduleAlias.name,
+                scope
+              )
         const patternReference =
           this.#resolvePatternEnumReference(
-            pattern.enumName
+            pattern.enumName,
+            pattern.moduleAlias,
+            patternBinding
           )
         const patternEnum = patternReference?.symbol
         if (patternEnum !== undefined) {
@@ -4008,17 +4761,17 @@ class Checker {
             patternReference?.typeArguments !== undefined
               ? {
                   kind: "typeApp",
-                  name: patternEnum.name,
+                  name: patternEnum.identity,
                   args: patternReference.typeArguments
                 }
               : undefined
           const patternType =
             fixedPatternType ??
             (enumSymbol !== undefined &&
-              enumSymbol.name === patternEnum.name &&
+              enumSymbol.identity === patternEnum.identity &&
               scrutineeType !== ERROR_TYPE
               ? scrutineeType
-              : enumType(patternEnum.name))
+              : enumType(patternEnum.identity))
           this.#setType(
             pattern,
             patternType
@@ -4030,7 +4783,7 @@ class Checker {
         if (
           patternEnum !== undefined &&
           enumSymbol !== undefined &&
-          patternEnum.name !== enumSymbol.name
+          patternEnum.identity !== enumSymbol.identity
         ) {
           this.#report(
             "E3022",
@@ -4042,7 +4795,8 @@ class Checker {
           if (
             patternReference?.typeArguments !== undefined &&
             enumSymbol !== undefined &&
-            patternReference.symbol.name === enumSymbol.name &&
+            patternReference.symbol.identity ===
+              enumSymbol.identity &&
             isTypeApp(scrutineeType) &&
             scrutineeType.args.length ===
               patternReference.typeArguments.length
@@ -4081,7 +4835,7 @@ class Checker {
             )
           } else if (
             enumSymbol !== undefined &&
-            patternEnum.name === enumSymbol.name
+            patternEnum.identity === enumSymbol.identity
           ) {
             if (seen.has(variant.name)) {
               this.#report(
@@ -4258,8 +5012,26 @@ class Checker {
   }
 
   #resolvePatternEnumReference(
-    typeName: Ident
+    typeName: Ident,
+    moduleAlias?: Ident,
+    binding?: ModuleImportBinding
   ): EnumReference | undefined {
+    if (moduleAlias !== undefined) {
+      if (binding === undefined) {
+        this.#report(
+          "E3017",
+          `未知类型名：${moduleAlias.name}.${typeName.name}`,
+          typeName.span,
+          "先导入对应模块，或检查模块别名拼写"
+        )
+        return undefined
+      }
+      return this.#resolveImportedEnumReference(
+        binding,
+        typeName
+      )
+    }
+
     const direct = this.#enums.get(typeName.name)
     if (direct !== undefined) {
       return { symbol: direct }
@@ -4274,7 +5046,7 @@ class Checker {
         return undefined
       }
       if (this.#isEnumType(resolved)) {
-        const symbol = this.#enums.get(resolved.name)
+        const symbol = this.#enumsByIdentity.get(resolved.name)
         if (symbol === undefined) {
           return undefined
         }
@@ -4312,8 +5084,26 @@ class Checker {
   }
 
   #resolveStructReference(
-    typeName: Ident
+    typeName: Ident,
+    moduleAlias?: Ident,
+    binding?: ModuleImportBinding
   ): StructReference | undefined {
+    if (moduleAlias !== undefined) {
+      if (binding === undefined) {
+        this.#report(
+          "E3017",
+          `未知类型名：${moduleAlias.name}.${typeName.name}`,
+          typeName.span,
+          "先导入对应模块，或检查模块别名拼写"
+        )
+        return undefined
+      }
+      return this.#resolveImportedStructReference(
+        binding,
+        typeName
+      )
+    }
+
     const direct = this.#structs.get(typeName.name)
     if (direct !== undefined) {
       return { symbol: direct }
@@ -4329,7 +5119,7 @@ class Checker {
       }
 
       if (this.#isStructType(resolved)) {
-        const symbol = this.#structs.get(resolved.name)
+        const symbol = this.#structsByIdentity.get(resolved.name)
         if (symbol === undefined) {
           return undefined
         }
@@ -4353,6 +5143,72 @@ class Checker {
       `未知类型名：${typeName.name}`,
       typeName.span,
       "先声明 struct 或 type，或检查类型名拼写"
+    )
+    return undefined
+  }
+
+  #resolveImportedStructReference(
+    binding: ModuleImportBinding,
+    typeName: Ident
+  ): StructReference | undefined {
+    const structExport = binding.exports.structs.get(typeName.name)
+    if (structExport !== undefined) {
+      return {
+        symbol: this.#importStructSymbol(structExport)
+      }
+    }
+
+    const aliasExport =
+      binding.exports.typeAliases.get(typeName.name)
+    if (aliasExport !== undefined) {
+      const resolved = aliasExport.target
+      if (resolved === ERROR_TYPE) {
+        return undefined
+      }
+      if (this.#isStructType(resolved)) {
+        const symbol = this.#structsByIdentity.get(resolved.name)
+        if (symbol === undefined) {
+          return undefined
+        }
+        return {
+          symbol,
+          typeArguments: resolved.args
+        }
+      }
+      this.#report(
+        "E3020",
+        `类型 ${binding.modulePath}.${typeName.name} 不是结构体`,
+        typeName.span,
+        "结构体字面量必须使用结构体类型"
+      )
+      return undefined
+    }
+
+    if (binding.exports.exportedTypes.has(typeName.name)) {
+      this.#report(
+        "E3020",
+        `类型 ${binding.modulePath}.${typeName.name} 不是结构体`,
+        typeName.span,
+        "结构体字面量必须使用结构体类型"
+      )
+      return undefined
+    }
+
+    if (binding.exports.declaredTypes.has(typeName.name)) {
+      this.#report(
+        "E3054",
+        `不能访问模块私有类型：${binding.modulePath}.${typeName.name}`,
+        typeName.span,
+        "在定义模块中使用 export 导出该类型"
+      )
+      return undefined
+    }
+
+    this.#report(
+      "E3017",
+      `未知类型名：${binding.modulePath}.${typeName.name}`,
+      typeName.span,
+      "检查类型名拼写或模块导出声明"
     )
     return undefined
   }
@@ -4387,6 +5243,569 @@ class Checker {
     }
   }
 
+  #moduleBindingForName(
+    name: string,
+    scope: Scope
+  ): ModuleImportBinding | undefined {
+    if (scope.lookupVariable(name) !== undefined) {
+      return undefined
+    }
+    return this.#moduleImports.get(name)
+  }
+
+  #moduleAccessMissing(
+    binding: ModuleImportBinding,
+    field: string,
+    span: Span
+  ): Type {
+    if (
+      binding.exports.declaredFunctions.has(field) ||
+      binding.exports.declaredValues.has(field) ||
+      binding.exports.declaredTypes.has(field)
+    ) {
+      this.#report(
+        "E3054",
+        `不能访问模块私有符号：${binding.modulePath}.${field}`,
+        span,
+        "在定义模块中使用 export 导出该符号"
+      )
+      return ERROR_TYPE
+    }
+
+    this.#report(
+      "E3002",
+      `模块 ${binding.modulePath} 没有导出符号：${field}`,
+      span,
+      "检查符号名拼写或模块导出声明"
+    )
+    return ERROR_TYPE
+  }
+
+  #checkModuleFieldExpr(
+    expr: FieldExpr,
+    binding: ModuleImportBinding
+  ): Type {
+    const field = expr.field.name
+    const value = binding.exports.values.get(field)
+    if (value !== undefined) {
+      this.semantic.setImportedValueAccess(expr, {
+        modulePath: binding.modulePath,
+        valueName: field
+      })
+      this.#setType(expr.field, value.type)
+      this.#setType(expr, value.type)
+      return value.type
+    }
+
+    const fn = binding.exports.functions.get(field)
+    if (fn !== undefined) {
+      this.#report(
+        "E3014",
+        `模块函数只能用于调用：${expr.target.kind === "Ident" ? expr.target.name : ""}.${field}`,
+        expr.span,
+        "在名称后加括号进行调用"
+      )
+      return ERROR_TYPE
+    }
+
+    if (
+      binding.exports.structs.has(field) ||
+      binding.exports.enums.has(field) ||
+      binding.exports.typeAliases.has(field) ||
+      binding.exports.exportedTypes.has(field)
+    ) {
+      this.#report(
+        "E3002",
+        `类型名不能作为值使用：${binding.modulePath}.${field}`,
+        expr.span
+      )
+      return ERROR_TYPE
+    }
+
+    return this.#moduleAccessMissing(
+      binding,
+      field,
+      expr.field.span
+    )
+  }
+
+  #checkModuleFunctionCall(
+    call: CallExpr,
+    callee: FieldExpr,
+    binding: ModuleImportBinding,
+    scope: Scope,
+    expected?: Type
+  ): Type {
+    const field = callee.field.name
+    const fnExport = binding.exports.functions.get(field)
+    if (fnExport === undefined) {
+      const value = binding.exports.values.get(field)
+      if (value !== undefined) {
+        this.#report(
+          "E3009",
+          `不能调用非函数值：${formatType(value.type)}`,
+          callee.span,
+          "只有函数可以调用",
+          "函数",
+          formatType(value.type)
+        )
+        this.#checkArgumentExpressions(call, scope)
+        return ERROR_TYPE
+      }
+
+      this.#checkArgumentExpressions(call, scope)
+      return this.#moduleAccessMissing(
+        binding,
+        field,
+        callee.field.span
+      )
+    }
+
+    const moduleAlias =
+      callee.target.kind === "Ident"
+        ? callee.target.name
+        : binding.modulePath
+    const fn: FunctionSymbol = {
+      name: `${moduleAlias}.${field}`,
+      modulePath: binding.modulePath,
+      typeParams: this.#importTypeParameters(fnExport.typeParams),
+      params: [...fnExport.params],
+      returnType: fnExport.returnType,
+      span: fnExport.span
+    }
+
+    const result =
+      fn.typeParams.length > 0
+        ? this.#checkGenericUserCall(
+            call,
+            scope,
+            fn,
+            expected
+          )
+        : (() => {
+            const argTypes = this.#checkArgumentExpressions(
+              call,
+              scope,
+              fn.params
+            )
+            this.#checkUserCall(call, argTypes, fn)
+            this.#setType(call, fn.returnType)
+            return fn.returnType
+          })()
+
+    this.semantic.setImportedFunctionCall(call, {
+      modulePath: binding.modulePath,
+      functionName: field
+    })
+    this.#setType(callee.field, result)
+    this.#setType(callee, result)
+    return result
+  }
+
+  #checkModuleFieldAssign(
+    stmt: FieldAssignStmt,
+    binding: ModuleImportBinding,
+    scope: Scope
+  ): void {
+    const field = stmt.field.name
+    const value = binding.exports.values.get(field)
+
+    if (value !== undefined) {
+      this.#report(
+        "E3004",
+        `不能给导入的不可变值赋值：${binding.modulePath}.${field}`,
+        stmt.span,
+        "导入的 let 对外只读"
+      )
+    } else if (
+      binding.exports.functions.has(field)
+    ) {
+      this.#report(
+        "E3004",
+        `不能给函数名赋值：${binding.modulePath}.${field}`,
+        stmt.span
+      )
+    } else if (
+      binding.exports.declaredFunctions.has(field) ||
+      binding.exports.declaredValues.has(field) ||
+      binding.exports.declaredTypes.has(field)
+    ) {
+      this.#report(
+        "E3054",
+        `不能访问模块私有符号：${binding.modulePath}.${field}`,
+        stmt.field.span,
+        "在定义模块中使用 export 导出该符号"
+      )
+    } else {
+      this.#report(
+        "E3002",
+        `模块 ${binding.modulePath} 没有导出符号：${field}`,
+        stmt.field.span,
+        "检查符号名拼写或模块导出声明"
+      )
+    }
+
+    this.#checkExpression(
+      stmt.value,
+      scope,
+      undefined,
+      true
+    )
+  }
+
+  #checkPublicApiClosure(): void {
+    if (this.#modulePath === undefined) {
+      return
+    }
+
+    for (const [name, fn] of this.#functions) {
+      if (!this.#exportedFunctionNames.has(name)) {
+        continue
+      }
+      const reported = new Set<string>()
+      this.#checkPublicApiTypeParameters(fn.typeParams, reported)
+      for (const param of fn.params) {
+        this.#checkPublicApiType(param, fn.span, reported)
+      }
+      this.#checkPublicApiType(fn.returnType, fn.span, reported)
+    }
+
+    for (const [name, symbol] of this.#globalScope.variables) {
+      if (!this.#exportedValueNames.has(name)) {
+        continue
+      }
+      this.#checkPublicApiType(
+        symbol.type,
+        symbol.span,
+        new Set()
+      )
+    }
+
+    for (const [name, symbol] of this.#structs) {
+      if (
+        PRELUDE_TYPE_NAMES.has(name) ||
+        !this.#exportedTypeNames.has(name)
+      ) {
+        continue
+      }
+      const reported = new Set<string>()
+      this.#checkPublicApiTypeParameters(
+        symbol.typeParams,
+        reported
+      )
+      for (const field of symbol.fields) {
+        const fieldType = symbol.fieldTypes.get(field.name.name)
+        if (fieldType === undefined) {
+          continue
+        }
+        this.#checkPublicApiType(
+          fieldType,
+          field.name.span,
+          reported
+        )
+      }
+    }
+
+    for (const [name, symbol] of this.#enums) {
+      if (
+        PRELUDE_TYPE_NAMES.has(name) ||
+        !this.#exportedTypeNames.has(name)
+      ) {
+        continue
+      }
+      const reported = new Set<string>()
+      this.#checkPublicApiTypeParameters(
+        symbol.typeParams,
+        reported
+      )
+      for (const variant of symbol.variants) {
+        for (const payloadType of variant.payloadTypes) {
+          this.#checkPublicApiType(
+            payloadType,
+            variant.span,
+            reported
+          )
+        }
+      }
+    }
+
+    for (const [name, iface] of this.#interfaces) {
+      if (!this.#exportedTypeNames.has(name)) {
+        continue
+      }
+      const reported = new Set<string>()
+      for (const method of iface.methods) {
+        for (const param of method.params) {
+          this.#checkPublicApiType(
+            param,
+            method.span,
+            reported
+          )
+        }
+        this.#checkPublicApiType(
+          method.returnType,
+          method.span,
+          reported
+        )
+      }
+    }
+
+    for (const [name, symbol] of this.#typeAliases) {
+      if (!this.#exportedTypeNames.has(name)) {
+        continue
+      }
+      const target = this.#resolveAlias(name, symbol.span)
+      this.#checkPublicApiType(
+        target,
+        symbol.span,
+        new Set()
+      )
+    }
+  }
+
+  #checkPublicApiTypeParameters(
+    params: readonly TypeParameterSymbol[],
+    reported: Set<string>
+  ): void {
+    for (const param of params) {
+      const iface = param.constraint
+      if (iface === undefined) {
+        continue
+      }
+      const local = this.#interfaces.get(iface.name)
+      if (
+        local !== iface ||
+        this.#exportedTypeNames.has(iface.name)
+      ) {
+        continue
+      }
+      const key = `interface:${iface.identity}`
+      if (reported.has(key)) {
+        continue
+      }
+      reported.add(key)
+      this.#report(
+        "E3056",
+        `公开 API 引用了私有接口：${iface.name}`,
+        param.span,
+        "导出该接口，或改用公开接口"
+      )
+    }
+  }
+
+  #checkPublicApiType(
+    type: Type,
+    span: Span,
+    reported: Set<string>
+  ): void {
+    if (typeof type === "string" || isTypeVariable(type)) {
+      return
+    }
+    if (!isTypeApp(type)) {
+      return
+    }
+
+    const struct = this.#structsByIdentity.get(type.name)
+    const enumSymbol = this.#enumsByIdentity.get(type.name)
+    const builtinList =
+      type.name === "List" &&
+      struct === undefined &&
+      enumSymbol === undefined
+    if (
+      !builtinList &&
+      !PRELUDE_TYPE_NAMES.has(type.name)
+    ) {
+      const privateStruct =
+        struct !== undefined &&
+        this.#structs.get(struct.name) === struct &&
+        !this.#exportedTypeNames.has(struct.name)
+      const privateEnum =
+        enumSymbol !== undefined &&
+        this.#enums.get(enumSymbol.name) === enumSymbol &&
+        !this.#exportedTypeNames.has(enumSymbol.name)
+      if (privateStruct || privateEnum) {
+        const key = `type:${type.name}`
+        if (!reported.has(key)) {
+          reported.add(key)
+          this.#report(
+            "E3056",
+            `公开 API 引用了私有类型：${formatType(type)}`,
+            span,
+            "导出该类型，或改用公开或内置类型"
+          )
+        }
+      }
+    }
+
+    for (const arg of type.args) {
+      this.#checkPublicApiType(arg, span, reported)
+    }
+  }
+
+  #exportTypeParameters(
+    params: readonly TypeParameterSymbol[]
+  ): ModuleTypeParameterExport[] {
+    return params.map((param) => {
+      const exported: ModuleTypeParameterExport = {
+        name: param.name,
+        variable: param.variable,
+        span: param.span
+      }
+      if (param.constraint !== undefined) {
+        exported.constraint = this.#exportInterfaceSymbol(
+          param.constraint
+        )
+      }
+      return exported
+    })
+  }
+
+  #exportInterfaceSymbol(
+    iface: InterfaceSymbol
+  ): ModuleInterfaceExport {
+    const methods = new Map<string, ModuleInterfaceMethodExport>()
+    for (const method of iface.methods) {
+      methods.set(method.name, {
+        name: method.name,
+        params: [...method.params],
+        returnType: method.returnType,
+        span: method.span
+      })
+    }
+
+    const exported: ModuleInterfaceExport = {
+      name: iface.name,
+      identity: iface.identity,
+      methods,
+      span: iface.span
+    }
+    if (iface.ownerModulePath !== undefined) {
+      exported.ownerModulePath = iface.ownerModulePath
+    }
+    return exported
+  }
+
+  #buildModuleExports(): ModuleExports {
+    const functions = new Map<string, ModuleFunctionExport>()
+    for (const [name, fn] of this.#functions) {
+      if (!this.#exportedFunctionNames.has(name)) {
+        continue
+      }
+      functions.set(name, {
+        name,
+        typeParams: this.#exportTypeParameters(fn.typeParams),
+        params: fn.params,
+        returnType: fn.returnType,
+        span: fn.span
+      })
+    }
+
+    const values = new Map<string, ModuleValueExport>()
+    for (const [name, symbol] of this.#globalScope.variables) {
+      if (!this.#exportedValueNames.has(name)) {
+        continue
+      }
+      values.set(name, {
+        name,
+        type: symbol.type,
+        span: symbol.span
+      })
+    }
+
+    const structs = new Map<string, ModuleStructExport>()
+    for (const [name, symbol] of this.#structs) {
+      if (
+        PRELUDE_TYPE_NAMES.has(name) ||
+        !this.#exportedTypeNames.has(name)
+      ) {
+        continue
+      }
+      const fields = new Map<string, ModuleStructFieldExport>()
+      for (const field of symbol.fields) {
+        const fieldType = symbol.fieldTypes.get(field.name.name)
+        if (fieldType === undefined) {
+          continue
+        }
+        fields.set(field.name.name, {
+          name: field.name.name,
+          type: fieldType,
+          span: field.name.span
+        })
+      }
+      structs.set(name, {
+        name,
+        identity: symbol.identity,
+        ownerModulePath: symbol.ownerModulePath,
+        typeParams: this.#exportTypeParameters(symbol.typeParams),
+        fields,
+        span: symbol.span
+      })
+    }
+
+    const enums = new Map<string, ModuleEnumExport>()
+    for (const [name, symbol] of this.#enums) {
+      if (
+        PRELUDE_TYPE_NAMES.has(name) ||
+        !this.#exportedTypeNames.has(name)
+      ) {
+        continue
+      }
+      const variants = new Map<
+        string,
+        ModuleEnumVariantExport
+      >()
+      for (const variant of symbol.variants) {
+        variants.set(variant.name, {
+          name: variant.name,
+          payloadTypes: [...variant.payloadTypes],
+          span: variant.span
+        })
+      }
+      enums.set(name, {
+        name,
+        identity: symbol.identity,
+        ownerModulePath: symbol.ownerModulePath,
+        typeParams: this.#exportTypeParameters(symbol.typeParams),
+        variants,
+        span: symbol.span
+      })
+    }
+
+    const typeAliases = new Map<string, ModuleTypeAliasExport>()
+    for (const [name, symbol] of this.#typeAliases) {
+      if (!this.#exportedTypeNames.has(name)) {
+        continue
+      }
+      typeAliases.set(name, {
+        name,
+        identity: symbol.identity,
+        target: this.#resolveAlias(name, symbol.span),
+        span: symbol.span
+      })
+    }
+
+    const interfaces = new Map<string, ModuleInterfaceExport>()
+    for (const [name, symbol] of this.#interfaces) {
+      if (!this.#exportedTypeNames.has(name)) {
+        continue
+      }
+      interfaces.set(name, this.#exportInterfaceSymbol(symbol))
+    }
+
+    return {
+      functions,
+      values,
+      structs,
+      enums,
+      typeAliases,
+      interfaces,
+      declaredFunctions: new Set(this.#functions.keys()),
+      declaredValues: new Set(this.#globalScope.variables.keys()),
+      declaredTypes: new Set(this.#declaredTypeNames),
+      exportedTypes: new Set(this.#exportedTypeNames)
+    }
+  }
+
   #checkIdent(ident: Ident, scope: Scope): Type {
     const name = ident.name
 
@@ -4403,6 +5822,16 @@ class Checker {
     if (variable !== undefined) {
       this.#setType(ident, variable.type)
       return variable.type
+    }
+
+    if (this.#moduleImports.has(name)) {
+      this.#report(
+        "E3002",
+        `模块别名不能作为值使用：${name}`,
+        ident.span,
+        `通过 ${name}.符号名 访问模块导出项`
+      )
+      return ERROR_TYPE
     }
 
     if (this.#functions.has(name) || BUILTIN_FUNCTIONS.has(name)) {
@@ -4647,7 +6076,7 @@ class Checker {
 
     if (!isTypeVariable(receiverType)) {
       if (this.#isStructType(receiverType)) {
-        const struct = this.#structs.get(receiverType.name)
+        const struct = this.#structsByIdentity.get(receiverType.name)
         if (struct?.fieldTypes.has(methodName)) {
           const fieldType = this.#checkStructFieldAccess(
             callee,
@@ -4742,6 +6171,7 @@ class Checker {
     this.#checkUserCall(call, argTypes, methodSymbol)
     this.semantic.setInterfaceMethodCall(call, {
       interfaceName: iface.name,
+      interfaceIdentity: iface.identity,
       methodName,
       receiverType
     })
@@ -4755,6 +6185,25 @@ class Checker {
     scope: Scope,
     expected?: Type
   ): Type {
+    if (
+      call.callee.kind === "FieldExpr" &&
+      call.callee.target.kind === "Ident"
+    ) {
+      const binding = this.#moduleBindingForName(
+        call.callee.target.name,
+        scope
+      )
+      if (binding !== undefined) {
+        return this.#checkModuleFunctionCall(
+          call,
+          call.callee,
+          binding,
+          scope,
+          expected
+        )
+      }
+    }
+
     if (
       call.callee.kind === "IndexExpr" &&
       call.callee.target.kind === "Ident" &&
@@ -4812,6 +6261,51 @@ class Checker {
         variant,
         expected
       )
+    }
+
+    if (
+      call.callee.kind === "FieldExpr" &&
+      call.callee.target.kind === "FieldExpr" &&
+      call.callee.target.target.kind === "Ident"
+    ) {
+      const binding = this.#moduleBindingForName(
+        call.callee.target.target.name,
+        scope
+      )
+      if (binding !== undefined) {
+        const enumReference =
+          this.#resolveImportedEnumReference(
+            binding,
+            call.callee.target.field
+          )
+        if (enumReference === undefined) {
+          this.#checkArgumentExpressions(call, scope)
+          return ERROR_TYPE
+        }
+
+        const enumSymbol = enumReference.symbol
+        const variant = enumSymbol.variantMap.get(
+          call.callee.field.name
+        )
+        if (variant === undefined) {
+          this.#report(
+            "E3021",
+            `枚举 ${enumSymbol.name} 没有分支：${call.callee.field.name}`,
+            call.callee.field.span,
+            "检查分支名拼写或枚举声明"
+          )
+          this.#checkArgumentExpressions(call, scope)
+          return ERROR_TYPE
+        }
+
+        return this.#checkEnumConstructor(
+          call,
+          scope,
+          enumReference,
+          variant,
+          expected
+        )
+      }
     }
 
     if (call.callee.kind === "FieldExpr") {
@@ -5700,10 +7194,10 @@ class Checker {
         return true
       }
       const symbol = this.#typeParametersById.get(type.id)
-      return symbol?.constraint?.name === constraint.name
+      return symbol?.constraint?.identity === constraint.identity
     }
 
-    const impls = this.#impls.get(constraint.name)
+    const impls = this.#impls.implementations.get(constraint.identity)
     return impls?.has(this.#typeKey(type)) ?? false
   }
 
@@ -6009,6 +7503,7 @@ class Checker {
         )
         this.semantic.setCallInstantiation(call, {
           functionName: fn.name,
+          modulePath: fn.modulePath,
           typeArguments
         })
         this.#setType(call, result)
@@ -6068,6 +7563,7 @@ class Checker {
     )
     this.semantic.setCallInstantiation(call, {
       functionName: fn.name,
+      modulePath: fn.modulePath,
       typeArguments
     })
     this.#setType(call, result)
@@ -6109,7 +7605,7 @@ class Checker {
       expected !== undefined &&
       expected !== ERROR_TYPE &&
       isTypeApp(expected) &&
-      expected.name === enumSymbol.name &&
+      expected.name === enumSymbol.identity &&
       expected.args.length === enumSymbol.typeParams.length
     ) {
       for (
@@ -6242,7 +7738,7 @@ class Checker {
         ? ERROR_TYPE
         : {
             kind: "typeApp",
-            name: enumSymbol.name,
+            name: enumSymbol.identity,
             args: typeArguments
           }
 
@@ -6379,7 +7875,7 @@ class Checker {
     if (!isTypeApp(type)) {
       return false
     }
-    const symbol = this.#structs.get(type.name)
+    const symbol = this.#structsByIdentity.get(type.name)
     return (
       symbol !== undefined &&
       type.args.length === symbol.typeParams.length
@@ -6390,7 +7886,7 @@ class Checker {
     if (!isTypeApp(type)) {
       return false
     }
-    const symbol = this.#enums.get(type.name)
+    const symbol = this.#enumsByIdentity.get(type.name)
     return (
       symbol !== undefined &&
       type.args.length === symbol.typeParams.length
@@ -6489,8 +7985,11 @@ class Checker {
   }
 }
 
-export function checkProgram(program: Program): CheckResult {
-  const checker = new Checker()
+export function checkProgram(
+  program: Program,
+  options: CheckOptions = {}
+): CheckResult {
+  const checker = new Checker(options)
   checker.check(program)
   const bag = new DiagnosticBag()
 
@@ -6501,6 +8000,7 @@ export function checkProgram(program: Program): CheckResult {
   return {
     program,
     diagnostics: bag.all(),
-    semantic: checker.semantic
+    semantic: checker.semantic,
+    exports: checker.getModuleExports()
   }
 }

@@ -63,12 +63,25 @@ export interface TestChunk {
   span: Span
 }
 
-export interface CompiledProgram {
-  main: FunctionChunk
+export interface CompiledImage {
   functions: FunctionChunk[]
-  tests: TestChunk[]
   constants: ConstantValue[]
   globalCount: number
+}
+
+export interface CompiledProgram extends CompiledImage {
+  main: FunctionChunk
+  tests: TestChunk[]
+}
+
+export interface CompiledModule {
+  path: string
+  init: FunctionChunk
+  tests: TestChunk[]
+}
+
+export interface CompiledModuleGraph extends CompiledImage {
+  modules: CompiledModule[]
 }
 
 export const BUILTIN_PRINT = 0

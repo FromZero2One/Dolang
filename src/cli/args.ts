@@ -117,7 +117,7 @@ export function parseCliArgs(argv: string[]): CliParseResult {
     }
 
     if (file !== null) {
-      return fail("MVP 只接受单个源文件")
+      return fail("MVP 只接受单个文件或目录")
     }
     file = arg
   }

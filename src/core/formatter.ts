@@ -297,6 +297,15 @@ class Formatter {
 
   format(program: Program): string {
     this.#collectMatchFormatting(program)
+    for (const importDecl of program.imports ?? []) {
+      const startIndex = this.#startTokenIndex(importDecl)
+      this.#consumeTopLevelComments(startIndex, true)
+      this.#printTokenRange(
+        startIndex,
+        this.#endTokenIndex(importDecl)
+      )
+      this.#topLevelItemCount += 1
+    }
     for (const statement of program.statements) {
       const startIndex = this.#startTokenIndex(statement)
       this.#consumeTopLevelComments(startIndex, true)

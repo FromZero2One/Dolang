@@ -1,6 +1,6 @@
 # 模块、包与兼容性设计
 
-> 状态：T9 模块与包模型设计已细化，待实现评审
+> 状态：1.5.1～1.5.5 已实现模块、多文件运行、依赖解析与 lockfile 校验；包仓库、下载与安装待后续阶段
 > 关联任务：T9、T10、T17
 
 ## 1. 目标
@@ -164,7 +164,7 @@ import my_app.math.vector as vector
 - `language` 必填，使用 `MAJOR.MINOR` 行版本（例如 `0.6`）；工具链必须支持该行版本，补丁版本保持兼容。
 - `entry` 可选，必须是 `src/` 下的 `.do` 相对路径；`dolang run <package-dir>` 需要它。
 - `dependencies` 可选，键为包名，值为版本约束；首版不允许把 `std` 写入依赖。
-- 首版不支持 `path`、`git` 等非注册表依赖；包解析和安装由后续包管理器阶段实现。
+- 首版不支持 `path`、`git` 等非注册表依赖；当前阶段只实现纯依赖解析与 lockfile 校验，网络下载、安装和包仓库由后续包管理器阶段实现。
 - 清单使用严格 JSON：UTF-8、无注释、无尾随逗号；未知字段报 `E3057`，避免拼写错误。
 - `dolang.json` 所在目录是包根；从文件路径启动时向上查找最近的 `dolang.json` 确定包上下文，找不到则按独立文件模式处理。
 - 目录参数必须是包根目录；包根之外的文件不参与该包模块集合。
@@ -187,15 +187,17 @@ import my_app.math.vector as vector
       "name": "geometry",
       "version": "1.2.3",
       "source": "registry+https://example.invalid/registry",
-      "checksum": "sha256:..."
+      "checksum": "sha256:...",
+      "dependencies": {}
     }
   ]
 }
 ```
 
 - `packages` 按包名排序；不写入时间戳、主机路径或环境信息。
-- `dependencies` 只声明直接依赖；lockfile 记录完整传递依赖图。
-- 每个包记录 `name`、`version`、`source`、`checksum`；注册表包必须带 `sha256:` 校验和。
+- 清单中的 `dependencies` 只声明直接依赖；lockfile 记录完整传递依赖图。
+- 每个包记录 `name`、`version`、`source`、`checksum`、`dependencies`；`dependencies` 记录该包直接依赖名到锁定精确版本的映射，用于重建和校验完整依赖图。
+- 注册表包必须带 `sha256:` 校验和；lockfile 字段非法沿用 `E3057`，版本约束无法满足用 `E3058`，包身份或锁定版本冲突用 `E3059`。
 - `source` 首版只定义 `registry+<url>`；`path+`、`git+` 留给后续。
 - 同一 `dolang.json` 与 `dolang.lock.json` 必须产生相同依赖图和初始化顺序。
 - lockfile 由包管理器生成，不应手工编辑；工具链在存在 lockfile 时校验其与清单一致。
@@ -296,7 +298,7 @@ import my_app.math.vector as vector
 6. 首版不支持相对导入；多文件项目使用包限定模块路径。
 7. 模块依赖先于依赖方初始化，循环依赖报错；每个模块顶层语句只执行一次。
 8. 包清单固定使用 `dolang.json`；版本使用语义化版本，语言使用 `MAJOR.MINOR` 行版本。
-9. lockfile 固定使用 `dolang.lock.json`，记录确定性包图、来源和校验和。
+9. lockfile 固定使用 `dolang.lock.json`，记录确定性包图、每包直接依赖边、来源和校验和。
 10. `std` 是保留的内置包，不写入用户依赖和 lockfile。
 11. `impl` 必须位于目标类型模块；目标为内置类型时位于接口模块。
 12. `dolang check/test/fmt/run` 支持文件与包目录输入；`parse` 首版只处理单文件。
@@ -323,7 +325,7 @@ import my_app.math.vector as vector
 4. 编译器与 VM：模块依赖图、模块级全局状态、确定性初始化顺序。
 5. CLI：文件/包目录输入、`entry`、包级 `check` / `test` / `fmt` / `run`。
 6. 格式化器、AST 输出和诊断增强。
-7. 包管理器与 lockfile 解析在后续阶段实现。
+7. 包依赖解析器与 lockfile 校验在本阶段实现；网络下载、安装和包仓库在后续阶段实现。
 
 验收标准：
 

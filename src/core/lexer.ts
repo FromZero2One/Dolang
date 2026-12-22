@@ -34,14 +34,16 @@ const KEYWORDS: Record<string, TokenKind> = {
   enum: "Enum",
   interface: "Interface",
   impl: "Impl",
-  match: "Match"
+  match: "Match",
+  import: "Import",
+  export: "Export",
+  as: "As"
 }
 
 const FUTURE_KEYWORDS = new Set([
   "switch",
   "null",
-  "const",
-  "import"
+  "const"
 ])
 
 class Lexer {

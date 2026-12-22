@@ -716,3 +716,76 @@ test("格式化错误传播后缀与后续后缀", () => {
   )
   assert.equal(result.diagnostics.length, 0)
 })
+
+test("格式化 import 与 export 声明", () => {
+  const source =
+    "import my_app.math.vector as vector\n" +
+    "import my_app.math.matrix\n" +
+    "export fn add(a:Int,b:Int)->Int{return a+b}\n" +
+    "export let answer=42\n"
+
+  const result = format(source)
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "import my_app.math.vector as vector\n" +
+      "\n" +
+      "import my_app.math.matrix\n" +
+      "\n" +
+      "export fn add(a: Int, b: Int) -> Int {\n" +
+      "    return a + b\n" +
+      "}\n" +
+      "\n" +
+      "export let answer = 42\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})
+
+test("格式化限定类型名与跨模块引用", () => {
+  const result = format(
+    "import my_app.math.vector as vector\n" +
+      "let point:vector.Point=vector.Point{x:1,y:2}\n" +
+      "let shape=vector.Shape.Circle(3.0)\n" +
+      "let area=match shape{vector.Shape.Circle(radius)=>3.14*radius*radius\n" +
+      "_=>0.0}\n" +
+      "impl vector.Comparable for vector.Point{fn compare(a:vector.Point,b:vector.Point)->Int{return 0}}\n" +
+      "fn max[T:vector.Comparable](a:T,b:T)->T{return a}\n"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "import my_app.math.vector as vector\n" +
+      "\n" +
+      "let point: vector.Point = vector.Point { x: 1, y: 2 }\n" +
+      "\n" +
+      "let shape = vector.Shape.Circle(3.0)\n" +
+      "\n" +
+      "let area = match shape {\n" +
+      "    vector.Shape.Circle(radius) => 3.14 * radius * radius\n" +
+      "    _ => 0.0\n" +
+      "}\n" +
+      "\n" +
+      "impl vector.Comparable for vector.Point {\n" +
+      "    fn compare(a: vector.Point, b: vector.Point) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "\n" +
+      "fn max[T: vector.Comparable](a: T, b: T) -> T {\n" +
+      "    return a\n" +
+      "}\n"
+  )
+  assert.equal(result.diagnostics.length, 0)
+
+  const second = format(result.text)
+  assert.equal(second.ok, true)
+  assert.equal(second.text, result.text)
+  assert.equal(second.changed, false)
+})

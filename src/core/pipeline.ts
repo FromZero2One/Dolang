@@ -1,10 +1,23 @@
 import type { Program } from "./ast.ts"
-import type { CompiledProgram } from "./bytecode.ts"
+import type {
+  CompiledModuleGraph,
+  CompiledProgram
+} from "./bytecode.ts"
 import { checkProgram } from "./checker.ts"
 import type { CheckResult } from "./checker.ts"
-import { compileHir } from "./compiler.ts"
+import {
+  compileHir,
+  compileModuleGraph
+} from "./compiler.ts"
+import type { ModuleCompilationUnit } from "./compiler.ts"
 import type { Diagnostic } from "./diagnostics.ts"
 import { lowerToHir } from "./hir.ts"
+import { checkModules } from "./moduleChecker.ts"
+import type {
+  ModuleCheckResult,
+  ModuleCheckSource
+} from "./moduleChecker.ts"
+import { formatModulePath } from "./moduleModel.ts"
 import { parse } from "./parser.ts"
 
 export type CheckedProgram = CheckResult
@@ -23,6 +36,17 @@ export interface CompilationResult {
   diagnostics: Diagnostic[]
   checked?: CheckedProgram
   compiled?: CompiledProgram
+}
+
+export interface ModuleCompilationOptions
+  extends CompilationOptions {
+  roots?: readonly string[]
+}
+
+export interface ModuleCompilationResult {
+  diagnostics: Diagnostic[]
+  checked?: ModuleCheckResult
+  compiled?: CompiledModuleGraph
 }
 
 function hasErrors(diagnostics: Diagnostic[]): boolean {
@@ -94,5 +118,54 @@ export function compileSource(
         analysis.checked.semantic
       )
     )
+  }
+}
+
+export function compileModules(
+  sources: readonly ModuleCheckSource[],
+  options: ModuleCompilationOptions = {}
+): ModuleCompilationResult {
+  const checked = checkModules(sources, {
+    roots: options.roots
+  })
+  const diagnostics = options.denyWarnings
+    ? applyDenyWarnings(checked.diagnostics)
+    : checked.diagnostics
+
+  if (hasErrors(diagnostics)) {
+    return {
+      diagnostics,
+      checked
+    }
+  }
+
+  const modulesByKey = new Map(
+    checked.modules.map((module) => [
+      module.path === undefined
+        ? module.file
+        : formatModulePath(module.path),
+      module
+    ])
+  )
+  const units: ModuleCompilationUnit[] = []
+
+  for (const key of checked.order) {
+    const module = modulesByKey.get(key)
+    if (module?.checked === undefined) {
+      throw new Error(
+        `内部错误：模块 ${key} 缺少检查结果`
+      )
+    }
+    units.push({
+      path: key,
+      program: module.program,
+      semantic: module.checked.semantic
+    })
+  }
+
+  return {
+    diagnostics,
+    checked,
+    compiled: compileModuleGraph(units)
   }
 }

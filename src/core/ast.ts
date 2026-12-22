@@ -22,13 +22,23 @@ export interface Program {
   kind: "Program"
   span: Span
   type?: string
+  imports?: ImportDecl[]
   statements: Statement[]
+}
+
+export interface ImportDecl {
+  kind: "ImportDecl"
+  span: Span
+  type?: string
+  modulePath: string
+  alias: Ident
 }
 
 export interface VarDecl {
   kind: "VarDecl"
   span: Span
   type?: string
+  exported?: boolean
   mutable: boolean
   name: Ident
   typeAnnotation?: TypeNode
@@ -39,6 +49,7 @@ export interface TypeAliasDecl {
   kind: "TypeAliasDecl"
   span: Span
   type?: string
+  exported?: boolean
   name: Ident
   target: TypeNode
 }
@@ -48,6 +59,7 @@ export interface TypeParam {
   span: Span
   type?: string
   name: Ident
+  constraintModuleAlias?: Ident
   constraint?: Ident
 }
 
@@ -63,6 +75,7 @@ export interface StructDecl {
   kind: "StructDecl"
   span: Span
   type?: string
+  exported?: boolean
   name: Ident
   typeParams: TypeParam[]
   fields: StructField[]
@@ -80,6 +93,7 @@ export interface EnumDecl {
   kind: "EnumDecl"
   span: Span
   type?: string
+  exported?: boolean
   name: Ident
   typeParams: TypeParam[]
   variants: EnumVariant[]
@@ -89,6 +103,7 @@ export interface FnDecl {
   kind: "FnDecl"
   span: Span
   type?: string
+  exported?: boolean
   name: Ident
   typeParams: TypeParam[]
   params: Param[]
@@ -109,6 +124,7 @@ export interface InterfaceDecl {
   kind: "InterfaceDecl"
   span: Span
   type?: string
+  exported?: boolean
   name: Ident
   methods: InterfaceMethod[]
 }
@@ -127,6 +143,7 @@ export interface ImplDecl {
   kind: "ImplDecl"
   span: Span
   type?: string
+  interfaceModuleAlias?: Ident
   interfaceName: Ident
   targetType: TypeNode
   methods: ImplMethod[]
@@ -293,6 +310,7 @@ export interface StructLiteral {
   kind: "StructLiteral"
   span: Span
   type?: string
+  moduleAlias?: Ident
   typeName: Ident
   fields: StructFieldInit[]
 }
@@ -301,6 +319,7 @@ export interface EnumPattern {
   kind: "EnumPattern"
   span: Span
   type?: string
+  moduleAlias?: Ident
   enumName: Ident
   variantName: Ident
   bindings: Ident[]
@@ -435,6 +454,7 @@ export type Expression =
 
 export type AstNode =
   | Program
+  | ImportDecl
   | Statement
   | TypeParam
   | Param

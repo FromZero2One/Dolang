@@ -37,6 +37,7 @@ export interface ListTypeNode {
 export interface NamedTypeNode {
   kind: "NamedType"
   span: Span
+  moduleAlias?: string
   name: string
   args: TypeNode[]
 }
@@ -235,6 +236,14 @@ export function formatTypeNode(node: TypeNode): string {
     case "ListType":
       return `[${formatTypeNode(node.element)}]`
     case "NamedType":
+      if (node.moduleAlias !== undefined) {
+        if (node.args.length === 0) {
+          return `${node.moduleAlias}.${node.name}`
+        }
+        return `${node.moduleAlias}.${node.name}[${node.args
+          .map(formatTypeNode)
+          .join(", ")}]`
+      }
       if (node.args.length === 0) {
         return node.name
       }

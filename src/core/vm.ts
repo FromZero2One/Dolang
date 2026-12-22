@@ -17,9 +17,13 @@ import {
   BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
+  CompiledImage,
+  CompiledModule,
+  CompiledModuleGraph,
   CompiledProgram,
   FunctionChunk,
-  Instruction
+  Instruction,
+  TestChunk
 } from "./bytecode.ts"
 import type { Diagnostic, StackFrame } from "./diagnostics.ts"
 import type { Span } from "./span.ts"
@@ -83,6 +87,11 @@ export interface TestExecutionResult {
   diagnostics: Diagnostic[]
   tests: TestCaseResult[]
   topLevelFailed: boolean
+}
+
+export interface ModuleTestOptions {
+  testModules?: readonly string[]
+  qualifyTestNames?: boolean
 }
 
 const INT_MIN = -9223372036854775808n
@@ -273,18 +282,26 @@ function formatValue(
 }
 
 class VM {
-  #program: CompiledProgram
+  #program: CompiledImage
+  #main?: FunctionChunk
+  #tests: TestChunk[] = []
   #globals: SlotValue[]
   #frames: Frame[] = []
   #stdout = ""
+  #initializedModules = new Set<string>()
 
-  constructor(program: CompiledProgram) {
+  constructor(program: CompiledProgram | CompiledModuleGraph) {
     this.#program = program
     this.#globals = new Array(program.globalCount).fill(UNINITIALIZED)
+    if ("main" in program) {
+      this.#main = program.main
+      this.#tests = program.tests
+    }
   }
 
   run(): ExecutionResult {
-    const diagnostic = this.#runChunk(this.#program.main)
+    const main = this.#requireMain()
+    const diagnostic = this.#runChunk(main)
     if (diagnostic === null) {
       return {
         stdout: this.#stdout,
@@ -299,7 +316,9 @@ class VM {
   }
 
   runTests(): TestExecutionResult {
-    const mainDiagnostic = this.#runChunk(this.#program.main)
+    const mainDiagnostic = this.#runChunk(
+      this.#requireMain()
+    )
     if (mainDiagnostic !== null) {
       return {
         stdout: this.#stdout,
@@ -312,7 +331,7 @@ class VM {
     const tests: TestCaseResult[] = []
     const diagnostics: Diagnostic[] = []
 
-    for (const test of this.#program.tests) {
+    for (const test of this.#tests) {
       const diagnostic = this.#runChunk(test.chunk)
       if (diagnostic === null) {
         tests.push({
@@ -335,6 +354,108 @@ class VM {
       tests,
       topLevelFailed: false
     }
+  }
+
+  runModules(
+    modules: readonly CompiledModule[]
+  ): ExecutionResult {
+    for (const module of modules) {
+      const diagnostic = this.#initializeModule(module)
+      if (diagnostic !== null) {
+        return {
+          stdout: this.#stdout,
+          diagnostics: [diagnostic]
+        }
+      }
+    }
+
+    return {
+      stdout: this.#stdout,
+      diagnostics: []
+    }
+  }
+
+  runModuleTests(
+    modules: readonly CompiledModule[],
+    options: ModuleTestOptions = {}
+  ): TestExecutionResult {
+    for (const module of modules) {
+      const diagnostic = this.#initializeModule(module)
+      if (diagnostic !== null) {
+        return {
+          stdout: this.#stdout,
+          diagnostics: [diagnostic],
+          tests: [],
+          topLevelFailed: true
+        }
+      }
+    }
+
+    const selectedModules =
+      options.testModules === undefined
+        ? undefined
+        : new Set(options.testModules)
+    const tests: TestCaseResult[] = []
+    const diagnostics: Diagnostic[] = []
+
+    for (const module of modules) {
+      if (
+        selectedModules !== undefined &&
+        !selectedModules.has(module.path)
+      ) {
+        continue
+      }
+
+      for (const test of module.tests) {
+        const name = options.qualifyTestNames
+          ? `${module.path}::${test.name}`
+          : test.name
+        const diagnostic = this.#runChunk(test.chunk)
+        if (diagnostic === null) {
+          tests.push({
+            name,
+            passed: true
+          })
+          continue
+        }
+
+        diagnostics.push(this.#asTestFailure(diagnostic))
+        tests.push({
+          name,
+          passed: false
+        })
+      }
+    }
+
+    return {
+      stdout: this.#stdout,
+      diagnostics,
+      tests,
+      topLevelFailed: false
+    }
+  }
+
+  #requireMain(): FunctionChunk {
+    if (this.#main === undefined) {
+      throw new Error(
+        "内部错误：模块图不能按单文件程序直接运行"
+      )
+    }
+    return this.#main
+  }
+
+  #initializeModule(
+    module: CompiledModule
+  ): Diagnostic | null {
+    if (this.#initializedModules.has(module.path)) {
+      return null
+    }
+
+    const diagnostic = this.#runChunk(module.init)
+    if (diagnostic === null) {
+      this.#initializedModules.add(module.path)
+    }
+    return diagnostic
   }
 
   #runChunk(chunk: FunctionChunk): Diagnostic | null {
@@ -1330,4 +1451,20 @@ export function executeTests(
   program: CompiledProgram
 ): TestExecutionResult {
   return new VM(program).runTests()
+}
+
+export function executeModules(
+  graph: CompiledModuleGraph
+): ExecutionResult {
+  return new VM(graph).runModules(graph.modules)
+}
+
+export function executeModuleTests(
+  graph: CompiledModuleGraph,
+  options: ModuleTestOptions = {}
+): TestExecutionResult {
+  return new VM(graph).runModuleTests(
+    graph.modules,
+    options
+  )
 }

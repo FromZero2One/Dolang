@@ -1,4 +1,5 @@
 import type {
+  AstNode,
   BinaryOperator,
   Expression,
   FnDecl,
@@ -28,6 +29,8 @@ import {
   BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
+  CompiledModule,
+  CompiledModuleGraph,
   CompiledProgram,
   ConstantValue,
   FunctionChunk,
@@ -49,6 +52,7 @@ import {
 import {
   containsTypeVariable,
   formatType,
+  isTypeApp,
   substituteType
 } from "./types.ts"
 import type { Type } from "./types.ts"
@@ -87,6 +91,53 @@ const BINARY_OPCODES: Record<string, OpCode> = {
   "<=": "LE",
   ">": "GT",
   ">=": "GE"
+}
+
+interface CompilationUnit {
+  path: string
+  hir: TypedHir
+}
+
+interface GenericFunctionEntry {
+  modulePath: string | undefined
+  fn: FnDecl
+}
+
+interface CompilationContext {
+  units: Map<string, CompilationUnit>
+  constants: ConstantValue[]
+  functions: FunctionChunk[]
+  functionIndices: Map<string, number>
+  genericFunctions: Map<string, GenericFunctionEntry>
+  activeGenericFunctions: Map<string, string>
+  implMethodIndices: Map<string, number>
+  globalSlots: Map<string, number>
+  globalCount: number
+  compilers: Map<string, Compiler>
+}
+
+function createCompilationContext(): CompilationContext {
+  return {
+    units: new Map(),
+    constants: [],
+    functions: [],
+    functionIndices: new Map(),
+    genericFunctions: new Map(),
+    activeGenericFunctions: new Map(),
+    implMethodIndices: new Map(),
+    globalSlots: new Map(),
+    globalCount: 0,
+    compilers: new Map()
+  }
+}
+
+function moduleSymbolKey(
+  modulePath: string | undefined,
+  name: string
+): string {
+  return modulePath === undefined
+    ? name
+    : `${modulePath}::${name}`
 }
 
 interface LoopContext {
@@ -279,28 +330,28 @@ function tryFoldExpression(
 class Compiler {
   #hir: TypedHir
   #semantic?: SemanticModel
-  #constants: ConstantValue[] = []
-  #functions: FunctionChunk[] = []
+  #context: CompilationContext
+  #modulePath: string | undefined
   #tests: TestChunk[] = []
-  #functionIndices = new Map<string, number>()
-  #genericFunctions = new Map<string, FnDecl>()
-  #activeGenericFunctions = new Map<string, string>()
-  #implMethodIndices = new Map<string, number>()
   #currentTypeBindings = new Map<number, Type>()
   #enumNames = new Set<string>()
   #enumAliases = new Map<string, string>()
   #structNames = new Set<string>()
   #structAliases = new Map<string, string>()
-  #globalSlots = new Map<string, number>()
-  #globalCount = 0
   #code: Instruction[] = []
   #localScopes: Map<string, number>[] = []
   #localCount = 0
   #loopStack: LoopContext[] = []
 
-  constructor(hir: TypedHir) {
+  constructor(
+    hir: TypedHir,
+    context: CompilationContext = createCompilationContext(),
+    modulePath?: string
+  ) {
     this.#hir = hir
     this.#semantic = hir.semantic
+    this.#context = context
+    this.#modulePath = modulePath
   }
 
   compile(): CompiledProgram {
@@ -312,11 +363,44 @@ class Compiler {
 
     return {
       main,
-      functions: this.#functions,
+      functions: this.#context.functions,
       tests: this.#tests,
-      constants: this.#constants,
-      globalCount: this.#globalCount
+      constants: this.#context.constants,
+      globalCount: this.#context.globalCount
     }
+  }
+
+  compileModule(): CompiledModule {
+    const program = this.#hir.program
+    if (this.#modulePath === undefined) {
+      throw new Error("内部错误：模块编译缺少模块路径")
+    }
+
+    this.#collectTypeNamesAndAliases(program)
+    this.#collectFunctions(program)
+    this.#collectImplMethods(program)
+    this.#preallocateGlobals(program)
+    const init = this.#compileModuleInit(program)
+
+    return {
+      path: this.#modulePath,
+      init,
+      tests: this.#tests
+    }
+  }
+
+  compileGenericFunction(
+    fn: FnDecl,
+    index: number,
+    typeBindings: ReadonlyMap<number, Type>,
+    chunkName: string
+  ): void {
+    this.#compileFunction(
+      fn,
+      index,
+      typeBindings,
+      chunkName
+    )
   }
 
   #collectTypeNamesAndAliases(program: Program): void {
@@ -391,22 +475,38 @@ class Compiler {
       }
 
       if (statement.typeParams.length > 0) {
-        this.#genericFunctions.set(
-          statement.name.name,
-          statement
+        this.#context.genericFunctions.set(
+          moduleSymbolKey(
+            this.#modulePath,
+            statement.name.name
+          ),
+          {
+            modulePath: this.#modulePath,
+            fn: statement
+          }
         )
         continue
       }
 
-      const index = this.#functions.length
-      this.#functions.push({
-        name: statement.name.name,
+      const index = this.#context.functions.length
+      const chunkName = moduleSymbolKey(
+        this.#modulePath,
+        statement.name.name
+      )
+      this.#context.functions.push({
+        name: chunkName,
         arity: statement.params.length,
         localCount: 0,
         code: [],
         span: statement.span
       })
-      this.#functionIndices.set(statement.name.name, index)
+      this.#context.functionIndices.set(
+        moduleSymbolKey(
+          this.#modulePath,
+          statement.name.name
+        ),
+        index
+      )
     }
   }
 
@@ -425,68 +525,90 @@ class Compiler {
 
       for (const method of statement.methods) {
         const key = this.#implMethodKey(
-          target.interfaceName,
+          target.interfaceIdentity,
           target.targetType,
           method.name.name
         )
-        if (this.#implMethodIndices.has(key)) {
+        if (this.#context.implMethodIndices.has(key)) {
           throw new Error(
             `内部错误：接口方法实现重复 ${target.interfaceName}.${method.name.name}`
           )
         }
 
-        const index = this.#functions.length
+        const index = this.#context.functions.length
         const chunkName = this.#implMethodChunkName(
-          target.interfaceName,
+          target.interfaceIdentity,
           target.targetType,
           method.name.name
         )
-        this.#functions.push({
+        this.#context.functions.push({
           name: chunkName,
           arity: method.params.length,
           localCount: 0,
           code: [],
           span: method.span
         })
-        this.#functionIndices.set(chunkName, index)
-        this.#implMethodIndices.set(key, index)
+        this.#context.implMethodIndices.set(key, index)
       }
     }
   }
 
   #implMethodKey(
-    interfaceName: string,
+    interfaceIdentity: string,
     targetType: Type,
     methodName: string
   ): string {
-    return `${interfaceName}|${formatType(targetType)}|${methodName}`
+    return `${interfaceIdentity}|${formatType(targetType)}|${methodName}`
   }
 
   #implMethodChunkName(
-    interfaceName: string,
+    interfaceIdentity: string,
     targetType: Type,
     methodName: string
   ): string {
-    return `${interfaceName}<${formatType(targetType)}>.${methodName}`
+    return moduleSymbolKey(
+      this.#modulePath,
+      `${interfaceIdentity}<${formatType(targetType)}>.${methodName}`
+    )
   }
 
   #implMethodIndex(
-    interfaceName: string,
+    interfaceIdentity: string,
     targetType: Type,
     methodName: string
   ): number {
     const key = this.#implMethodKey(
-      interfaceName,
+      interfaceIdentity,
       targetType,
       methodName
     )
-    const index = this.#implMethodIndices.get(key)
+    const index = this.#context.implMethodIndices.get(key)
     if (index === undefined) {
       throw new Error(
-        `内部错误：未找到接口方法实现 ${interfaceName}.${methodName} for ${formatType(targetType)}`
+        `内部错误：未找到接口方法实现 ${interfaceIdentity}.${methodName} for ${formatType(targetType)}`
       )
     }
     return index
+  }
+
+  #preallocateGlobals(program: Program): void {
+    for (const statement of program.statements) {
+      if (statement.kind !== "VarDecl") {
+        continue
+      }
+
+      const key = moduleSymbolKey(
+        this.#modulePath,
+        statement.name.name
+      )
+      if (this.#context.globalSlots.has(key)) {
+        continue
+      }
+
+      const slot = this.#context.globalCount
+      this.#context.globalCount += 1
+      this.#context.globalSlots.set(key, slot)
+    }
   }
 
   #compileMain(program: Program): FunctionChunk {
@@ -501,11 +623,21 @@ class Compiler {
         if (statement.typeParams.length > 0) {
           continue
         }
-        const index = this.#functionIndices.get(statement.name.name)
+        const index = this.#context.functionIndices.get(
+          moduleSymbolKey(
+            this.#modulePath,
+            statement.name.name
+          )
+        )
         if (index === undefined) {
           throw new Error(`内部错误：函数 ${statement.name.name} 未登记`)
         }
-        this.#compileFunction(statement, index)
+        this.#compileFunction(
+          statement,
+          index,
+          new Map(),
+          this.#context.functions[index].name
+        )
         continue
       }
 
@@ -527,6 +659,75 @@ class Compiler {
 
     return {
       name: "<main>",
+      arity: 0,
+      localCount: this.#localCount,
+      code: this.#code,
+      span: program.span
+    }
+  }
+
+  #compileModuleInit(program: Program): FunctionChunk {
+    this.#code = []
+    this.#localScopes = [new Map()]
+    this.#localCount = 0
+    this.#loopStack = []
+    this.#currentTypeBindings = new Map()
+
+    for (const statement of program.statements) {
+      if (statement.kind === "FnDecl") {
+        if (statement.typeParams.length > 0) {
+          continue
+        }
+        const index = this.#context.functionIndices.get(
+          moduleSymbolKey(
+            this.#modulePath,
+            statement.name.name
+          )
+        )
+        if (index === undefined) {
+          throw new Error(
+            `内部错误：函数 ${statement.name.name} 未登记`
+          )
+        }
+        this.#compileFunction(
+          statement,
+          index,
+          new Map(),
+          this.#context.functions[index].name
+        )
+        continue
+      }
+
+      if (statement.kind === "TestDecl") {
+        this.#compileTest(statement)
+        continue
+      }
+
+      if (statement.kind === "ImplDecl") {
+        this.#compileImplDecl(statement)
+      }
+    }
+
+    for (const statement of program.statements) {
+      switch (statement.kind) {
+        case "FnDecl":
+        case "TestDecl":
+        case "TypeAliasDecl":
+        case "StructDecl":
+        case "EnumDecl":
+        case "InterfaceDecl":
+        case "ImplDecl":
+          continue
+        default:
+          this.#compileStatement(statement, true)
+      }
+    }
+
+    this.#emit("PUSH_VOID", undefined, program.span)
+    this.#emit("RETURN", undefined, program.span)
+
+    return {
+      name: `<init:${this.#modulePath}>`,
       arity: 0,
       localCount: this.#localCount,
       code: this.#code,
@@ -565,7 +766,7 @@ class Compiler {
     this.#emit("PUSH_VOID", undefined, fn.span)
     this.#emit("RETURN", undefined, fn.span)
 
-    this.#functions[index] = {
+    this.#context.functions[index] = {
       name: chunkName,
       arity: fn.params.length,
       localCount: this.#localCount,
@@ -590,15 +791,12 @@ class Compiler {
 
     for (const method of decl.methods) {
       const index = this.#implMethodIndex(
-        target.interfaceName,
+        target.interfaceIdentity,
         target.targetType,
         method.name.name
       )
-      const chunkName = this.#implMethodChunkName(
-        target.interfaceName,
-        target.targetType,
-        method.name.name
-      )
+      const chunkName =
+        this.#context.functions[index].name
       this.#compileImplMethod(method, index, chunkName)
     }
   }
@@ -633,7 +831,7 @@ class Compiler {
     this.#emit("PUSH_VOID", undefined, method.span)
     this.#emit("RETURN", undefined, method.span)
 
-    this.#functions[index] = {
+    this.#context.functions[index] = {
       name: chunkName,
       arity: method.params.length,
       localCount: this.#localCount,
@@ -671,7 +869,10 @@ class Compiler {
     this.#tests.push({
       name: test.name.value,
       chunk: {
-        name: `<test:${test.name.value}>`,
+        name:
+          this.#modulePath === undefined
+            ? `<test:${test.name.value}>`
+            : `<test:${this.#modulePath}::${test.name.value}>`,
         arity: 0,
         localCount: this.#localCount,
         code: this.#code,
@@ -689,7 +890,8 @@ class Compiler {
 
   #ensureGenericSpecialization(
     fn: FnDecl,
-    typeArguments: Type[]
+    typeArguments: Type[],
+    modulePath: string | undefined = this.#modulePath
   ): number {
     if (typeArguments.some(containsTypeVariable)) {
       throw new Error(
@@ -697,25 +899,45 @@ class Compiler {
       )
     }
 
-    const chunkName = `${fn.name.name}<${typeArguments
-      .map(formatType)
-      .join(", ")}>`
-    const existing = this.#functionIndices.get(chunkName)
+    const chunkName = moduleSymbolKey(
+      modulePath,
+      `${fn.name.name}<${typeArguments
+        .map(formatType)
+        .join(", ")}>`
+    )
+    const indexKey = `generic:${chunkName}`
+    const existing =
+      this.#context.functionIndices.get(indexKey)
     if (existing !== undefined) {
       return existing
     }
 
-    const active = this.#activeGenericFunctions.get(
+    const activeKey = moduleSymbolKey(
+      modulePath,
       fn.name.name
     )
+    const active =
+      this.#context.activeGenericFunctions.get(activeKey)
     if (active !== undefined && active !== chunkName) {
       throw new Error(
         `内部错误：函数 ${fn.name.name} 存在未拦截的多态递归`
       )
     }
 
+    const targetCompiler =
+      modulePath === this.#modulePath
+        ? this
+        : modulePath === undefined
+          ? undefined
+          : this.#context.compilers.get(modulePath)
+    if (targetCompiler === undefined) {
+      throw new Error(
+        `内部错误：未找到模块 ${modulePath ?? "<main>"} 的编译器`
+      )
+    }
+
     const parameters =
-      this.#semantic?.getFunctionTypeParameters(fn)
+      targetCompiler.#semantic?.getFunctionTypeParameters(fn)
     if (parameters === undefined) {
       throw new Error(
         `内部错误：泛型函数 ${fn.name.name} 缺少语义模型`
@@ -739,29 +961,29 @@ class Compiler {
       )
     }
 
-    const index = this.#functions.length
-    this.#functions.push({
+    const index = this.#context.functions.length
+    this.#context.functions.push({
       name: chunkName,
       arity: fn.params.length,
       localCount: 0,
       code: [],
       span: fn.span
     })
-    this.#functionIndices.set(chunkName, index)
+    this.#context.functionIndices.set(indexKey, index)
 
-    this.#activeGenericFunctions.set(
-      fn.name.name,
+    this.#context.activeGenericFunctions.set(
+      activeKey,
       chunkName
     )
     try {
-      this.#compileFunction(
+      targetCompiler.compileGenericFunction(
         fn,
         index,
         bindings,
         chunkName
       )
     } finally {
-      this.#activeGenericFunctions.delete(fn.name.name)
+      this.#context.activeGenericFunctions.delete(activeKey)
     }
 
     return index
@@ -772,10 +994,17 @@ class Compiler {
       case "VarDecl":
         this.#compileExpression(statement.initializer)
         if (topLevel) {
-          const slot = this.#globalCount
-          this.#globalCount += 1
+          const key = moduleSymbolKey(
+            this.#modulePath,
+            statement.name.name
+          )
+          let slot = this.#context.globalSlots.get(key)
+          if (slot === undefined) {
+            slot = this.#context.globalCount
+            this.#context.globalCount += 1
+            this.#context.globalSlots.set(key, slot)
+          }
           this.#emit("STORE_GLOBAL", slot, statement.span)
-          this.#globalSlots.set(statement.name.name, slot)
         } else {
           const slot = this.#localCount
           this.#localCount += 1
@@ -790,7 +1019,12 @@ class Compiler {
           this.#emit("STORE_LOCAL", local, statement.span)
           return
         }
-        const global = this.#globalSlots.get(statement.name.name)
+        const global = this.#context.globalSlots.get(
+          moduleSymbolKey(
+            this.#modulePath,
+            statement.name.name
+          )
+        )
         if (global === undefined) {
           throw new Error(
             `内部错误：未找到变量 ${statement.name.name}`
@@ -1067,13 +1301,42 @@ class Compiler {
         this.#emit("LOAD_INDEX", undefined, expression.span)
         return
       case "FieldExpr":
+        {
+          const importedValue =
+            this.#semantic?.getImportedValueAccess(
+              expression
+            )
+          if (importedValue !== undefined) {
+            this.#compileImportedValueLoad(
+              importedValue,
+              expression.span
+            )
+            return
+          }
+        }
         if (expression.target.kind === "Ident") {
-          const enumName = this.#resolveEnumName(
+          const localEnumName = this.#resolveEnumName(
             expression.target.name
           )
-          if (enumName !== undefined) {
+          if (localEnumName !== undefined) {
+            const enumName =
+              this.#semanticTypeName(expression) ??
+              localEnumName
             this.#compileEnumVariant(
               enumName,
+              expression.field.name,
+              [],
+              expression.span
+            )
+            return
+          }
+        }
+        {
+          const importedEnumName =
+            this.#importedEnumRuntimeName(expression)
+          if (importedEnumName !== undefined) {
+            this.#compileEnumVariant(
+              importedEnumName,
               expression.field.name,
               [],
               expression.span
@@ -1091,6 +1354,9 @@ class Compiler {
         return
       case "StructLiteral": {
         const structName =
+          this.#semantic?.getStructInstantiation(
+            expression
+          )?.typeName ??
           this.#resolveStructName(
             expression.typeName.name
           ) ?? expression.typeName.name
@@ -1281,9 +1547,11 @@ class Compiler {
 
       if (branch.pattern.kind === "EnumPattern") {
         const enumName =
+          this.#semanticTypeName(branch.pattern) ??
           this.#resolveEnumName(
             branch.pattern.enumName.name
-          ) ?? branch.pattern.enumName.name
+          ) ??
+          branch.pattern.enumName.name
         this.#emit(
           "LOAD_LOCAL",
           scrutineeSlot,
@@ -1397,12 +1665,77 @@ class Compiler {
   #compileCall(
     expression: Extract<Expression, { kind: "CallExpr" }>
   ): void {
+    const importedCall =
+      this.#semantic?.getImportedFunctionCall(expression)
+    if (importedCall !== undefined) {
+      for (const argument of expression.arguments) {
+        this.#compileExpression(argument)
+      }
+
+      const instantiation =
+        this.#semantic?.getCallInstantiation(expression)
+      if (instantiation !== undefined) {
+        const genericEntry =
+          this.#context.genericFunctions.get(
+            moduleSymbolKey(
+              importedCall.modulePath,
+              importedCall.functionName
+            )
+          )
+        if (genericEntry === undefined) {
+          throw new Error(
+            `内部错误：未找到泛型函数 ${importedCall.modulePath}.${importedCall.functionName}`
+          )
+        }
+        const concreteArguments =
+          instantiation.typeArguments.map((type) =>
+            substituteType(type, this.#currentTypeBindings)
+          )
+        const index = this.#ensureGenericSpecialization(
+          genericEntry.fn,
+          concreteArguments,
+          importedCall.modulePath
+        )
+        this.#emit("CALL", index, expression.span)
+        return
+      }
+
+      const index = this.#context.functionIndices.get(
+        moduleSymbolKey(
+          importedCall.modulePath,
+          importedCall.functionName
+        )
+      )
+      if (index === undefined) {
+        if (
+          this.#context.genericFunctions.has(
+            moduleSymbolKey(
+              importedCall.modulePath,
+              importedCall.functionName
+            )
+          )
+        ) {
+          throw new Error(
+            `内部错误：泛型函数 ${importedCall.modulePath}.${importedCall.functionName} 缺少调用点语义信息`
+          )
+        }
+        throw new Error(
+          `内部错误：未找到函数 ${importedCall.modulePath}.${importedCall.functionName}`
+        )
+      }
+      this.#emit("CALL", index, expression.span)
+      return
+    }
+
     if (expression.callee.kind === "FieldExpr") {
       if (expression.callee.target.kind === "Ident") {
-        const enumName = this.#resolveEnumName(
+        const localEnumName = this.#resolveEnumName(
           expression.callee.target.name
         )
-        if (enumName !== undefined) {
+        if (localEnumName !== undefined) {
+          const enumName =
+            this.#semanticTypeName(expression) ??
+            localEnumName
           this.#compileEnumVariant(
             enumName,
             expression.callee.field.name,
@@ -1411,6 +1744,18 @@ class Compiler {
           )
           return
         }
+      }
+
+      const importedEnumName =
+        this.#importedEnumRuntimeName(expression)
+      if (importedEnumName !== undefined) {
+        this.#compileEnumVariant(
+          importedEnumName,
+          expression.callee.field.name,
+          expression.arguments,
+          expression.span
+        )
+        return
       }
 
       const binding =
@@ -1432,7 +1777,7 @@ class Compiler {
         this.#currentTypeBindings
       )
       const index = this.#implMethodIndex(
-        binding.interfaceName,
+        binding.interfaceIdentity,
         concreteReceiverType,
         binding.methodName
       )
@@ -1458,10 +1803,16 @@ class Compiler {
     const instantiation =
       this.#semantic?.getCallInstantiation(expression)
     if (instantiation !== undefined) {
-      const genericFn = this.#genericFunctions.get(
-        instantiation.functionName
-      )
-      if (genericFn === undefined) {
+      const definingModule =
+        instantiation.modulePath ?? this.#modulePath
+      const genericEntry =
+        this.#context.genericFunctions.get(
+          moduleSymbolKey(
+            definingModule,
+            instantiation.functionName
+          )
+        )
+      if (genericEntry === undefined) {
         throw new Error(
           `内部错误：未找到泛型函数 ${instantiation.functionName}`
         )
@@ -1471,16 +1822,18 @@ class Compiler {
           substituteType(type, this.#currentTypeBindings)
         )
       const index = this.#ensureGenericSpecialization(
-        genericFn,
-        concreteArguments
+        genericEntry.fn,
+        concreteArguments,
+        definingModule
       )
       this.#emit("CALL", index, expression.span)
       return
     }
 
-    const index = this.#functionIndices.get(name)
+    const key = moduleSymbolKey(this.#modulePath, name)
+    const index = this.#context.functionIndices.get(key)
     if (index === undefined) {
-      if (this.#genericFunctions.has(name)) {
+      if (this.#context.genericFunctions.has(key)) {
         throw new Error(
           `内部错误：泛型函数 ${name} 缺少调用点语义信息`
         )
@@ -1488,6 +1841,70 @@ class Compiler {
       throw new Error(`内部错误：未找到函数 ${name}`)
     }
     this.#emit("CALL", index, expression.span)
+  }
+
+  #semanticTypeName(
+    node: AstNode | undefined
+  ): string | undefined {
+    const type =
+      node === undefined
+        ? undefined
+        : this.#semantic?.getNodeType(node)
+    return type !== undefined && isTypeApp(type)
+      ? type.name
+      : undefined
+  }
+
+  #compileImportedValueLoad(access: {
+    modulePath: string
+    valueName: string
+  }, span: Span): void {
+    const slot = this.#context.globalSlots.get(
+      moduleSymbolKey(
+        access.modulePath,
+        access.valueName
+      )
+    )
+    if (slot === undefined) {
+      throw new Error(
+        `内部错误：未找到模块全局值 ${access.modulePath}.${access.valueName}`
+      )
+    }
+    this.#emit(
+      "LOAD_GLOBAL",
+      slot,
+      span
+    )
+  }
+
+  #importedEnumRuntimeName(
+    expression: Expression
+  ): string | undefined {
+    let target: Expression | undefined
+    if (expression.kind === "FieldExpr") {
+      target = expression.target
+    } else if (
+      expression.kind === "CallExpr" &&
+      expression.callee.kind === "FieldExpr"
+    ) {
+      target = expression.callee.target
+    } else {
+      return undefined
+    }
+
+    if (
+      target.kind !== "FieldExpr" ||
+      target.target.kind !== "Ident"
+    ) {
+      return undefined
+    }
+    if (
+      this.#semantic?.getImportedValueAccess(target) !==
+      undefined
+    ) {
+      return undefined
+    }
+    return this.#semanticTypeName(expression)
   }
 
   #compileIdent(ident: Extract<Expression, { kind: "Ident" }>): void {
@@ -1501,7 +1918,9 @@ class Compiler {
       return
     }
 
-    const global = this.#globalSlots.get(name)
+    const global = this.#context.globalSlots.get(
+      moduleSymbolKey(this.#modulePath, name)
+    )
     if (global === undefined) {
       throw new Error(`内部错误：未找到变量 ${name}`)
     }
@@ -1523,8 +1942,12 @@ class Compiler {
   }
 
   #addConstant(value: ConstantValue): number {
-    for (let index = 0; index < this.#constants.length; index += 1) {
-      const existing = this.#constants[index]
+    for (
+      let index = 0;
+      index < this.#context.constants.length;
+      index += 1
+    ) {
+      const existing = this.#context.constants[index]
       if (
         typeof existing === typeof value &&
         Object.is(existing, value)
@@ -1533,8 +1956,8 @@ class Compiler {
       }
     }
 
-    this.#constants.push(value)
-    return this.#constants.length - 1
+    this.#context.constants.push(value)
+    return this.#context.constants.length - 1
   }
 
   #emit(
@@ -1566,4 +1989,63 @@ export function compileHir(
   hir: TypedHir
 ): CompiledProgram {
   return new Compiler(hir).compile()
+}
+
+export interface ModuleCompilationUnit {
+  path: string
+  program: Program
+  semantic: SemanticModel
+}
+
+export function compileModuleGraph(
+  units: readonly ModuleCompilationUnit[]
+): CompiledModuleGraph {
+  const context = createCompilationContext()
+
+  for (const unit of units) {
+    if (context.units.has(unit.path)) {
+      throw new Error(
+        `内部错误：模块路径重复 ${unit.path}`
+      )
+    }
+    context.units.set(unit.path, {
+      path: unit.path,
+      hir: lowerToHir(unit.program, unit.semantic)
+    })
+  }
+
+  for (const unit of units) {
+    const compiledUnit = context.units.get(unit.path)
+    if (compiledUnit === undefined) {
+      throw new Error(
+        `内部错误：未找到模块 ${unit.path}`
+      )
+    }
+    context.compilers.set(
+      unit.path,
+      new Compiler(
+        compiledUnit.hir,
+        context,
+        unit.path
+      )
+    )
+  }
+
+  const modules: CompiledModule[] = []
+  for (const unit of units) {
+    const compiler = context.compilers.get(unit.path)
+    if (compiler === undefined) {
+      throw new Error(
+        `内部错误：未找到模块编译器 ${unit.path}`
+      )
+    }
+    modules.push(compiler.compileModule())
+  }
+
+  return {
+    modules,
+    functions: context.functions,
+    constants: context.constants,
+    globalCount: context.globalCount
+  }
 }

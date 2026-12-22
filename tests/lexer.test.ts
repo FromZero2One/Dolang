@@ -90,6 +90,13 @@ test("识别接口与实现关键字", () => {
   )
 })
 
+test("识别模块导入导出关键字", () => {
+  assert.deepEqual(
+    tokenKinds("import export as"),
+    ["Import", "Export", "As", "EOF"]
+  )
+})
+
 test("识别全部运算符与标点", () => {
   const result = lexSource(
     "( ) { } , : -> ; + - * / % = == != < <= > >= ?"

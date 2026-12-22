@@ -9,7 +9,18 @@ import type { Type, TypeVariable } from "./types.ts"
 
 export interface CallInstantiation {
   functionName: string
+  modulePath?: string
   typeArguments: Type[]
+}
+
+export interface ImportedFunctionCall {
+  modulePath: string
+  functionName: string
+}
+
+export interface ImportedValueAccess {
+  modulePath: string
+  valueName: string
 }
 
 export interface StructInstantiation {
@@ -19,11 +30,13 @@ export interface StructInstantiation {
 
 export interface ImplTarget {
   interfaceName: string
+  interfaceIdentity: string
   targetType: Type
 }
 
 export interface InterfaceMethodCall {
   interfaceName: string
+  interfaceIdentity: string
   methodName: string
   // 泛型函数体只检查一次，接收者保留抽象类型，编译特化时再解析具体 impl。
   receiverType: Type
@@ -34,6 +47,14 @@ export class SemanticModel {
   #callInstantiations = new WeakMap<
     CallExpr,
     CallInstantiation
+  >()
+  #importedFunctionCalls = new WeakMap<
+    CallExpr,
+    ImportedFunctionCall
+  >()
+  #importedValueAccesses = new WeakMap<
+    AstNode,
+    ImportedValueAccess
   >()
   #structInstantiations = new WeakMap<
     StructLiteral,
@@ -68,6 +89,32 @@ export class SemanticModel {
     call: CallExpr
   ): CallInstantiation | undefined {
     return this.#callInstantiations.get(call)
+  }
+
+  setImportedFunctionCall(
+    call: CallExpr,
+    imported: ImportedFunctionCall
+  ): void {
+    this.#importedFunctionCalls.set(call, imported)
+  }
+
+  getImportedFunctionCall(
+    call: CallExpr
+  ): ImportedFunctionCall | undefined {
+    return this.#importedFunctionCalls.get(call)
+  }
+
+  setImportedValueAccess(
+    node: AstNode,
+    access: ImportedValueAccess
+  ): void {
+    this.#importedValueAccesses.set(node, access)
+  }
+
+  getImportedValueAccess(
+    node: AstNode
+  ): ImportedValueAccess | undefined {
+    return this.#importedValueAccesses.get(node)
   }
 
   setInterfaceMethodCall(

@@ -1165,3 +1165,248 @@ test("接口与实现语法校验", () => {
     ).includes("E2002")
   )
 })
+
+test("解析 import 与 export 并保持旧 AST 兼容", () => {
+  const result = parseSource(
+    "import my_app.math.vector\n" +
+      "import my_app.math.matrix as matrix\n" +
+      "export fn add(a: Int, b: Int) -> Int {\n" +
+      "    return a + b\n" +
+      "}\n" +
+      "export let answer = 42\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const imports = result.program.imports ?? []
+  assert.equal(imports.length, 2)
+  assert.equal(imports[0].modulePath, "my_app.math.vector")
+  assert.equal(imports[0].alias.name, "vector")
+  assert.equal(imports[1].modulePath, "my_app.math.matrix")
+  assert.equal(imports[1].alias.name, "matrix")
+
+  const fn = result.program.statements[0] as FnDecl
+  const answer = result.program.statements[1] as VarDecl
+  assert.equal(fn.exported, true)
+  assert.equal(answer.exported, true)
+  assert.equal(fn.span.line, 3)
+  assert.equal(fn.span.column, 1)
+  assert.equal(answer.span.line, 6)
+
+  const json = JSON.parse(
+    serializeAstJson(result.program)
+  )
+  assert.equal(json.ast.imports[0].kind, "ImportDecl")
+  assert.equal(json.ast.imports[0].modulePath, "my_app.math.vector")
+  assert.equal(json.ast.imports[0].alias.name, "vector")
+  assert.equal(json.ast.statements[0].exported, true)
+  assert.equal(json.ast.statements[1].exported, true)
+
+  const plain = parseSource("let x = 1")
+  assert.equal("imports" in plain.program, false)
+  assert.equal("exported" in plain.program.statements[0], false)
+})
+
+test("import 必须置顶且 export 只能顶层", () => {
+  const lateImport = parseSource(
+    "let x = 1\nimport my_app.lib\n"
+  )
+  assert.ok(
+    lateImport.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+
+  const nestedExport = parseSource(
+    "fn f() -> Void {\n" +
+      "    export let x = 1\n" +
+      "}\n"
+  )
+  assert.ok(
+    nestedExport.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+})
+
+test("export 拒绝 var、test 与 impl", () => {
+  const varResult = parseSource("export var x = 1")
+  assert.deepEqual(
+    varResult.diagnostics.map((diagnostic) => diagnostic.code),
+    ["E3055"]
+  )
+
+  const testResult = parseSource("export test \"x\" {}")
+  assert.deepEqual(
+    testResult.diagnostics.map((diagnostic) => diagnostic.code),
+    ["E3055"]
+  )
+
+  const implResult = parseSource(
+    "interface A {\n" +
+      "    fn a(x: Self) -> Int\n" +
+      "}\n" +
+      "export impl A for Int {\n" +
+      "    fn a(x: Int) -> Int { return 0 }\n" +
+      "}\n"
+  )
+  assert.ok(
+    implResult.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E3055"
+    )
+  )
+})
+
+test("解析限定类型名、结构体字面量、枚举模式与实现声明", () => {
+  const result = parseSource(
+    "import my_app.math.vector as vector\n" +
+      "let point: vector.Point = vector.Point { x: 1, y: 2 }\n" +
+      "let shape = vector.Shape.Circle(3.0)\n" +
+      "let area = match shape {\n" +
+      "    vector.Shape.Circle(radius) => 3.14 * radius * radius\n" +
+      "    _ => 0.0\n" +
+      "}\n" +
+      "impl vector.Comparable for vector.Point {\n" +
+      "    fn compare(a: vector.Point, b: vector.Point) -> Int {\n" +
+      "        return 0\n" +
+      "    }\n" +
+      "}\n" +
+      "fn max[T: vector.Comparable](a: T, b: T) -> T {\n" +
+      "    return a\n" +
+      "}\n"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const point = result.program.statements[0] as VarDecl
+  const shape = result.program.statements[1] as VarDecl
+  const area = result.program.statements[2] as VarDecl
+  const impl = result.program.statements[3] as ImplDecl
+  const max = result.program.statements[4] as FnDecl
+
+  assert.equal(point.typeAnnotation?.kind, "NamedType")
+  if (point.typeAnnotation?.kind === "NamedType") {
+    assert.equal(point.typeAnnotation.moduleAlias, "vector")
+    assert.equal(point.typeAnnotation.name, "Point")
+  }
+
+  const literal = point.initializer as StructLiteral
+  assert.equal(literal.kind, "StructLiteral")
+  assert.equal(literal.moduleAlias?.name, "vector")
+  assert.equal(literal.typeName.name, "Point")
+
+  const constructor = shape.initializer as CallExpr
+  assert.equal(constructor.kind, "CallExpr")
+  assert.equal(constructor.callee.kind, "FieldExpr")
+  if (constructor.callee.kind === "FieldExpr") {
+    assert.equal(constructor.callee.field.name, "Circle")
+    assert.equal(constructor.callee.target.kind, "FieldExpr")
+    if (constructor.callee.target.kind === "FieldExpr") {
+      assert.equal(
+        constructor.callee.target.target.kind,
+        "Ident"
+      )
+      if (constructor.callee.target.target.kind === "Ident") {
+        assert.equal(
+          constructor.callee.target.target.name,
+          "vector"
+        )
+      }
+      assert.equal(
+        constructor.callee.target.field.name,
+        "Shape"
+      )
+    }
+  }
+
+  const match = area.initializer as MatchExpr
+  const pattern = match.branches[0].pattern as EnumPattern
+  assert.equal(pattern.kind, "EnumPattern")
+  assert.equal(pattern.moduleAlias?.name, "vector")
+  assert.equal(pattern.enumName.name, "Shape")
+  assert.equal(pattern.variantName.name, "Circle")
+
+  assert.equal(impl.interfaceModuleAlias?.name, "vector")
+  assert.equal(impl.interfaceName.name, "Comparable")
+  assert.equal(impl.targetType.kind, "NamedType")
+  if (impl.targetType.kind === "NamedType") {
+    assert.equal(impl.targetType.moduleAlias, "vector")
+    assert.equal(impl.targetType.name, "Point")
+  }
+  assert.equal(
+    impl.methods[0].params[0].typeAnnotation.kind,
+    "NamedType"
+  )
+  if (
+    impl.methods[0].params[0].typeAnnotation.kind ===
+    "NamedType"
+  ) {
+    assert.equal(
+      impl.methods[0].params[0].typeAnnotation.moduleAlias,
+      "vector"
+    )
+  }
+
+  assert.equal(
+    max.typeParams[0].constraintModuleAlias?.name,
+    "vector"
+  )
+  assert.equal(max.typeParams[0].constraint?.name, "Comparable")
+
+  const json = JSON.parse(serializeAstJson(result.program)) as {
+    ast: {
+      statements: Array<{
+        typeAnnotation?: unknown
+        initializer?: {
+          moduleAlias?: { name: string }
+          branches?: Array<{
+            pattern?: { moduleAlias?: { name: string } }
+          }>
+        }
+        interfaceModuleAlias?: { name: string }
+        typeParams?: Array<{
+          constraintModuleAlias?: { name: string }
+        }>
+      }>
+    }
+  }
+  assert.equal(json.ast.statements[0].typeAnnotation, "vector.Point")
+  assert.equal(
+    json.ast.statements[0].initializer?.moduleAlias?.name,
+    "vector"
+  )
+  assert.equal(
+    json.ast.statements[2].initializer?.branches?.[0].pattern
+      ?.moduleAlias?.name,
+    "vector"
+  )
+  assert.equal(
+    json.ast.statements[3].interfaceModuleAlias?.name,
+    "vector"
+  )
+  assert.equal(
+    json.ast.statements[4].typeParams?.[0]
+      .constraintModuleAlias?.name,
+    "vector"
+  )
+
+  const text = formatAstText(result.program)
+  assert.match(text, /StructLiteral/)
+  assert.match(text, /EnumPattern/)
+  assert.match(text, /ImplDecl/)
+
+  const plain = parseSource(
+    "let point = Point { x: 1 }\n" +
+      "let value: Point = point\n"
+  )
+  const plainLiteral = (
+    plain.program.statements[0] as VarDecl
+  ).initializer as StructLiteral
+  const plainType = (
+    plain.program.statements[1] as VarDecl
+  ).typeAnnotation
+  assert.equal("moduleAlias" in plainLiteral, false)
+  assert.equal(
+    plainType?.kind === "NamedType" &&
+      "moduleAlias" in plainType,
+    false
+  )
+})

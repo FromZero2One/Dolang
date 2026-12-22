@@ -6,7 +6,7 @@ import type { Span } from "./span.ts"
 import { tokenHasLineBreakBefore } from "./token.ts"
 import type { Token, TokenKind } from "./token.ts"
 import { isPrimitiveType } from "./types.ts"
-import type { TypeNode } from "./types.ts"
+import type { NamedTypeNode, TypeNode } from "./types.ts"
 import type {
   AssignStmt,
   BinaryExpr,
@@ -28,6 +28,7 @@ import type {
   ForStmt,
   Ident,
   IfStmt,
+  ImportDecl,
   IndexAssignStmt,
   IndexExpr,
   ImplDecl,
@@ -85,7 +86,22 @@ class Parser {
   }
 
   parseProgram(): Program {
+    const imports: ImportDecl[] = []
     const statements: Statement[] = []
+
+    while (!this.#isAtEnd()) {
+      this.#skipSemicolons()
+      if (this.#isAtEnd() || !this.#check("Import")) {
+        break
+      }
+
+      const startIndex = this.#index
+      imports.push(this.#parseImportDecl())
+      this.#consumeStatementSeparator()
+      if (this.#index === startIndex) {
+        this.#advance()
+      }
+    }
 
     while (!this.#isAtEnd()) {
       this.#skipSemicolons()
@@ -105,7 +121,7 @@ class Parser {
       }
     }
 
-    return {
+    const program: Program = {
       kind: "Program",
       span: {
         file: this.#file,
@@ -115,6 +131,10 @@ class Parser {
       },
       statements
     }
+    if (imports.length > 0) {
+      program.imports = imports
+    }
+    return program
   }
 
   #parseStatement(allowTopLevelDeclarations: boolean): Statement | null {
@@ -124,6 +144,28 @@ class Parser {
       case "Let":
       case "Var":
         return this.#parseVarDecl()
+      case "Import":
+        this.#report(
+          "E2002",
+          "import 必须位于模块顶部",
+          token.span,
+          "把 import 移到所有顶层声明和语句之前"
+        )
+        this.#parseImportDecl()
+        return null
+      case "Export":
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            "export 只能出现在顶层",
+            token.span,
+            "把 export 声明移到模块顶层"
+          )
+          this.#advance()
+          this.#synchronize()
+          return null
+        }
+        return this.#parseExportStatement()
       case "Fn":
         if (!allowTopLevelDeclarations) {
           this.#report(
@@ -264,9 +306,127 @@ class Parser {
     }
   }
 
-  #parseVarDecl(): VarDecl {
+  #parseImportDecl(): ImportDecl {
     const start = this.#advance()
-    const mutable = start.kind === "Var"
+    const segments: string[] = []
+    let lastSegment: Token | null = null
+
+    if (this.#isModulePathSegment(this.#peek())) {
+      lastSegment = this.#advance()
+      segments.push(lastSegment.lexeme)
+
+      while (this.#match("Dot")) {
+        if (!this.#isModulePathSegment(this.#peek())) {
+          this.#report(
+            "E2001",
+            "模块路径缺少段名",
+            this.#peek().span,
+            "模块路径使用点分隔的合法标识符"
+          )
+          break
+        }
+        lastSegment = this.#advance()
+        segments.push(lastSegment.lexeme)
+      }
+    } else {
+      this.#report(
+        "E2001",
+        "import 后缺少模块路径",
+        this.#peek().span,
+        "写成 import 包名.模块名"
+      )
+    }
+
+    const modulePath = segments.join(".")
+    let alias: Ident
+
+    if (this.#match("As")) {
+      alias = this.#parseIdentifier("模块别名")
+    } else if (lastSegment !== null) {
+      alias = {
+        kind: "Ident",
+        span: lastSegment.span,
+        name: lastSegment.lexeme
+      }
+    } else {
+      alias = {
+        kind: "Ident",
+        span: this.#peek().span,
+        name: ""
+      }
+    }
+
+    return {
+      kind: "ImportDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      modulePath,
+      alias
+    }
+  }
+
+  #parseExportStatement(): Statement | null {
+    const exportToken = this.#advance()
+    const target = this.#peek()
+
+    switch (target.kind) {
+      case "Let":
+        return this.#parseVarDecl(exportToken, true)
+      case "Fn":
+        return this.#parseFnDecl(exportToken, true)
+      case "Struct":
+        return this.#parseStructDecl(exportToken, true)
+      case "Enum":
+        return this.#parseEnumDecl(exportToken, true)
+      case "Interface":
+        return this.#parseInterfaceDecl(exportToken, true)
+      case "Type":
+        return this.#parseTypeAliasDecl(exportToken, true)
+      case "Var":
+        this.#report(
+          "E3055",
+          "export 不能修饰 var",
+          target.span,
+          "只有不可变顶层 let 可以导出"
+        )
+        return this.#parseVarDecl(exportToken, false)
+      case "Test":
+        this.#report(
+          "E3055",
+          "export 不能修饰 test",
+          target.span,
+          "test 块不能导出"
+        )
+        return this.#parseTestDecl(exportToken)
+      case "Impl":
+        this.#report(
+          "E3055",
+          "export 不能修饰 impl",
+          target.span,
+          "impl 不单独导出"
+        )
+        return this.#parseImplDecl(exportToken)
+      default:
+        this.#report(
+          "E2001",
+          "export 后缺少可导出声明",
+          target.span,
+          "export 只能修饰顶层声明"
+        )
+        this.#synchronize()
+        return null
+    }
+  }
+
+  #parseVarDecl(
+    startOverride?: Token,
+    exported = false
+  ): VarDecl {
+    const start = startOverride ?? this.#advance()
+    const keyword =
+      startOverride === undefined
+        ? start
+        : this.#advance()
+    const mutable = keyword.kind === "Var"
     const name = this.#parseIdentifier("变量名")
     let typeAnnotation: TypeNode | undefined
 
@@ -284,6 +444,9 @@ class Parser {
       initializer
     }
 
+    if (exported) {
+      node.exported = true
+    }
     if (typeAnnotation !== undefined) {
       node.typeAnnotation = typeAnnotation
     }
@@ -291,8 +454,14 @@ class Parser {
     return node
   }
 
-  #parseFnDecl(): FnDecl {
-    const start = this.#advance()
+  #parseFnDecl(
+    startOverride?: Token,
+    exported = false
+  ): FnDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
     const name = this.#parseIdentifier("函数名")
     const typeParams = this.#parseTypeParamList()
     const params = this.#parseParamList("函数声明")
@@ -301,7 +470,7 @@ class Parser {
     const returnType = this.#parseTypeName()
     const body = this.#parseBlockWithBraceRule("fn 声明")
 
-    return {
+    const node: FnDecl = {
       kind: "FnDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
@@ -310,10 +479,20 @@ class Parser {
       returnType,
       body
     }
+    if (exported) {
+      node.exported = true
+    }
+    return node
   }
 
-  #parseInterfaceDecl(): InterfaceDecl {
-    const start = this.#advance()
+  #parseInterfaceDecl(
+    startOverride?: Token,
+    exported = false
+  ): InterfaceDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
     const name = this.#parseIdentifier("接口名")
 
     if (!this.#check("LBrace")) {
@@ -323,12 +502,16 @@ class Parser {
         this.#peek().span,
         "接口方法必须放在 { } 中"
       )
-      return {
+      const node: InterfaceDecl = {
         kind: "InterfaceDecl",
         span: this.#spanFrom(start, this.#previous ?? start),
         name,
         methods: []
       }
+      if (exported) {
+        node.exported = true
+      }
+      return node
     }
 
     const open = this.#advance()
@@ -405,17 +588,33 @@ class Parser {
       )
     }
 
-    return {
+    const node: InterfaceDecl = {
       kind: "InterfaceDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
       methods
     }
+    if (exported) {
+      node.exported = true
+    }
+    return node
   }
 
-  #parseImplDecl(): ImplDecl {
-    const start = this.#advance()
-    const interfaceName = this.#parseIdentifier("接口名")
+  #parseImplDecl(startOverride?: Token): ImplDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
+    let interfaceName = this.#parseIdentifier("接口名")
+    let interfaceModuleAlias: Ident | undefined
+    if (
+      this.#check("Dot") &&
+      this.#peek(1).kind === "Identifier"
+    ) {
+      interfaceModuleAlias = interfaceName
+      this.#advance()
+      interfaceName = this.#parseIdentifier("接口名")
+    }
     this.#expect("For", "impl 声明缺少 for")
     const targetType = this.#parseTypeName()
 
@@ -426,13 +625,17 @@ class Parser {
         this.#peek().span,
         "实现方法必须放在 { } 中"
       )
-      return {
+      const node: ImplDecl = {
         kind: "ImplDecl",
         span: this.#spanFrom(start, this.#previous ?? start),
         interfaceName,
         targetType,
         methods: []
       }
+      if (interfaceModuleAlias !== undefined) {
+        node.interfaceModuleAlias = interfaceModuleAlias
+      }
+      return node
     }
 
     this.#advance()
@@ -492,13 +695,17 @@ class Parser {
       )
     }
 
-    return {
+    const node: ImplDecl = {
       kind: "ImplDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       interfaceName,
       targetType,
       methods
     }
+    if (interfaceModuleAlias !== undefined) {
+      node.interfaceModuleAlias = interfaceModuleAlias
+    }
+    return node
   }
 
   #parseParamList(context: string): Param[] {
@@ -545,8 +752,14 @@ class Parser {
     return params
   }
 
-  #parseTypeAliasDecl(): TypeAliasDecl {
-    const start = this.#advance()
+  #parseTypeAliasDecl(
+    startOverride?: Token,
+    exported = false
+  ): TypeAliasDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
     const name = this.#parseIdentifier("类型别名名")
     if (this.#check("LBracket")) {
       this.#report(
@@ -560,16 +773,26 @@ class Parser {
     this.#expect("Equal", "类型别名声明缺少 =")
     const target = this.#parseTypeName()
 
-    return {
+    const node: TypeAliasDecl = {
       kind: "TypeAliasDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
       target
     }
+    if (exported) {
+      node.exported = true
+    }
+    return node
   }
 
-  #parseStructDecl(): StructDecl {
-    const start = this.#advance()
+  #parseStructDecl(
+    startOverride?: Token,
+    exported = false
+  ): StructDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
     const name = this.#parseIdentifier("结构体名")
     const typeParams = this.#parseTypeParamList()
 
@@ -580,13 +803,17 @@ class Parser {
         this.#peek().span,
         "结构体字段必须放在 { } 中"
       )
-      return {
+      const node: StructDecl = {
         kind: "StructDecl",
         span: this.#spanFrom(start, this.#previous ?? start),
         name,
         typeParams,
         fields: []
       }
+      if (exported) {
+        node.exported = true
+      }
+      return node
     }
 
     this.#advance()
@@ -630,17 +857,27 @@ class Parser {
       )
     }
 
-    return {
+    const node: StructDecl = {
       kind: "StructDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
       typeParams,
       fields
     }
+    if (exported) {
+      node.exported = true
+    }
+    return node
   }
 
-  #parseEnumDecl(): EnumDecl {
-    const start = this.#advance()
+  #parseEnumDecl(
+    startOverride?: Token,
+    exported = false
+  ): EnumDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
     const name = this.#parseIdentifier("枚举名")
     const typeParams = this.#parseTypeParamList()
 
@@ -651,13 +888,17 @@ class Parser {
         this.#peek().span,
         "枚举分支必须放在 { } 中"
       )
-      return {
+      const node: EnumDecl = {
         kind: "EnumDecl",
         span: this.#spanFrom(start, this.#previous ?? start),
         name,
         typeParams,
         variants: []
       }
+      if (exported) {
+        node.exported = true
+      }
+      return node
     }
 
     this.#advance()
@@ -729,13 +970,17 @@ class Parser {
       )
     }
 
-    return {
+    const node: EnumDecl = {
       kind: "EnumDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
       typeParams,
       variants
     }
+    if (exported) {
+      node.exported = true
+    }
+    return node
   }
 
   #parseIfStmt(): IfStmt {
@@ -897,8 +1142,11 @@ class Parser {
     }
   }
 
-  #parseTestDecl(): TestDecl {
-    const start = this.#advance()
+  #parseTestDecl(startOverride?: Token): TestDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
     const name = this.#parseStringLiteral("test 名称")
     const body = this.#parseBlockWithBraceRule("test 声明")
 
@@ -1209,6 +1457,20 @@ class Parser {
         continue
       }
 
+      if (
+        expression.kind === "FieldExpr" &&
+        expression.target.kind === "Ident" &&
+        this.#check("LBrace") &&
+        this.#isStructLiteralStart()
+      ) {
+        expression = this.#parseStructLiteral(
+          start,
+          expression.field,
+          expression.target
+        )
+        continue
+      }
+
       if (this.#check("LParen")) {
         const opened = this.#consumeLParen("函数调用缺少 (")
         const args: Expression[] = []
@@ -1400,7 +1662,8 @@ class Parser {
 
   #parseStructLiteral(
     start: Token,
-    typeName: Ident
+    typeName: Ident,
+    moduleAlias?: Ident
   ): StructLiteral {
     this.#advance()
     this.#structLiteralDepth += 1
@@ -1461,12 +1724,16 @@ class Parser {
       this.#structLiteralDepth - 1
     )
 
-    return {
+    const node: StructLiteral = {
       kind: "StructLiteral",
       span: this.#spanFrom(start, this.#previous ?? start),
       typeName,
       fields
     }
+    if (moduleAlias !== undefined) {
+      node.moduleAlias = moduleAlias
+    }
+    return node
   }
 
   #parseMatchExpr(): MatchExpr {
@@ -1564,7 +1831,17 @@ class Parser {
       return pattern
     }
 
-    const enumName = this.#parseIdentifier("枚举名")
+    let enumName = this.#parseIdentifier("枚举名")
+    let moduleAlias: Ident | undefined
+    if (
+      this.#check("Dot") &&
+      this.#peek(1).kind === "Identifier" &&
+      this.#peek(2).kind === "Dot"
+    ) {
+      moduleAlias = enumName
+      this.#advance()
+      enumName = this.#parseIdentifier("枚举名")
+    }
     this.#expect("Dot", "枚举分支模式缺少 .")
     const variantName = this.#parseIdentifier("分支名")
     const bindings: Ident[] = []
@@ -1603,6 +1880,9 @@ class Parser {
       enumName,
       variantName,
       bindings
+    }
+    if (moduleAlias !== undefined) {
+      pattern.moduleAlias = moduleAlias
     }
     return pattern
   }
@@ -1861,23 +2141,38 @@ class Parser {
         }
       }
 
+      let moduleAlias: string | undefined
+      let nameToken = token
+      if (
+        this.#check("Dot") &&
+        this.#peek(1).kind === "Identifier"
+      ) {
+        moduleAlias = token.lexeme
+        this.#advance()
+        nameToken = this.#advance()
+      }
+
       const args =
         this.#check("LBracket")
           ? this.#parseTypeArgumentList()
           : []
 
-      return {
+      const node: NamedTypeNode = {
         kind: "NamedType",
         span:
-          args.length > 0
+          moduleAlias !== undefined || args.length > 0
             ? this.#spanFrom(
                 token,
                 this.#previous ?? token
               )
             : token.span,
-        name: token.lexeme,
+        name: nameToken.lexeme,
         args
       }
+      if (moduleAlias !== undefined) {
+        node.moduleAlias = moduleAlias
+      }
+      return node
     }
 
     if (token.kind === "FutureKeyword") {
@@ -1919,9 +2214,18 @@ class Parser {
         const start = this.#peek()
         const name = this.#parseIdentifier("类型参数名")
         let constraint: Ident | undefined
+        let constraintModuleAlias: Ident | undefined
 
         if (this.#match("Colon")) {
           constraint = this.#parseIdentifier("接口约束名")
+          if (
+            this.#check("Dot") &&
+            this.#peek(1).kind === "Identifier"
+          ) {
+            constraintModuleAlias = constraint
+            this.#advance()
+            constraint = this.#parseIdentifier("接口约束名")
+          }
           if (this.#check("Plus")) {
             this.#report(
               "E2002",
@@ -1942,6 +2246,9 @@ class Parser {
         }
         if (constraint !== undefined) {
           param.constraint = constraint
+        }
+        if (constraintModuleAlias !== undefined) {
+          param.constraintModuleAlias = constraintModuleAlias
         }
         typeParams.push(param)
 
@@ -2326,6 +2633,10 @@ class Parser {
     }
 
     this.diagnostics.push(diagnostic)
+  }
+
+  #isModulePathSegment(token: Token): boolean {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(token.lexeme)
   }
 
   #isExpressionStart(token: Token): boolean {

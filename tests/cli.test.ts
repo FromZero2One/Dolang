@@ -1,22 +1,54 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import test from "node:test"
 import { runCli } from "../src/cli/app.ts"
+
+function writePackage(
+  root: string,
+  files: Record<string, string>,
+  entry: string | null = "src/main.do"
+): void {
+  const manifest: Record<string, unknown> = {
+    schema_version: 1,
+    name: "my_app",
+    version: "0.1.0",
+    language: "0.6"
+  }
+  if (entry !== null) {
+    manifest.entry = entry
+  }
+
+  writeFileSync(
+    join(root, "dolang.json"),
+    JSON.stringify(manifest),
+    "utf8"
+  )
+
+  for (const [relativePath, text] of Object.entries(files)) {
+    const file = join(
+      root,
+      ...relativePath.split("/")
+    )
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text, "utf8")
+  }
+}
 
 test("无参数与 --help 输出帮助并退出 0", () => {
   for (const argv of [[], ["--help"]]) {
     const result = runCli(argv)
     assert.equal(result.exitCode, 0)
     assert.match(result.stdout, /Do 0\.6\.0/)
-    assert.match(result.stdout, /dolang test <file>/)
+    assert.match(result.stdout, /dolang test <file\|dir>/)
     assert.match(result.stdout, /dolang fmt <file>/)
     assert.match(result.stdout, /--version/)
     assert.equal(result.stderr, "")
@@ -913,4 +945,332 @@ test("Node 入口传递非零退出码", () => {
 
   assert.equal(result.status, 2)
   assert.match(result.stderr, /E5002/)
+})
+
+test("check 支持包目录与文件依赖闭包", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-cli-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  mkdirSync(join(root, "src", "math"), { recursive: true })
+  writeFileSync(
+    join(root, "dolang.json"),
+    JSON.stringify({
+      schema_version: 1,
+      name: "my_app",
+      version: "0.1.0",
+      language: "0.6",
+      entry: "src/main.do"
+    }),
+    "utf8"
+  )
+  writeFileSync(
+    join(root, "src", "main.do"),
+    "import my_app.math.vector as vector\n" +
+      "let value = vector.add(1, 2)\n",
+    "utf8"
+  )
+  writeFileSync(
+    join(root, "src", "math", "vector.do"),
+    "export fn add(a: Int, b: Int) -> Int {\n" +
+      "    return a + b\n" +
+      "}\n",
+    "utf8"
+  )
+  writeFileSync(
+    join(root, "src", "broken.do"),
+    "let value: Int = \"bad\"\n",
+    "utf8"
+  )
+
+  const fileResult = runCli([
+    "check",
+    join(root, "src", "main.do")
+  ])
+  assert.equal(fileResult.exitCode, 0)
+  assert.equal(fileResult.stderr, "")
+
+  const packageResult = runCli(["check", root])
+  assert.equal(packageResult.exitCode, 1)
+  assert.match(packageResult.stderr, /E3001/)
+})
+
+test("check 跨模块访问私有符号报 E3054", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-private-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  mkdirSync(join(root, "src"), { recursive: true })
+  writeFileSync(
+    join(root, "dolang.json"),
+    JSON.stringify({
+      schema_version: 1,
+      name: "my_app",
+      version: "0.1.0",
+      language: "0.6",
+      entry: "src/main.do"
+    }),
+    "utf8"
+  )
+  writeFileSync(
+    join(root, "src", "lib.do"),
+    "let secret = 1\n",
+    "utf8"
+  )
+  writeFileSync(
+    join(root, "src", "main.do"),
+    "import my_app.lib as lib\n" +
+      "let value = lib.secret\n",
+    "utf8"
+  )
+
+  const result = runCli([
+    "check",
+    join(root, "src", "main.do")
+  ])
+  assert.equal(result.exitCode, 1)
+  assert.match(result.stderr, /E3054/)
+})
+
+test("独立文件导入不存在模块时报 E3051", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-module-run-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "main.do")
+  writeFileSync(
+    file,
+    "import my_app.lib as lib\n" +
+      "print(1)\n",
+    "utf8"
+  )
+
+  const runResult = runCli(["run", file])
+  assert.equal(runResult.exitCode, 1)
+  assert.match(runResult.stderr, /E3051/)
+
+  const testResult = runCli(["test", file])
+  assert.equal(testResult.exitCode, 1)
+  assert.match(testResult.stderr, /E3051/)
+})
+
+test("run 支持包目录与包内文件的依赖闭包", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-run-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/math/vector.do":
+      "export let answer = 42\n" +
+      "print(\"vector init\")\n" +
+      "export fn add(a: Int, b: Int) -> Int {\n" +
+      "    return a + b\n" +
+      "}\n",
+    "src/main.do":
+      "import my_app.math.vector as vector\n" +
+      "print(vector.add(vector.answer, 1))\n"
+  })
+
+  const packageResult = runCli(["run", root])
+  assert.equal(packageResult.exitCode, 0)
+  assert.equal(
+    packageResult.stdout,
+    "vector init\n43\n"
+  )
+  assert.equal(packageResult.stderr, "")
+
+  const fileResult = runCli([
+    "run",
+    join(root, "src", "main.do")
+  ])
+  assert.equal(fileResult.exitCode, 0)
+  assert.equal(fileResult.stdout, "vector init\n43\n")
+  assert.equal(fileResult.stderr, "")
+})
+
+test("run 按依赖顺序初始化且共享依赖只执行一次", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-order-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/shared.do": "print(\"shared\")\n",
+    "src/a.do":
+      "import my_app.shared as shared\n" +
+      "print(\"a\")\n",
+    "src/b.do":
+      "import my_app.shared as shared\n" +
+      "print(\"b\")\n",
+    "src/main.do":
+      "import my_app.a as a\n" +
+      "import my_app.b as b\n" +
+      "print(\"main\")\n"
+  })
+
+  const result = runCli(["run", root])
+  assert.equal(result.exitCode, 0)
+  assert.equal(
+    result.stdout,
+    "shared\na\nb\nmain\n"
+  )
+  assert.equal(result.stderr, "")
+})
+
+test("run 支持跨模块结构体、枚举与 impl", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-runtime-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/traits.do":
+      "export interface Comparable {\n" +
+      "    fn compare(a: Self, b: Self) -> Int\n" +
+      "}\n" +
+      "export fn max[T: Comparable](a: T, b: T) -> T {\n" +
+      "    if a.compare(b) >= 0 {\n" +
+      "        return a\n" +
+      "    }\n" +
+      "    return b\n" +
+      "}\n",
+    "src/geometry.do":
+      "import my_app.traits as traits\n" +
+      "export struct Point {\n" +
+      "    x: Int\n" +
+      "}\n" +
+      "export enum Shape {\n" +
+      "    Circle(Int)\n" +
+      "    Empty\n" +
+      "}\n" +
+      "impl traits.Comparable for Point {\n" +
+      "    fn compare(a: Point, b: Point) -> Int {\n" +
+      "        return a.x - b.x\n" +
+      "    }\n" +
+      "}\n",
+    "src/main.do":
+      "import my_app.geometry as geometry\n" +
+      "import my_app.traits as traits\n" +
+      "let point = geometry.Point { x: 3 }\n" +
+      "let shape = geometry.Shape.Circle(2)\n" +
+      "print(point.x)\n" +
+      "match shape {\n" +
+      "    geometry.Shape.Circle(radius) => print(radius)\n" +
+      "    _ => print(0)\n" +
+      "}\n" +
+      "let left = geometry.Point { x: 1 }\n" +
+      "let right = geometry.Point { x: 2 }\n" +
+      "let larger = traits.max(left, right)\n" +
+      "print(larger.x)\n"
+  })
+
+  const result = runCli(["run", root])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stdout, "3\n2\n2\n")
+  assert.equal(result.stderr, "")
+})
+
+test("test 包目录共享初始化并按模块路径限定测试名", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-test-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/shared.do":
+      "print(\"shared init\")\n" +
+      "export let value = 1\n",
+    "src/a.do":
+      "import my_app.shared as shared\n" +
+      "print(\"a init\")\n" +
+      "test \"a test\" {\n" +
+      "    assert(shared.value == 1)\n" +
+      "}\n",
+    "src/b.do":
+      "import my_app.shared as shared\n" +
+      "print(\"b init\")\n" +
+      "test \"b test\" {\n" +
+      "    assert(shared.value == 1)\n" +
+      "}\n",
+    "src/main.do": "print(\"main init\")\n"
+  })
+
+  const packageResult = runCli(["test", root])
+  assert.equal(packageResult.exitCode, 0)
+  assert.equal(
+    packageResult.stdout,
+    "shared init\n" +
+      "a init\n" +
+      "b init\n" +
+      "main init\n" +
+      "PASS my_app.a::a test\n" +
+      "PASS my_app.b::b test\n" +
+      "2 passed, 0 failed\n"
+  )
+  assert.equal(packageResult.stderr, "")
+
+  const fileResult = runCli([
+    "test",
+    join(root, "src", "a.do")
+  ])
+  assert.equal(fileResult.exitCode, 0)
+  assert.equal(
+    fileResult.stdout,
+    "shared init\n" +
+      "a init\n" +
+      "PASS a test\n" +
+      "1 passed, 0 failed\n"
+  )
+  assert.equal(fileResult.stderr, "")
+})
+
+test("run 包目录缺少 entry 报 E3060", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-module-entry-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(
+    root,
+    { "src/main.do": "print(1)\n" },
+    null
+  )
+
+  const result = runCli(["run", root])
+  assert.equal(result.exitCode, 1)
+  assert.match(result.stderr, /E3060/)
+})
+
+test("fmt 可格式化 import 与 export 且不因跨模块解析失败", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-module-fmt-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "main.do")
+  writeFileSync(
+    file,
+    "import my_app.lib as lib\n" +
+      "export let answer=42\n",
+    "utf8"
+  )
+
+  const result = runCli(["fmt", file])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+  assert.equal(
+    readFileSync(file, "utf8"),
+    "import my_app.lib as lib\n" +
+      "\n" +
+      "export let answer = 42\n"
+  )
+})
+
+test("parse --json 输出 import 与 export 元数据", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-module-parse-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "main.do")
+  writeFileSync(
+    file,
+    "import my_app.lib as lib\n" +
+      "export let answer = 42\n",
+    "utf8"
+  )
+
+  const result = runCli(["parse", file, "--json"])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+
+  const parsed = JSON.parse(result.stdout)
+  assert.equal(parsed.ast.imports[0].kind, "ImportDecl")
+  assert.equal(parsed.ast.imports[0].modulePath, "my_app.lib")
+  assert.equal(parsed.ast.imports[0].alias.name, "lib")
+  assert.equal(parsed.ast.statements[0].exported, true)
 })

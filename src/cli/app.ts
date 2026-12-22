@@ -1,12 +1,22 @@
 import { DiagnosticBag } from "../core/diagnostics.ts"
 import type { Diagnostic } from "../core/diagnostics.ts"
 import { formatSource } from "../core/formatter.ts"
+import { checkModules } from "../core/moduleChecker.ts"
+import { formatModulePath } from "../core/moduleModel.ts"
 import { parse } from "../core/parser.ts"
 import {
   analyzeSource,
+  compileModules,
   compileSource
 } from "../core/pipeline.ts"
-import { execute, executeTests } from "../core/vm.ts"
+import type { ModuleCompilationResult } from "../core/pipeline.ts"
+import {
+  execute,
+  executeModules,
+  executeModuleTests,
+  executeTests
+} from "../core/vm.ts"
+import type { ModuleTestOptions } from "../core/vm.ts"
 import { formatAstText, serializeAstJson } from "./astOutput.ts"
 import { parseCliArgs } from "./args.ts"
 import type { CommandInvocation } from "./args.ts"
@@ -16,6 +26,10 @@ import {
   writeSourceFileAtomic
 } from "./io.ts"
 import type { SourceFileReadSuccess } from "./io.ts"
+import {
+  loadProjectForCheck,
+  resolvePackageEntry
+} from "./project.ts"
 
 export interface CliResult {
   exitCode: number
@@ -30,9 +44,9 @@ function helpText(): string {
     `Do ${VERSION}`,
     "",
     "用法：",
-    "  dolang check <file> [--json] [--deny-warnings]",
-    "  dolang run <file> [--json] [--deny-warnings]",
-    "  dolang test <file> [--json] [--deny-warnings]",
+    "  dolang check <file|dir> [--json] [--deny-warnings]",
+    "  dolang run <file|dir> [--json] [--deny-warnings]",
+    "  dolang test <file|dir> [--json] [--deny-warnings]",
     "  dolang parse <file> [--json] [--types]",
     "  dolang fmt <file> [--check]",
     "  dolang fmt --check <file>",
@@ -113,22 +127,16 @@ function hasErrors(diagnostics: Diagnostic[]): boolean {
   )
 }
 
-function runCheck(
+function finishCheck(
   invocation: CommandInvocation,
-  readResult: SourceFileReadSuccess
+  diagnostics: Diagnostic[]
 ): CliResult {
-  const analysis = analyzeSource(
-    readResult.text,
-    readResult.file
-  )
-  let diagnostics = analysis.diagnostics
-
-  diagnostics = applyDenyWarnings(
+  const finalDiagnostics = applyDenyWarnings(
     diagnostics,
     invocation.denyWarnings
   )
-  const bag = diagnosticsToBag(diagnostics)
-  const exitCode = hasErrors(diagnostics) ? 1 : 0
+  const bag = diagnosticsToBag(finalDiagnostics)
+  const exitCode = hasErrors(finalDiagnostics) ? 1 : 0
 
   if (invocation.json) {
     return {
@@ -142,10 +150,71 @@ function runCheck(
     exitCode,
     stdout: "",
     stderr:
-      diagnostics.length > 0
+      finalDiagnostics.length > 0
         ? diagnosticOutput(bag, false)
         : ""
   }
+}
+
+function runCheck(
+  invocation: CommandInvocation,
+  readResult: SourceFileReadSuccess
+): CliResult {
+  const analysis = analyzeSource(
+    readResult.text,
+    readResult.file
+  )
+  return finishCheck(invocation, analysis.diagnostics)
+}
+
+function runCheckInvocation(
+  invocation: CommandInvocation
+): CliResult {
+  const loaded = loadProjectForCheck(invocation.file)
+  if (!loaded.ok) {
+    return diagnosticResult(
+      diagnosticsToBag(loaded.diagnostics),
+      2,
+      invocation.json,
+      invocation.json
+    )
+  }
+
+  const project = loaded.project
+  if (project.kind === "standalone") {
+    const parsed = parse(project.text, project.file)
+    if ((parsed.program.imports?.length ?? 0) === 0) {
+      return runCheck(invocation, {
+        ok: true,
+        file: project.file,
+        text: project.text,
+        hadBom: project.hadBom
+      })
+    }
+
+    const result = checkModules(
+      [
+        {
+          file: project.file,
+          text: project.text
+        }
+      ],
+      { roots: [project.file] }
+    )
+    return finishCheck(invocation, result.diagnostics)
+  }
+
+  const sources = project.modules.map((module) => ({
+    path: module.path,
+    file: module.file,
+    text: module.text
+  }))
+  const roots =
+    loaded.selectedModule === undefined
+      ? project.modules.map((module) => module.file)
+      : [loaded.selectedModule.file]
+  const result = checkModules(sources, { roots })
+  return finishCheck(invocation, result.diagnostics)
 }
 
 function runParse(
@@ -182,15 +251,22 @@ function runParse(
     }
   }
 
-  const analysis = analyzeSource(
-    readResult.text,
-    readResult.file
-  )
-  const diagnostics = analysis.diagnostics
+  const parsed = parse(readResult.text, readResult.file)
+  const hasImports =
+    (parsed.program.imports?.length ?? 0) > 0
+  const analysis = hasImports
+    ? undefined
+    : analyzeSource(
+        readResult.text,
+        readResult.file
+      )
+  const diagnostics =
+    analysis?.diagnostics ?? parsed.diagnostics
+  const program = analysis?.program ?? parsed.program
   const bag = diagnosticsToBag(diagnostics)
   const stdout = invocation.json
-    ? serializeAstJson(analysis.program)
-    : formatAstText(analysis.program, true)
+    ? serializeAstJson(program)
+    : formatAstText(program, true)
   const stderr =
     diagnostics.length > 0
       ? diagnosticOutput(bag, invocation.json)
@@ -322,6 +398,233 @@ function runTest(
   }
 }
 
+function sourceHasImports(
+  text: string,
+  file: string
+): boolean {
+  const parsed = parse(text, file)
+  return (parsed.program.imports?.length ?? 0) > 0
+}
+
+function loadFailureExitCode(
+  diagnostics: readonly Diagnostic[]
+): number {
+  return diagnostics.some(
+    (diagnostic) =>
+      diagnostic.code === "E5001" ||
+      diagnostic.code === "E5002"
+  )
+    ? 2
+    : 1
+}
+
+function runCompiledModules(
+  invocation: CommandInvocation,
+  compilation: ModuleCompilationResult
+): CliResult {
+  if (hasErrors(compilation.diagnostics)) {
+    return diagnosticResult(
+      diagnosticsToBag(compilation.diagnostics),
+      1,
+      invocation.json,
+      false
+    )
+  }
+
+  if (compilation.compiled === undefined) {
+    throw new Error("内部错误：编译成功但缺少模块字节码")
+  }
+
+  const execution = executeModules(compilation.compiled)
+  const diagnostics = [
+    ...compilation.diagnostics,
+    ...execution.diagnostics
+  ]
+  const stderr =
+    diagnostics.length > 0
+      ? diagnosticOutput(
+          diagnosticsToBag(diagnostics),
+          invocation.json
+        )
+      : ""
+
+  return {
+    exitCode: hasErrors(diagnostics) ? 1 : 0,
+    stdout: execution.stdout,
+    stderr
+  }
+}
+
+function runCompiledModuleTests(
+  invocation: CommandInvocation,
+  compilation: ModuleCompilationResult,
+  options: ModuleTestOptions
+): CliResult {
+  if (hasErrors(compilation.diagnostics)) {
+    return diagnosticResult(
+      diagnosticsToBag(compilation.diagnostics),
+      1,
+      invocation.json,
+      false
+    )
+  }
+
+  if (compilation.compiled === undefined) {
+    throw new Error("内部错误：编译成功但缺少模块字节码")
+  }
+
+  const execution = executeModuleTests(
+    compilation.compiled,
+    options
+  )
+  const diagnostics = [
+    ...compilation.diagnostics,
+    ...execution.diagnostics
+  ]
+  const stderr =
+    diagnostics.length > 0
+      ? diagnosticOutput(
+          diagnosticsToBag(diagnostics),
+          invocation.json
+        )
+      : ""
+
+  if (execution.topLevelFailed) {
+    return {
+      exitCode: 1,
+      stdout: execution.stdout,
+      stderr
+    }
+  }
+
+  const passed = execution.tests.filter(
+    (test) => test.passed
+  ).length
+  const failed = execution.tests.length - passed
+  const resultLines = execution.tests
+    .map((test) => {
+      const status = test.passed ? "PASS" : "FAIL"
+      return `${status} ${test.name}\n`
+    })
+    .join("")
+  const stdout =
+    execution.stdout +
+    resultLines +
+    `${passed} passed, ${failed} failed\n`
+
+  return {
+    exitCode: failed > 0 ? 1 : 0,
+    stdout,
+    stderr
+  }
+}
+
+function runExecutionInvocation(
+  invocation: CommandInvocation
+): CliResult {
+  const loaded = loadProjectForCheck(invocation.file)
+  if (!loaded.ok) {
+    return diagnosticResult(
+      diagnosticsToBag(loaded.diagnostics),
+      loadFailureExitCode(loaded.diagnostics),
+      invocation.json,
+      false
+    )
+  }
+
+  const project = loaded.project
+  if (project.kind === "standalone") {
+    const readResult: SourceFileReadSuccess = {
+      ok: true,
+      file: project.file,
+      text: project.text,
+      hadBom: project.hadBom
+    }
+    if (!sourceHasImports(project.text, project.file)) {
+      return invocation.command === "run"
+        ? runRun(invocation, readResult)
+        : runTest(invocation, readResult)
+    }
+
+    const compilation = compileModules(
+      [
+        {
+          file: project.file,
+          text: project.text
+        }
+      ],
+      {
+        roots: [project.file],
+        denyWarnings: invocation.denyWarnings
+      }
+    )
+    return invocation.command === "run"
+      ? runCompiledModules(invocation, compilation)
+      : runCompiledModuleTests(
+          invocation,
+          compilation,
+          {
+            testModules: [project.file],
+            qualifyTestNames: false
+          }
+        )
+  }
+
+  const sources = project.modules.map((module) => ({
+    path: module.path,
+    file: module.file,
+    text: module.text
+  }))
+
+  if (invocation.command === "run") {
+    let roots: string[]
+    if (loaded.selectedModule !== undefined) {
+      roots = [loaded.selectedModule.file]
+    } else {
+      const entry = resolvePackageEntry(project)
+      if (!entry.ok) {
+        return diagnosticResult(
+          diagnosticsToBag(entry.diagnostics),
+          1,
+          invocation.json,
+          false
+        )
+      }
+      roots = [entry.module.file]
+    }
+
+    const compilation = compileModules(sources, {
+      roots,
+      denyWarnings: invocation.denyWarnings
+    })
+    return runCompiledModules(invocation, compilation)
+  }
+
+  const roots =
+    loaded.selectedModule === undefined
+      ? project.modules.map((module) => module.file)
+      : [loaded.selectedModule.file]
+  const testModules =
+    loaded.selectedModule === undefined
+      ? project.modules.map((module) =>
+          formatModulePath(module.path)
+        )
+      : [formatModulePath(loaded.selectedModule.path)]
+  const compilation = compileModules(sources, {
+    roots,
+    denyWarnings: invocation.denyWarnings
+  })
+  return runCompiledModuleTests(
+    invocation,
+    compilation,
+    {
+      testModules,
+      qualifyTestNames:
+        loaded.selectedModule === undefined
+    }
+  )
+}
+
 function runFmt(
   invocation: CommandInvocation,
   readResult: SourceFileReadSuccess
@@ -351,11 +654,15 @@ function runFmt(
     }
   }
 
-  const analysis = analyzeSource(
-    readResult.text,
-    readResult.file
-  )
-  const diagnostics = analysis.diagnostics
+  const parsed = parse(readResult.text, readResult.file)
+  const hasImports =
+    (parsed.program.imports?.length ?? 0) > 0
+  const diagnostics = hasImports
+    ? parsed.diagnostics
+    : analyzeSource(
+        readResult.text,
+        readResult.file
+      ).diagnostics
   const stderr =
     diagnostics.length > 0
       ? diagnosticOutput(
@@ -435,6 +742,17 @@ export function runCli(argv: string[]): CliResult {
     }
   }
 
+  if (invocation.command === "check") {
+    return runCheckInvocation(invocation)
+  }
+
+  if (
+    invocation.command === "run" ||
+    invocation.command === "test"
+  ) {
+    return runExecutionInvocation(invocation)
+  }
+
   const readResult = readSourceFile(invocation.file)
   if (!readResult.ok) {
     const bag = new DiagnosticBag()
@@ -445,18 +763,6 @@ export function runCli(argv: string[]): CliResult {
       invocation.json,
       invocation.command === "check" && invocation.json
     )
-  }
-
-  if (invocation.command === "check") {
-    return runCheck(invocation, readResult)
-  }
-
-  if (invocation.command === "run") {
-    return runRun(invocation, readResult)
-  }
-
-  if (invocation.command === "test") {
-    return runTest(invocation, readResult)
   }
 
   if (invocation.command === "parse") {
