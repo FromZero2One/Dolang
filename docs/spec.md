@@ -575,7 +575,7 @@ test "fib 前几项" {
 - 字符串索引从 0 开始；负索引和越界报运行时错误 `E4006`。
 - 字符串不支持索引赋值；`s[i] = value` 报类型错误 `E3008`。
 - `to_string` 只接受 `Int`、`Float`、`String`、`Bool`；`Float` 的格式与 `print` 一致。
-- 字符串比较不自动做 Unicode 规范化；大小写和规范化函数留待标准库阶段。
+- 字符串比较不自动做 Unicode 规范化；大小写转换由 `std.string.to_lower` / `std.string.to_upper` 显式提供，Unicode 规范化与编码转换尚未实现。
 
 ```do
 let text = "a🙂b"
@@ -599,6 +599,7 @@ assert(result == text)
 - 模块别名冲突、重复导入或自导入报 `E3052`；导入不存在的模块报 `E3051`；模块路径或文件名非法报 `E3050`。
 - 访问私有符号报 `E3054`；公开 API 的签名引用私有类型或私有接口报 `E3056`；模块循环依赖报 `E3053`，诊断包含完整循环路径。
 - 模块按依赖优先顺序初始化，每个模块的顶层语句只执行一次；包目录测试初始化全部模块一次并共享状态，包内文件测试只运行该文件测试。
+- `std` 是工具链内建保留包；`import std.string` 直接解析为内置模块，不进入用户模块依赖图、包依赖或 lockfile。
 - `dolang.json` 使用严格 JSON，`schema_version` 为 `1`；`name` 为合法 `snake_case` 且不能为 `std`，`version` 使用语义化版本，`language` 当前为 `0.6`，`entry` 可选且必须是 `src/` 下的 `.do` 路径。
 - 依赖约束支持精确版本、`^` 和 `~`；`dolang.lock.json` 记录确定性包图、来源、`sha256:` 校验和及每包直接依赖边。存在 lockfile 时项目加载严格校验，缺少 lockfile 时保持本地项目兼容。
 - 当前只实现依赖解析与 lockfile 校验；网络下载、安装、包仓库、path/git 依赖、workspace 和多主版本解析尚未实现。
@@ -872,12 +873,13 @@ dolang --version
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
+- 标准库基础：内建 `std.*` 模块解析与 `std.string` 基础字符串函数（见第 20 节）
 
 ### 11.2 本版不包含（后续阶段）
 
 - `switch`（已预留为关键字）
 - `null`、固定长度数组与切片
-- 字符串插值、切片语法和标准库字符串函数
+- 字符串插值、切片语法、Unicode 规范化与编码转换
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
 - `const`（`let` 即不可变，已预留为关键字）
 - 递归结构体、递归枚举、递归泛型类型、泛型类型别名、调用点显式类型实参
@@ -890,7 +892,7 @@ dolang --version
 - 程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
 - 效果系统、并发、所有权
-- 标准库（数学、字符串函数）
+- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`）
 - `\r`、`\0`、Unicode 转义
 - JIT、原生编译后端、包管理
 - 未列出的语法特性均不在 MVP 范围
@@ -909,6 +911,7 @@ dolang --version
 - **1.3 错误传播（已实现）** 预置 `Option` / `Result` / `Error`、后缀 `?`、Typed HIR 降级与运行时验收
 - **1.4 集合（已实现）** `Map[K, V]` / `Set[T]`、字面量、索引读写、内置函数、引用语义与诊断
 - **1.5 模块与包（已实现）** `import` / `export`、模块可见性、多文件编译、模块初始化、包清单、版本约束与 lockfile 校验
+- **1.6.1a 标准库基础（已实现）** 内建 `std.*` 模块解析与 `std.string` 首批基础函数
 
 ## 13. 变更记录
 
@@ -934,6 +937,7 @@ dolang --version
 - 2026-12-22：1.4 集合文档同步：补充 `Map[K, V]` / `Set[T]` 类型与键规则、字面量、Map 索引、集合内置函数、引用语义、插入顺序、`E3045` / `E4008` 和可执行示例；首版不支持集合相等比较与直接遍历。
 - 2026-12-22：1.5 模块与包文档同步：补充 `import` / `export`、模块可见性、跨模块类型与限定名称、模块初始化、包清单、版本约束、lockfile、`E3050`～`E3061` 和 CLI 文件/包目录边界；网络下载与安装、path/git、workspace 和相对导入仍未实现。
 - 2026-12-22：1.5 收口：`dolang fmt` 支持包根目录，递归格式化 `src/` 下全部 `.do` 文件；`--check` 输出多文件 unified diff，单文件语法错误不阻断其他文件。
+- 2026-12-22：1.6.1a 标准库基础落地：`std` 作为内建保留包，`std.string` 提供 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower`、`to_upper`；标准库模块不进入用户模块图、依赖或 lockfile。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1539,3 +1543,60 @@ test "collections" {
 - 已实现模块路径与依赖图、`import` / `export`、跨模块类型和接口、公开 API 闭包、多模块编译与运行、包模式测试、清单校验、版本约束解析和 lockfile 校验。
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
+
+## 20. 1.6.1a 标准库基础与 `std.string`（已实现）
+
+> 本节只描述当前已实现的首批标准库能力。`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time` 和 `std.env` 尚未实现。
+
+### 20.1 模块边界
+
+- `std` 是工具链内建保留包；当前唯一可导入的标准库模块是 `std.string`。
+- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名为 `string`。
+- 标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
+- 调用标准库函数仍须通过模块别名，例如 `string.trim(value)`；首版不支持选择性导入。
+- 导入未实现的 `std.*` 模块报 `E3051`；参数数量或类型错误沿用 `E3005`。
+
+### 20.2 `std.string` API
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `slice` | `(value: String, start: Int, end: Int) -> String` | 按 Unicode 码点返回左闭右开切片 `[start, end)` |
+| `find` | `(value: String, needle: String) -> Option[Int]` | 返回首个匹配的码点索引；未找到返回 `Option.None` |
+| `replace` | `(value: String, from: String, to: String) -> String` | 从左到右替换全部不重叠匹配；`from` 为空时原样返回 |
+| `split` | `(value: String, separator: String) -> [String]` | 按分隔符拆分；分隔符为空时按 Unicode 码点拆分 |
+| `join` | `(parts: [String], separator: String) -> String` | 使用分隔符连接字符串列表 |
+| `trim` | `(value: String) -> String` | 去除首尾 Unicode `White_Space` 字符 |
+| `to_lower` | `(value: String) -> String` | 按 Unicode 默认规则转为小写，不做区域特化 |
+| `to_upper` | `(value: String) -> String` | 按 Unicode 默认规则转为大写，不做区域特化 |
+
+### 20.3 边界语义
+
+- `slice` 的 `start` / `end` 按 Unicode 码点计数，必须满足 `0 <= start <= end <= len(value)`；否则报运行时错误 `E4006`。
+- `find` 返回的索引按 Unicode 码点计数；空 `needle` 返回 `Option.Some(0)`。
+- `split` 对空 `value` 和非空分隔符返回 `[""]`；空 `value` 与空分隔符返回 `[]`。
+- `to_lower` / `to_upper` 不执行 Unicode 规范化，也不提供土耳其语等区域特化规则。
+- 当前不提供字符串插值、切片语法、Unicode 规范化、UTF-8 转换或字素簇操作。
+
+```do
+import std.string
+
+assert(string.slice("a😀bc", 1, 3) == "😀b")
+assert(string.replace("a-b-a", "a", "x") == "x-b-x")
+assert(string.join(string.split("a,b,c", ","), "|") == "a|b|c")
+assert(string.trim(" \t\nhello　") == "hello")
+assert(string.to_lower("DoLang") == "dolang")
+assert(string.to_upper("DoLang") == "DOLANG")
+
+let found = match string.find("a😀bc", "😀") {
+    Option.Some(index) => index
+    Option.None => -1
+}
+assert(found == 1)
+```
+
+### 20.4 实现状态
+
+- 已新增标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入。
+- 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应字符串语义。
+- 已实现 `std.string` 八个基础函数、类型检查、运行时边界、模块图隔离和专项测试。
+- 尚未实现其他标准库模块、I/O、资源生命周期与权限模型。

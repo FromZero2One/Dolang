@@ -19,6 +19,10 @@ import type {
 import { isValidModuleSegment } from "./names.ts"
 import { parse } from "./parser.ts"
 import type { Span } from "./span.ts"
+import {
+  getStandardLibraryExports,
+  isStandardLibraryModule
+} from "./stdlib.ts"
 
 export interface ModuleCheckSource {
   path?: ModulePath
@@ -218,7 +222,10 @@ function validateImports(
       continue
     }
 
-    if (!sourceByKey.has(importedKey)) {
+    if (
+      !sourceByKey.has(importedKey) &&
+      !isStandardLibraryModule(importedKey)
+    ) {
       diagnostics.push(
         diagnosticAt(
           "E3051",
@@ -358,6 +365,11 @@ export function checkModules(
       },
       imports: validation.imports.map(
         (item) => item.path
+      ).filter(
+        (path) =>
+          !isStandardLibraryModule(
+            formatModulePath(path)
+          )
       )
     })
   }
@@ -411,6 +423,19 @@ export function checkModules(
     const imports = new Map<string, ModuleImportBinding>()
     let dependencyUnavailable = false
     for (const imported of validation.imports) {
+      if (isStandardLibraryModule(imported.key)) {
+        const exports = getStandardLibraryExports(imported.key)
+        if (exports === undefined) {
+          dependencyUnavailable = true
+          break
+        }
+        imports.set(imported.alias, {
+          modulePath: imported.key,
+          exports
+        })
+        continue
+      }
+
       const dependency = checkedByKey.get(imported.key)
       if (dependency === undefined) {
         dependencyUnavailable = true

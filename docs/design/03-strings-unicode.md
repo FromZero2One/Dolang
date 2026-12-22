@@ -1,6 +1,6 @@
 # 字符串与 Unicode 语义设计
 
-> 状态：T3 基础语义已落地，其余待评审
+> 状态：T3 基础语义与 1.6.1a `std.string` 首批基础操作已落地；插值、Unicode 规范化、编码转换和字素簇操作待评审
 > 关联任务：T3、T13
 
 ## 1. 目标
@@ -135,8 +135,8 @@ let message = "hello ${name}"
 
 - `normalize_nfc`
 - `normalize_nfd`
-- `to_lower`
-- `to_upper`
+
+当前已实现 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower` 和 `to_upper`；规范化与编码转换尚未实现。
 
 ## 3. 与诊断和格式化器的关系
 

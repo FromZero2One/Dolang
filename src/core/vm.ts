@@ -14,6 +14,14 @@ import {
   BUILTIN_SET_HAS,
   BUILTIN_SET_REMOVE,
   BUILTIN_SET_VALUES,
+  BUILTIN_STD_STRING_FIND,
+  BUILTIN_STD_STRING_JOIN,
+  BUILTIN_STD_STRING_REPLACE,
+  BUILTIN_STD_STRING_SLICE,
+  BUILTIN_STD_STRING_SPLIT,
+  BUILTIN_STD_STRING_TO_LOWER,
+  BUILTIN_STD_STRING_TO_UPPER,
+  BUILTIN_STD_STRING_TRIM,
   BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
@@ -207,6 +215,123 @@ function isRuntimeEnum(value: RuntimeValue): value is RuntimeEnum {
 
 function stringCodePoints(value: string): string[] {
   return Array.from(value)
+}
+
+const UNICODE_WHITESPACE = /^\p{White_Space}$/u
+
+function findCodePointSequence(
+  haystack: readonly string[],
+  needle: readonly string[],
+  start = 0
+): number {
+  if (needle.length === 0) {
+    return start <= haystack.length ? start : -1
+  }
+
+  for (
+    let index = start;
+    index <= haystack.length - needle.length;
+    index += 1
+  ) {
+    let matches = true
+    for (
+      let offset = 0;
+      offset < needle.length;
+      offset += 1
+    ) {
+      if (haystack[index + offset] !== needle[offset]) {
+        matches = false
+        break
+      }
+    }
+    if (matches) {
+      return index
+    }
+  }
+
+  return -1
+}
+
+function replaceCodePointSequence(
+  value: string,
+  from: string,
+  to: string
+): string {
+  const source = stringCodePoints(value)
+  const needle = stringCodePoints(from)
+  if (needle.length === 0) {
+    return value
+  }
+
+  const replacement = stringCodePoints(to)
+  const output: string[] = []
+  let cursor = 0
+
+  while (cursor <= source.length - needle.length) {
+    const found = findCodePointSequence(
+      source,
+      needle,
+      cursor
+    )
+    if (found < 0) {
+      break
+    }
+    output.push(...source.slice(cursor, found))
+    output.push(...replacement)
+    cursor = found + needle.length
+  }
+
+  output.push(...source.slice(cursor))
+  return output.join("")
+}
+
+function splitCodePointSequence(
+  value: string,
+  separator: string
+): string[] {
+  const source = stringCodePoints(value)
+  const needle = stringCodePoints(separator)
+  if (needle.length === 0) {
+    return source
+  }
+
+  const parts: string[] = []
+  let cursor = 0
+  while (cursor <= source.length - needle.length) {
+    const found = findCodePointSequence(
+      source,
+      needle,
+      cursor
+    )
+    if (found < 0) {
+      break
+    }
+    parts.push(source.slice(cursor, found).join(""))
+    cursor = found + needle.length
+  }
+  parts.push(source.slice(cursor).join(""))
+  return parts
+}
+
+function trimCodePoints(value: string): string {
+  const codePoints = stringCodePoints(value)
+  let start = 0
+  let end = codePoints.length
+
+  while (
+    start < end &&
+    UNICODE_WHITESPACE.test(codePoints[start])
+  ) {
+    start += 1
+  }
+  while (
+    end > start &&
+    UNICODE_WHITESPACE.test(codePoints[end - 1])
+  ) {
+    end -= 1
+  }
+
+  return codePoints.slice(start, end).join("")
 }
 
 function formatStringLiteral(value: string): string {
@@ -1313,6 +1438,170 @@ class VM {
         )
       }
       this.#push(frame, formatValue(value))
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_SLICE) {
+      const end = this.#pop(frame)
+      const start = this.#pop(frame)
+      const value = this.#pop(frame)
+      if (
+        typeof value !== "string" ||
+        typeof start !== "bigint" ||
+        typeof end !== "bigint"
+      ) {
+        throw new Error(
+          "内部错误：std.string.slice 参数类型不匹配"
+        )
+      }
+
+      const codePoints = stringCodePoints(value)
+      if (
+        start < 0n ||
+        end < 0n ||
+        start > end ||
+        end > BigInt(codePoints.length)
+      ) {
+        this.#fail(
+          "E4006",
+          `字符串切片越界：${start.toString()}..${end.toString()}`,
+          instruction.span,
+          `有效范围为 0 到 ${codePoints.length}`
+        )
+      }
+      this.#push(
+        frame,
+        codePoints
+          .slice(Number(start), Number(end))
+          .join("")
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_FIND) {
+      const needle = this.#pop(frame)
+      const value = this.#pop(frame)
+      if (
+        typeof value !== "string" ||
+        typeof needle !== "string"
+      ) {
+        throw new Error(
+          "内部错误：std.string.find 参数类型不匹配"
+        )
+      }
+
+      const index = findCodePointSequence(
+        stringCodePoints(value),
+        stringCodePoints(needle)
+      )
+      this.#push(
+        frame,
+        index < 0
+          ? {
+              kind: "enum",
+              enumName: "Option",
+              variantName: "None",
+              payload: []
+            }
+          : {
+              kind: "enum",
+              enumName: "Option",
+              variantName: "Some",
+              payload: [BigInt(index)]
+            }
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_REPLACE) {
+      const to = this.#pop(frame)
+      const from = this.#pop(frame)
+      const value = this.#pop(frame)
+      if (
+        typeof value !== "string" ||
+        typeof from !== "string" ||
+        typeof to !== "string"
+      ) {
+        throw new Error(
+          "内部错误：std.string.replace 参数类型不匹配"
+        )
+      }
+      this.#push(
+        frame,
+        replaceCodePointSequence(value, from, to)
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_SPLIT) {
+      const separator = this.#pop(frame)
+      const value = this.#pop(frame)
+      if (
+        typeof value !== "string" ||
+        typeof separator !== "string"
+      ) {
+        throw new Error(
+          "内部错误：std.string.split 参数类型不匹配"
+        )
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements: splitCodePointSequence(
+          value,
+          separator
+        )
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_JOIN) {
+      const separator = this.#pop(frame)
+      const parts = this.#pop(frame)
+      if (
+        typeof separator !== "string" ||
+        !isRuntimeList(parts) ||
+        !parts.elements.every(
+          (element) => typeof element === "string"
+        )
+      ) {
+        throw new Error(
+          "内部错误：std.string.join 参数类型不匹配"
+        )
+      }
+      this.#push(
+        frame,
+        (parts.elements as string[]).join(separator)
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_TRIM) {
+      const value = this.#pop(frame)
+      if (typeof value !== "string") {
+        throw new Error(
+          "内部错误：std.string.trim 参数类型不匹配"
+        )
+      }
+      this.#push(frame, trimCodePoints(value))
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_STRING_TO_LOWER ||
+      builtin === BUILTIN_STD_STRING_TO_UPPER
+    ) {
+      const value = this.#pop(frame)
+      if (typeof value !== "string") {
+        throw new Error(
+          "内部错误：std.string 大小写转换参数类型不匹配"
+        )
+      }
+      this.#push(
+        frame,
+        builtin === BUILTIN_STD_STRING_TO_LOWER
+          ? value.toLowerCase()
+          : value.toUpperCase()
+      )
       return
     }
 

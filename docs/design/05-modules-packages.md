@@ -97,6 +97,7 @@ import my_app.math.vector as vector
 - 同一模块不能重复导入；导入自身报 `E3052`。
 - 模块路径使用点分隔，不支持相对导入（`./`、`../`）；多文件项目必须使用包限定路径。
 - 标准库使用保留包 `std`，例如 `std.io`、`std.fs`、`std.string`、`std.math`、`std.collections`。
+- 标准库模块由工具链直接解析，不进入用户模块依赖图，也不写入包依赖或 lockfile；当前已实现 `std.string`。
 - 导入不存在的模块或模块路径报 `E3051`；导入路径/模块文件名非法报 `E3050`。
 - 模块别名只能用于访问模块导出项，不能作为值使用；`let x = vector` 报 `E3002`。
 - 类型位置也使用模块别名：`vector.Point`、`vector.Box[Int]`；枚举构造和模式使用完整限定名：`vector.Shape.Circle(...)`、`vector.Shape.Circle(radius) => ...`。

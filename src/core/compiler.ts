@@ -49,6 +49,7 @@ import {
   PRELUDE_ENUM_NAMES,
   PRELUDE_STRUCT_NAMES
 } from "./prelude.ts"
+import { getStandardLibraryBuiltinId } from "./stdlib.ts"
 import {
   containsTypeVariable,
   formatType,
@@ -1670,6 +1671,19 @@ class Compiler {
     if (importedCall !== undefined) {
       for (const argument of expression.arguments) {
         this.#compileExpression(argument)
+      }
+
+      const stdlibBuiltin = getStandardLibraryBuiltinId(
+        importedCall.modulePath,
+        importedCall.functionName
+      )
+      if (stdlibBuiltin !== undefined) {
+        this.#emit(
+          "CALL_BUILTIN",
+          stdlibBuiltin,
+          expression.span
+        )
+        return
       }
 
       const instantiation =

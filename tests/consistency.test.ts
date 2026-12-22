@@ -7,7 +7,13 @@ import { compile } from "../src/core/compiler.ts"
 import type { Diagnostic } from "../src/core/diagnostics.ts"
 import { formatSource } from "../src/core/formatter.ts"
 import { parse } from "../src/core/parser.ts"
-import { execute, executeTests } from "../src/core/vm.ts"
+import { compileModules } from "../src/core/pipeline.ts"
+import {
+  execute,
+  executeModuleTests,
+  executeModules,
+  executeTests
+} from "../src/core/vm.ts"
 
 type CodeBlockLanguage = "do" | "do-fail"
 type EvaluationStage =
@@ -69,6 +75,60 @@ function evaluate(source: string, file: string): Evaluation {
       ok: false,
       stage: "parse",
       diagnostics: parsed.diagnostics
+    }
+  }
+
+  if ((parsed.program.imports?.length ?? 0) > 0) {
+    const compiled = compileModules(
+      [{ file, text: source }],
+      { roots: [file] }
+    )
+    if (hasErrors(compiled.diagnostics)) {
+      return {
+        ok: false,
+        stage: "check",
+        diagnostics: compiled.diagnostics
+      }
+    }
+    if (compiled.compiled === undefined) {
+      throw new Error("内部错误：模块编译成功但缺少字节码")
+    }
+
+    const execution = executeModules(compiled.compiled)
+    if (hasErrors(execution.diagnostics)) {
+      return {
+        ok: false,
+        stage: "run",
+        diagnostics: execution.diagnostics
+      }
+    }
+
+    const hasTests = compiled.compiled.modules.some(
+      (module) => module.tests.length > 0
+    )
+    if (hasTests) {
+      const testExecution = executeModuleTests(
+        compiled.compiled
+      )
+      if (
+        testExecution.topLevelFailed ||
+        testExecution.tests.some(
+          (result) => !result.passed
+        ) ||
+        hasErrors(testExecution.diagnostics)
+      ) {
+        return {
+          ok: false,
+          stage: "test",
+          diagnostics: testExecution.diagnostics
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      stage: "done",
+      diagnostics: []
     }
   }
 

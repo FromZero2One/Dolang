@@ -17,6 +17,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
+- 标准库基础：内建 `std.string` 的切片、查找、替换、分割、连接、裁剪和大小写转换
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -159,6 +160,16 @@ let total = vector.add(1, 2)
 `import` 必须位于模块顶部；未写 `as` 时别名取模块路径最后一段。首版不支持相对导入、选择性导入和重导出。跨模块类型、枚举、接口和泛型使用限定名称，例如 `vector.Point`、`vector.Box[Int]`、`vector.Shape.Circle(...)`。
 
 包清单 `dolang.json` 使用严格 JSON，至少包含 `schema_version`、`name`、`version` 和 `language`，可选 `entry` 与 `dependencies`。依赖约束支持精确版本、`^` 和 `~`；存在 `dolang.lock.json` 时会严格校验。当前只实现依赖解析与 lockfile 校验，不访问网络、不下载或安装包。
+
+`std` 是工具链内建保留包；当前可用模块为 `std.string`。标准库模块不进入用户模块图、包依赖或 lockfile：
+
+```do
+import std.string
+
+let parts = string.split("a,b,c", ",")
+assert(string.join(parts, "|") == "a|b|c")
+assert(string.trim(" \t\nhello　") == "hello")
+```
 
 ### 枚举与 `match`
 
@@ -362,6 +373,21 @@ print(indexes)
 | `set_remove` | `(set: Set[T], value: T) -> Bool` | 删除元素；不存在时返回 `false` |
 | `set_values` | `(set: Set[T]) -> [T]` | 返回按首次插入顺序排列的列表快照 |
 
+### 标准库
+
+当前只有 `std.string`，导入后通过模块别名调用：
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `slice` | `(value: String, start: Int, end: Int) -> String` | 按 Unicode 码点返回左闭右开切片；越界或 `start > end` 报 `E4006` |
+| `find` | `(value: String, needle: String) -> Option[Int]` | 返回首个匹配的码点索引；未找到返回 `Option.None` |
+| `replace` | `(value: String, from: String, to: String) -> String` | 从左到右替换全部不重叠匹配；空 `from` 原样返回 |
+| `split` | `(value: String, separator: String) -> [String]` | 按分隔符拆分；空分隔符按 Unicode 码点拆分 |
+| `join` | `(parts: [String], separator: String) -> String` | 用分隔符连接字符串列表 |
+| `trim` | `(value: String) -> String` | 去除首尾 Unicode `White_Space` 字符 |
+| `to_lower` | `(value: String) -> String` | 按 Unicode 默认规则转小写，不做区域特化 |
+| `to_upper` | `(value: String) -> String` | 按 Unicode 默认规则转大写，不做区域特化 |
+
 ### 测试
 
 ```do
@@ -394,6 +420,7 @@ dolang test examples/tests.do
 | [tests.do](examples/tests.do) | `dolang test examples/tests.do` | `PASS first`、`PASS second`、`2 passed, 0 failed` |
 | [collections.do](examples/collections.do) | `dolang test examples/collections.do` | `PASS collections`、`1 passed, 0 failed` |
 | [error_propagation.do](examples/error_propagation.do) | `dolang test examples/error_propagation.do` | `PASS error propagation`、`1 passed, 0 failed` |
+| [stdlib.do](examples/stdlib.do) | `dolang test examples/stdlib.do` | `PASS standard library string`、`1 passed, 0 failed` |
 
 `run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
 
@@ -433,7 +460,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪和大小写转换；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -445,10 +472,11 @@ npm test
 - 标准错误接口与更多可传播类型
 - 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
-- 字符串插值、切片语法和标准库字符串函数
+- 字符串插值、切片语法、Unicode 规范化与编码转换
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 文件/网络/环境变量访问
+- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`）
 - JIT 与原生编译后端
 
 `switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。
