@@ -23,12 +23,14 @@ import type {
   InterfaceDecl,
   InterfaceMethod,
   ListLiteral,
+  MapLiteral,
   MatchBranch,
   MatchExpr,
   Param,
   Program,
   PropagateExpr,
   ReturnStmt,
+  SetLiteral,
   Statement,
   StructDecl,
   StructField,
@@ -49,8 +51,10 @@ import {
   formatType,
   isHashableKeyType,
   isListType,
+  isMapType,
   isNumericType,
   isPrimitiveType,
+  isSetType,
   isTypeApp,
   isTypeVariable,
   enumType,
@@ -88,6 +92,15 @@ const RESERVED_NAMES = new Set([
   "pop",
   "range",
   "to_string",
+  "map_get",
+  "map_has",
+  "map_remove",
+  "map_keys",
+  "map_values",
+  "set_add",
+  "set_has",
+  "set_remove",
+  "set_values",
   "Int",
   "Float",
   "String",
@@ -107,7 +120,16 @@ const BUILTIN_FUNCTIONS = new Set([
   "push",
   "pop",
   "range",
-  "to_string"
+  "to_string",
+  "map_get",
+  "map_has",
+  "map_remove",
+  "map_keys",
+  "map_values",
+  "set_add",
+  "set_has",
+  "set_remove",
+  "set_values"
 ])
 
 const SNAKE_CASE = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/
@@ -2527,14 +2549,14 @@ class Checker {
     }
 
     this.#setType(stmt.name, symbol.type)
-    const indexType = this.#checkExpression(
-      stmt.index,
-      scope,
-      "Int"
-    )
-    this.#checkIndexType(stmt.index, indexType)
 
     if (symbol.type === ERROR_TYPE) {
+      const indexType = this.#checkExpression(
+        stmt.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(stmt.index, indexType, "Int")
       this.#checkExpression(
         stmt.value,
         scope,
@@ -2545,6 +2567,12 @@ class Checker {
     }
 
     if (symbol.type === "Void") {
+      const indexType = this.#checkExpression(
+        stmt.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(stmt.index, indexType, "Int")
       this.#report(
         "E3010",
         "Void 值不能使用索引",
@@ -2559,7 +2587,17 @@ class Checker {
       return
     }
 
+    let indexExpected: Type = "Int"
+    let valueExpected: Type | undefined
+    let valueDescription = "列表元素"
+
     if (symbol.type === "String") {
+      const indexType = this.#checkExpression(
+        stmt.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(stmt.index, indexType, "Int")
       this.#report(
         "E3008",
         "字符串不可变，不能进行索引赋值",
@@ -2577,12 +2615,24 @@ class Checker {
       return
     }
 
-    if (!isListType(symbol.type)) {
+    if (isListType(symbol.type)) {
+      valueExpected = symbol.type.args[0]
+    } else if (isMapType(symbol.type)) {
+      indexExpected = symbol.type.args[0]
+      valueExpected = symbol.type.args[1]
+      valueDescription = "Map 值"
+    } else {
+      const indexType = this.#checkExpression(
+        stmt.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(stmt.index, indexType, "Int")
       this.#report(
         "E3008",
         `运算符 [] 不支持 ${formatType(symbol.type)} 类型`,
         stmt.name.span,
-        "索引赋值左侧必须是列表变量",
+        "索引赋值左侧必须是列表或 Map 变量",
         undefined,
         formatType(symbol.type)
       )
@@ -2595,34 +2645,57 @@ class Checker {
       return
     }
 
-    const elementType = symbol.type.args[0]
+    const indexType = this.#checkExpression(
+      stmt.index,
+      scope,
+      indexExpected
+    )
+    this.#checkIndexType(
+      stmt.index,
+      indexType,
+      indexExpected
+    )
+
+    if (valueExpected === undefined) {
+      this.#checkExpression(
+        stmt.value,
+        scope,
+        undefined,
+        true
+      )
+      return
+    }
+
     const valueType = this.#checkExpression(
       stmt.value,
       scope,
-      elementType,
+      valueExpected,
       true
     )
 
-    if (valueType === ERROR_TYPE || elementType === ERROR_TYPE) {
+    if (
+      valueType === ERROR_TYPE ||
+      valueExpected === ERROR_TYPE
+    ) {
       return
     }
 
     if (valueType === "Void") {
       this.#report(
         "E3010",
-        "Void 值不能赋给列表元素",
+        `Void 值不能赋给${valueDescription}`,
         stmt.value.span
       )
       return
     }
 
-    if (!typesEqual(valueType, elementType)) {
+    if (!typesEqual(valueType, valueExpected)) {
       this.#report(
         "E3001",
-        `类型不匹配：期望 ${formatType(elementType)}，实际得到 ${formatType(valueType)}`,
+        `类型不匹配：期望 ${formatType(valueExpected)}，实际得到 ${formatType(valueType)}`,
         stmt.value.span,
         "检查索引赋值类型",
-        formatType(elementType),
+        formatType(valueExpected),
         formatType(valueType)
       )
     }
@@ -2807,6 +2880,10 @@ class Checker {
         return this.#checkCall(expr, scope, expected)
       case "ListLiteral":
         return this.#checkListLiteral(expr, scope, expected)
+      case "MapLiteral":
+        return this.#checkMapLiteral(expr, scope, expected)
+      case "SetLiteral":
+        return this.#checkSetLiteral(expr, scope, expected)
       case "IndexExpr":
         return this.#checkIndexExpr(expr, scope)
       case "FieldExpr":
@@ -3039,20 +3116,252 @@ class Checker {
     return result
   }
 
+  #checkSetLiteral(
+    expr: SetLiteral,
+    scope: Scope,
+    expected?: Type
+  ): Type {
+    const expectedSet =
+      expected !== undefined &&
+      expected !== ERROR_TYPE &&
+      isSetType(expected)
+        ? expected
+        : undefined
+
+    if (
+      expectedSet !== undefined &&
+      expectedSet.args[0] === ERROR_TYPE
+    ) {
+      for (const element of expr.elements) {
+        this.#checkExpression(element, scope)
+      }
+      return ERROR_TYPE
+    }
+
+    if (expr.elements.length === 0) {
+      if (expectedSet === undefined) {
+        this.#report(
+          "E3016",
+          "无法推断空 Set 的元素类型",
+          expr.span,
+          "为变量添加 Set[T] 类型标注或提供期望类型上下文"
+        )
+        return ERROR_TYPE
+      }
+
+      const result = setType(expectedSet.args[0])
+      if (containsErrorType(result)) {
+        return ERROR_TYPE
+      }
+      this.#setType(expr, result)
+      return result
+    }
+
+    let inferredElement = expectedSet?.args[0]
+
+    for (const element of expr.elements) {
+      const elementType = this.#checkExpression(
+        element,
+        scope,
+        inferredElement
+      )
+
+      if (elementType === "Void") {
+        this.#report(
+          "E3010",
+          "Void 值不能作为 Set 元素",
+          element.span
+        )
+      } else if (
+        elementType !== ERROR_TYPE &&
+        !isHashableKeyType(elementType)
+      ) {
+        this.#report(
+          "E3045",
+          `Set 的元素类型不支持哈希：${formatType(elementType)}`,
+          element.span,
+          "首版仅支持 Int、String 或 Bool 作为 Set 元素"
+        )
+      } else if (elementType !== ERROR_TYPE) {
+        if (inferredElement === undefined) {
+          inferredElement = elementType
+        } else if (
+          !typesEqual(elementType, inferredElement)
+        ) {
+          this.#report(
+            "E3001",
+            `类型不匹配：期望 ${formatType(inferredElement)}，实际得到 ${formatType(elementType)}`,
+            element.span,
+            "Set 的元素必须具有相同类型",
+            formatType(inferredElement),
+            formatType(elementType)
+          )
+        }
+      }
+    }
+
+    if (inferredElement === undefined) {
+      return ERROR_TYPE
+    }
+
+    const result = setType(inferredElement)
+    if (containsErrorType(result)) {
+      return ERROR_TYPE
+    }
+    this.#setType(expr, result)
+    return result
+  }
+
+  #checkMapLiteral(
+    expr: MapLiteral,
+    scope: Scope,
+    expected?: Type
+  ): Type {
+    const expectedMap =
+      expected !== undefined &&
+      expected !== ERROR_TYPE &&
+      isMapType(expected)
+        ? expected
+        : undefined
+
+    if (
+      expectedMap !== undefined &&
+      expectedMap.args.some(
+        (arg) => arg === ERROR_TYPE
+      )
+    ) {
+      for (const entry of expr.entries) {
+        this.#checkExpression(entry.key, scope)
+        this.#checkExpression(entry.value, scope)
+      }
+      return ERROR_TYPE
+    }
+
+    if (expr.entries.length === 0) {
+      if (expectedMap === undefined) {
+        this.#report(
+          "E3016",
+          "无法推断空 Map 的键和值类型",
+          expr.span,
+          "为变量添加 Map[K, V] 类型标注或提供期望类型上下文"
+        )
+        return ERROR_TYPE
+      }
+
+      const result = mapType(
+        expectedMap.args[0],
+        expectedMap.args[1]
+      )
+      if (containsErrorType(result)) {
+        return ERROR_TYPE
+      }
+      this.#setType(expr, result)
+      return result
+    }
+
+    let inferredKey = expectedMap?.args[0]
+    let inferredValue = expectedMap?.args[1]
+
+    for (const entry of expr.entries) {
+      const keyType = this.#checkExpression(
+        entry.key,
+        scope,
+        inferredKey
+      )
+      const valueType = this.#checkExpression(
+        entry.value,
+        scope,
+        inferredValue
+      )
+
+      if (keyType === "Void") {
+        this.#report(
+          "E3010",
+          "Void 值不能作为 Map 键",
+          entry.key.span
+        )
+      } else if (
+        keyType !== ERROR_TYPE &&
+        !isHashableKeyType(keyType)
+      ) {
+        this.#report(
+          "E3045",
+          `Map 的键类型不支持哈希：${formatType(keyType)}`,
+          entry.key.span,
+          "首版仅支持 Int、String 或 Bool 作为 Map 键"
+        )
+      } else if (keyType !== ERROR_TYPE) {
+        if (inferredKey === undefined) {
+          inferredKey = keyType
+        } else if (!typesEqual(keyType, inferredKey)) {
+          this.#report(
+            "E3001",
+            `类型不匹配：期望 ${formatType(inferredKey)}，实际得到 ${formatType(keyType)}`,
+            entry.key.span,
+            "Map 的键必须具有相同类型",
+            formatType(inferredKey),
+            formatType(keyType)
+          )
+        }
+      }
+
+      if (valueType === "Void") {
+        this.#report(
+          "E3010",
+          "Void 值不能作为 Map 值",
+          entry.value.span
+        )
+      } else if (valueType !== ERROR_TYPE) {
+        if (inferredValue === undefined) {
+          inferredValue = valueType
+        } else if (!typesEqual(valueType, inferredValue)) {
+          this.#report(
+            "E3001",
+            `类型不匹配：期望 ${formatType(inferredValue)}，实际得到 ${formatType(valueType)}`,
+            entry.value.span,
+            "Map 的值必须具有相同类型",
+            formatType(inferredValue),
+            formatType(valueType)
+          )
+        }
+      }
+    }
+
+    if (
+      inferredKey === undefined ||
+      inferredValue === undefined
+    ) {
+      return ERROR_TYPE
+    }
+
+    const result = mapType(inferredKey, inferredValue)
+    if (containsErrorType(result)) {
+      return ERROR_TYPE
+    }
+    this.#setType(expr, result)
+    return result
+  }
+
   #checkIndexExpr(expr: IndexExpr, scope: Scope): Type {
     const targetType = this.#checkExpression(expr.target, scope)
-    const indexType = this.#checkExpression(
-      expr.index,
-      scope,
-      "Int"
-    )
-    this.#checkIndexType(expr.index, indexType)
 
     if (targetType === ERROR_TYPE) {
+      const indexType = this.#checkExpression(
+        expr.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(expr.index, indexType, "Int")
       return ERROR_TYPE
     }
 
     if (targetType === "Void") {
+      const indexType = this.#checkExpression(
+        expr.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(expr.index, indexType, "Int")
       this.#report(
         "E3010",
         "Void 值不能使用索引",
@@ -3061,26 +3370,46 @@ class Checker {
       return ERROR_TYPE
     }
 
-    if (targetType === "String") {
-      this.#setType(expr, "String")
-      return "String"
-    }
+    let indexExpected: Type = "Int"
+    let resultType: Type
 
-    if (!isListType(targetType)) {
+    if (targetType === "String") {
+      resultType = "String"
+    } else if (isListType(targetType)) {
+      resultType = targetType.args[0]
+    } else if (isMapType(targetType)) {
+      indexExpected = targetType.args[0]
+      resultType = targetType.args[1]
+    } else {
+      const indexType = this.#checkExpression(
+        expr.index,
+        scope,
+        "Int"
+      )
+      this.#checkIndexType(expr.index, indexType, "Int")
       this.#report(
         "E3008",
         `运算符 [] 不支持 ${formatType(targetType)} 类型`,
         expr.target.span,
-        "索引目标必须是列表或 String",
+        "索引目标必须是列表、Map 或 String",
         undefined,
         formatType(targetType)
       )
       return ERROR_TYPE
     }
 
-    const elementType = targetType.args[0]
-    this.#setType(expr, elementType)
-    return elementType
+    const indexType = this.#checkExpression(
+      expr.index,
+      scope,
+      indexExpected
+    )
+    this.#checkIndexType(
+      expr.index,
+      indexType,
+      indexExpected
+    )
+    this.#setType(expr, resultType)
+    return resultType
   }
 
   #checkFieldExpr(
@@ -4028,7 +4357,11 @@ class Checker {
     return undefined
   }
 
-  #checkIndexType(indexExpr: Expression, indexType: Type): void {
+  #checkIndexType(
+    indexExpr: Expression,
+    indexType: Type,
+    expectedType: Type
+  ): void {
     if (indexType === ERROR_TYPE) {
       return
     }
@@ -4042,13 +4375,13 @@ class Checker {
       return
     }
 
-    if (!typesEqual(indexType, "Int")) {
+    if (!typesEqual(indexType, expectedType)) {
       this.#report(
         "E3001",
-        `类型不匹配：期望 Int，实际得到 ${formatType(indexType)}`,
+        `类型不匹配：期望 ${formatType(expectedType)}，实际得到 ${formatType(indexType)}`,
         indexExpr.span,
-        "索引必须为 Int",
-        "Int",
+        `索引必须为 ${formatType(expectedType)}`,
+        formatType(expectedType),
         formatType(indexType)
       )
     }
@@ -4198,6 +4531,8 @@ class Checker {
       disallowedEquality &&
       (isTypeVariable(leftType) ||
         isListType(leftType) ||
+        isMapType(leftType) ||
+        isSetType(leftType) ||
         this.#isStructType(leftType) ||
         this.#isEnumType(leftType))
     ) {
@@ -4205,6 +4540,10 @@ class Checker {
         ? "泛型类型参数缺少相等比较约束"
         : isListType(leftType)
         ? "列表不支持直接比较，请逐元素比较"
+        : isMapType(leftType)
+        ? "Map 不支持直接比较，请使用 map_get 或 map_has"
+        : isSetType(leftType)
+        ? "Set 不支持直接比较，请使用 set_has 或 set_values"
         : this.#isStructType(leftType)
           ? "结构体不支持直接比较，请逐字段比较"
           : "枚举不支持直接比较，请使用 match"
@@ -4607,7 +4946,7 @@ class Checker {
           "E3005",
           `调用 len 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
           call.span,
-          "len 只接受一个列表或 String 参数",
+          "len 只接受一个列表、Map、Set 或 String 参数",
           "1",
           String(argTypes.length)
         )
@@ -4617,14 +4956,16 @@ class Checker {
           argType !== ERROR_TYPE &&
           argType !== "Void" &&
           argType !== "String" &&
-          !isListType(argType)
+          !isListType(argType) &&
+          !isMapType(argType) &&
+          !isSetType(argType)
         ) {
           this.#report(
             "E3005",
-            `调用 len 的第 1 个参数类型不匹配：期望列表或 String，实际 ${formatType(argType)}`,
+            `调用 len 的第 1 个参数类型不匹配：期望列表、Map、Set 或 String，实际 ${formatType(argType)}`,
             call.arguments[0].span,
-            "len 只接受列表或 String",
-            "[T] 或 String",
+            "len 只接受列表、Map、Set 或 String",
+            "[T]、Map[K, V]、Set[T] 或 String",
             formatType(argType)
           )
         }
@@ -4668,6 +5009,287 @@ class Checker {
       }
       this.#setType(call, "String")
       return "String"
+    }
+
+    if (
+      name === "map_get" ||
+      name === "map_has" ||
+      name === "map_remove"
+    ) {
+      if (call.arguments.length !== 2) {
+        const argTypes = this.#checkArgumentExpressions(
+          call,
+          scope
+        )
+        this.#report(
+          "E3005",
+          `调用 ${name} 的参数数量不匹配：期望 2，实际 ${argTypes.length}`,
+          call.span,
+          `${name} 接受一个 Map 和一个键`,
+          "2",
+          String(argTypes.length)
+        )
+        return ERROR_TYPE
+      }
+
+      const mapValueType = this.#checkExpression(
+        call.arguments[0],
+        scope
+      )
+      if (
+        mapValueType === ERROR_TYPE ||
+        mapValueType === "Void"
+      ) {
+        const keyValueType = this.#checkExpression(
+          call.arguments[1],
+          scope
+        )
+        this.#reportVoidArguments(call, [
+          mapValueType,
+          keyValueType
+        ])
+        return ERROR_TYPE
+      }
+
+      if (!isMapType(mapValueType)) {
+        const keyValueType = this.#checkExpression(
+          call.arguments[1],
+          scope
+        )
+        this.#reportVoidArguments(call, [
+          mapValueType,
+          keyValueType
+        ])
+        this.#report(
+          "E3005",
+          `调用 ${name} 的第 1 个参数类型不匹配：期望 Map，实际 ${formatType(mapValueType)}`,
+          call.arguments[0].span,
+          `${name} 的第一个参数必须是 Map`,
+          "Map[K, V]",
+          formatType(mapValueType)
+        )
+        return ERROR_TYPE
+      }
+
+      const keyExpected = mapValueType.args[0]
+      const keyValueType = this.#checkExpression(
+        call.arguments[1],
+        scope,
+        keyExpected
+      )
+      this.#reportVoidArguments(call, [
+        mapValueType,
+        keyValueType
+      ])
+
+      if (
+        keyValueType !== ERROR_TYPE &&
+        keyValueType !== "Void" &&
+        !typesEqual(keyValueType, keyExpected)
+      ) {
+        this.#report(
+          "E3005",
+          `调用 ${name} 的第 2 个参数类型不匹配：期望 ${formatType(keyExpected)}，实际 ${formatType(keyValueType)}`,
+          call.arguments[1].span,
+          "Map 查找键必须与 Map 的键类型一致",
+          formatType(keyExpected),
+          formatType(keyValueType)
+        )
+      }
+
+      if (name === "map_has") {
+        this.#setType(call, "Bool")
+        return "Bool"
+      }
+
+      const resultType: Type = {
+        kind: "typeApp",
+        name: "Option",
+        args: [mapValueType.args[1]]
+      }
+      if (containsErrorType(resultType)) {
+        return ERROR_TYPE
+      }
+      this.#setType(call, resultType)
+      return resultType
+    }
+
+    if (name === "map_keys" || name === "map_values") {
+      const argTypes = this.#checkArgumentExpressions(
+        call,
+        scope
+      )
+      if (argTypes.length !== 1) {
+        this.#report(
+          "E3005",
+          `调用 ${name} 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
+          call.span,
+          `${name} 只接受一个 Map 参数`,
+          "1",
+          String(argTypes.length)
+        )
+        return ERROR_TYPE
+      }
+
+      const argType = argTypes[0]
+      if (argType === ERROR_TYPE || argType === "Void") {
+        return ERROR_TYPE
+      }
+
+      if (!isMapType(argType)) {
+        this.#report(
+          "E3005",
+          `调用 ${name} 的第 1 个参数类型不匹配：期望 Map，实际 ${formatType(argType)}`,
+          call.arguments[0].span,
+          `${name} 只接受 Map`,
+          "Map[K, V]",
+          formatType(argType)
+        )
+        return ERROR_TYPE
+      }
+
+      const resultType = listType(
+        name === "map_keys"
+          ? argType.args[0]
+          : argType.args[1]
+      )
+      if (containsErrorType(resultType)) {
+        return ERROR_TYPE
+      }
+      this.#setType(call, resultType)
+      return resultType
+    }
+
+    if (
+      name === "set_add" ||
+      name === "set_has" ||
+      name === "set_remove"
+    ) {
+      if (call.arguments.length !== 2) {
+        const argTypes = this.#checkArgumentExpressions(
+          call,
+          scope
+        )
+        this.#report(
+          "E3005",
+          `调用 ${name} 的参数数量不匹配：期望 2，实际 ${argTypes.length}`,
+          call.span,
+          `${name} 接受一个 Set 和一个元素`,
+          "2",
+          String(argTypes.length)
+        )
+        return ERROR_TYPE
+      }
+
+      const setValueType = this.#checkExpression(
+        call.arguments[0],
+        scope
+      )
+      if (
+        setValueType === ERROR_TYPE ||
+        setValueType === "Void"
+      ) {
+        const elementValueType = this.#checkExpression(
+          call.arguments[1],
+          scope
+        )
+        this.#reportVoidArguments(call, [
+          setValueType,
+          elementValueType
+        ])
+        return ERROR_TYPE
+      }
+
+      if (!isSetType(setValueType)) {
+        const elementValueType = this.#checkExpression(
+          call.arguments[1],
+          scope
+        )
+        this.#reportVoidArguments(call, [
+          setValueType,
+          elementValueType
+        ])
+        this.#report(
+          "E3005",
+          `调用 ${name} 的第 1 个参数类型不匹配：期望 Set，实际 ${formatType(setValueType)}`,
+          call.arguments[0].span,
+          `${name} 的第一个参数必须是 Set`,
+          "Set[T]",
+          formatType(setValueType)
+        )
+        return ERROR_TYPE
+      }
+
+      const elementExpected = setValueType.args[0]
+      const elementValueType = this.#checkExpression(
+        call.arguments[1],
+        scope,
+        elementExpected
+      )
+      this.#reportVoidArguments(call, [
+        setValueType,
+        elementValueType
+      ])
+
+      if (
+        elementValueType !== ERROR_TYPE &&
+        elementValueType !== "Void" &&
+        !typesEqual(elementValueType, elementExpected)
+      ) {
+        this.#report(
+          "E3005",
+          `调用 ${name} 的第 2 个参数类型不匹配：期望 ${formatType(elementExpected)}，实际 ${formatType(elementValueType)}`,
+          call.arguments[1].span,
+          "Set 元素必须与 Set 的元素类型一致",
+          formatType(elementExpected),
+          formatType(elementValueType)
+        )
+      }
+
+      this.#setType(call, "Bool")
+      return "Bool"
+    }
+
+    if (name === "set_values") {
+      const argTypes = this.#checkArgumentExpressions(
+        call,
+        scope
+      )
+      if (argTypes.length !== 1) {
+        this.#report(
+          "E3005",
+          `调用 set_values 的参数数量不匹配：期望 1，实际 ${argTypes.length}`,
+          call.span,
+          "set_values 只接受一个 Set 参数",
+          "1",
+          String(argTypes.length)
+        )
+        return ERROR_TYPE
+      }
+
+      const argType = argTypes[0]
+      if (argType === ERROR_TYPE || argType === "Void") {
+        return ERROR_TYPE
+      }
+
+      if (!isSetType(argType)) {
+        this.#report(
+          "E3005",
+          `调用 set_values 的第 1 个参数类型不匹配：期望 Set，实际 ${formatType(argType)}`,
+          call.arguments[0].span,
+          "set_values 只接受 Set",
+          "Set[T]",
+          formatType(argType)
+        )
+        return ERROR_TYPE
+      }
+
+      const resultType = listType(argType.args[0])
+      if (containsErrorType(resultType)) {
+        return ERROR_TYPE
+      }
+      this.#setType(call, resultType)
+      return resultType
     }
 
     if (name === "push") {

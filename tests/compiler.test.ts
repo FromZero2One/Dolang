@@ -5,9 +5,18 @@ import { checkProgram } from "../src/core/checker.ts"
 import { compile } from "../src/core/compiler.ts"
 import {
   BUILTIN_LEN,
+  BUILTIN_MAP_GET,
+  BUILTIN_MAP_HAS,
+  BUILTIN_MAP_KEYS,
+  BUILTIN_MAP_REMOVE,
+  BUILTIN_MAP_VALUES,
   BUILTIN_POP,
   BUILTIN_PUSH,
   BUILTIN_RANGE,
+  BUILTIN_SET_ADD,
+  BUILTIN_SET_HAS,
+  BUILTIN_SET_REMOVE,
+  BUILTIN_SET_VALUES,
   BUILTIN_TO_STRING
 } from "../src/core/bytecode.ts"
 import type { CompiledProgram } from "../src/core/bytecode.ts"
@@ -367,6 +376,76 @@ test("列表字面量、索引与内建函数生成对应指令", () => {
       BUILTIN_RANGE,
       BUILTIN_TO_STRING
     ]
+  )
+})
+
+test("Map 字面量、索引与内建函数生成对应指令", () => {
+  const program = compileSource(
+    "let scores = Map { \"a\": 1 }\n" +
+      "let empty: Map[String, Int] = Map {}\n" +
+      "scores[\"b\"] = 2\n" +
+      "let first = scores[\"a\"]\n" +
+      "map_get(scores, \"a\")\n" +
+      "map_has(scores, \"a\")\n" +
+      "map_remove(scores, \"a\")\n" +
+      "map_keys(scores)\n" +
+      "map_values(scores)\n" +
+      "len(scores)"
+  )
+  const ops = mainOps(program)
+  const builtinOperands = program.main.code
+    .filter(
+      (instruction) => instruction.op === "CALL_BUILTIN"
+    )
+    .map((instruction) => instruction.operand)
+
+  assert.ok(ops.includes("MAKE_MAP"))
+  assert.ok(ops.includes("LOAD_INDEX"))
+  assert.ok(ops.includes("STORE_INDEX"))
+  assert.ok(builtinOperands.includes(BUILTIN_MAP_GET))
+  assert.ok(builtinOperands.includes(BUILTIN_MAP_HAS))
+  assert.ok(builtinOperands.includes(BUILTIN_MAP_REMOVE))
+  assert.ok(builtinOperands.includes(BUILTIN_MAP_KEYS))
+  assert.ok(builtinOperands.includes(BUILTIN_MAP_VALUES))
+  assert.ok(builtinOperands.includes(BUILTIN_LEN))
+  assert.ok(
+    program.main.code.some(
+      (instruction) =>
+        instruction.op === "MAKE_MAP" &&
+        instruction.operand === 0
+    )
+  )
+})
+
+test("Set 字面量与内建函数生成对应指令", () => {
+  const program = compileSource(
+    "let values = Set { 1, 2 }\n" +
+      "let empty: Set[Int] = Set {}\n" +
+      "set_add(values, 3)\n" +
+      "set_has(values, 1)\n" +
+      "set_remove(values, 2)\n" +
+      "set_values(values)\n" +
+      "len(values)"
+  )
+  const ops = mainOps(program)
+  const builtinOperands = program.main.code
+    .filter(
+      (instruction) => instruction.op === "CALL_BUILTIN"
+    )
+    .map((instruction) => instruction.operand)
+
+  assert.ok(ops.includes("MAKE_SET"))
+  assert.ok(builtinOperands.includes(BUILTIN_SET_ADD))
+  assert.ok(builtinOperands.includes(BUILTIN_SET_HAS))
+  assert.ok(builtinOperands.includes(BUILTIN_SET_REMOVE))
+  assert.ok(builtinOperands.includes(BUILTIN_SET_VALUES))
+  assert.ok(builtinOperands.includes(BUILTIN_LEN))
+  assert.ok(
+    program.main.code.some(
+      (instruction) =>
+        instruction.op === "MAKE_SET" &&
+        instruction.operand === 0
+    )
   )
 })
 

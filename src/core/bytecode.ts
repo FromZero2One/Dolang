@@ -10,6 +10,8 @@ export type OpCode =
   | "LOAD_GLOBAL"
   | "STORE_GLOBAL"
   | "MAKE_LIST"
+  | "MAKE_MAP"
+  | "MAKE_SET"
   | "ITER_SNAPSHOT"
   | "LOAD_INDEX"
   | "STORE_INDEX"
@@ -76,3 +78,12 @@ export const BUILTIN_PUSH = 3
 export const BUILTIN_POP = 4
 export const BUILTIN_RANGE = 5
 export const BUILTIN_TO_STRING = 6
+export const BUILTIN_MAP_GET = 7
+export const BUILTIN_MAP_HAS = 8
+export const BUILTIN_MAP_REMOVE = 9
+export const BUILTIN_MAP_KEYS = 10
+export const BUILTIN_MAP_VALUES = 11
+export const BUILTIN_SET_ADD = 12
+export const BUILTIN_SET_HAS = 13
+export const BUILTIN_SET_REMOVE = 14
+export const BUILTIN_SET_VALUES = 15

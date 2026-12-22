@@ -12,10 +12,19 @@ import type {
 import {
   BUILTIN_ASSERT,
   BUILTIN_LEN,
+  BUILTIN_MAP_GET,
+  BUILTIN_MAP_HAS,
+  BUILTIN_MAP_KEYS,
+  BUILTIN_MAP_REMOVE,
+  BUILTIN_MAP_VALUES,
   BUILTIN_POP,
   BUILTIN_PRINT,
   BUILTIN_PUSH,
   BUILTIN_RANGE,
+  BUILTIN_SET_ADD,
+  BUILTIN_SET_HAS,
+  BUILTIN_SET_REMOVE,
+  BUILTIN_SET_VALUES,
   BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
@@ -54,7 +63,16 @@ const BUILTIN_IDS: Record<string, number> = {
   push: BUILTIN_PUSH,
   pop: BUILTIN_POP,
   range: BUILTIN_RANGE,
-  to_string: BUILTIN_TO_STRING
+  to_string: BUILTIN_TO_STRING,
+  map_get: BUILTIN_MAP_GET,
+  map_has: BUILTIN_MAP_HAS,
+  map_remove: BUILTIN_MAP_REMOVE,
+  map_keys: BUILTIN_MAP_KEYS,
+  map_values: BUILTIN_MAP_VALUES,
+  set_add: BUILTIN_SET_ADD,
+  set_has: BUILTIN_SET_HAS,
+  set_remove: BUILTIN_SET_REMOVE,
+  set_values: BUILTIN_SET_VALUES
 }
 
 const BINARY_OPCODES: Record<string, OpCode> = {
@@ -249,6 +267,8 @@ function tryFoldExpression(
     case "Ident":
     case "CallExpr":
     case "ListLiteral":
+    case "MapLiteral":
+    case "SetLiteral":
     case "IndexExpr":
     case "MatchExpr":
     case "PropagateExpr":
@@ -1016,6 +1036,27 @@ class Compiler {
         }
         this.#emit(
           "MAKE_LIST",
+          expression.elements.length,
+          expression.span
+        )
+        return
+      case "MapLiteral":
+        for (const entry of expression.entries) {
+          this.#compileExpression(entry.key)
+          this.#compileExpression(entry.value)
+        }
+        this.#emit(
+          "MAKE_MAP",
+          expression.entries.length,
+          expression.span
+        )
+        return
+      case "SetLiteral":
+        for (const element of expression.elements) {
+          this.#compileExpression(element)
+        }
+        this.#emit(
+          "MAKE_SET",
           expression.elements.length,
           expression.span
         )

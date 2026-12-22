@@ -1752,6 +1752,266 @@ test("集合键类型限制", () => {
   )
 })
 
+test("Map 字面量、索引与内置函数类型检查", () => {
+  const checked = checkSource(
+    "let scores = Map { \"a\": 1, \"b\": 2 }\n" +
+      "let empty: Map[String, Int] = Map {}\n" +
+      "let nested: Map[String, Map[String, Int]] = Map { \"inner\": Map {} }\n" +
+      "scores[\"c\"] = 3\n" +
+      "let first = scores[\"a\"]\n" +
+      "let maybe = map_get(scores, \"a\")\n" +
+      "let has = map_has(scores, \"a\")\n" +
+      "let removed = map_remove(scores, \"a\")\n" +
+      "let keys = map_keys(scores)\n" +
+      "let values = map_values(scores)\n" +
+      "let size = len(scores)\n" +
+      "fn empty_map() -> Map[String, Int] {\n" +
+      "    return Map {}\n" +
+      "}\n" +
+      "fn consume(value: Map[String, Int]) -> Void {}\n" +
+      "consume(Map {})"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+  const declarations = checked.program.statements as VarDecl[]
+  assert.equal(declarations[0].type, "Map[String, Int]")
+  assert.equal(declarations[1].type, "Map[String, Int]")
+  assert.equal(
+    declarations[2].type,
+    "Map[String, Map[String, Int]]"
+  )
+  assert.equal(declarations[4].type, "Int")
+  assert.equal(declarations[5].type, "Option[Int]")
+  assert.equal(declarations[6].type, "Bool")
+  assert.equal(declarations[7].type, "Option[Int]")
+  assert.equal(declarations[8].type, "[String]")
+  assert.equal(declarations[9].type, "[Int]")
+  assert.equal(declarations[10].type, "Int")
+})
+
+test("Map 字面量推断与约束诊断", () => {
+  assert.deepEqual(codes("let value = Map {}"), [
+    "E3016"
+  ])
+  assert.deepEqual(
+    codes("let value = Map { \"a\": 1, 2: 3 }"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes("let value = Map { \"a\": 1, \"b\": \"x\" }"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes("let value = Map { 1.0: \"a\" }"),
+    ["E3045"]
+  )
+  assert.deepEqual(
+    codes("let value = Map { \"a\": print(1) }"),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value: Map[String, Int] = Map { \"a\": \"x\" }"
+    ),
+    ["E3001"]
+  )
+})
+
+test("Map 索引、比较、遍历与内置函数诊断", () => {
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "let first = value[1]"
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "value[1] = 2"
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "value[\"a\"] = \"x\""
+    ),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes(
+      "let left = Map { \"a\": 1 }\n" +
+        "let right = Map { \"a\": 1 }\n" +
+        "let same = left == right"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "for item in value {}"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "let first = map_get(value, 1)"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "let has = map_has(value)"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes("let removed = map_remove(1, \"a\")"),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes("let keys = map_keys(1)"),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Map { \"a\": 1 }\n" +
+        "let values = map_values(value, value)"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(codes("let map_get = 1"), ["E3013"])
+  assert.deepEqual(
+    codes("fn map_has() -> Void {}"),
+    ["E3013"]
+  )
+})
+
+test("Set 字面量、内置函数与期望类型检查", () => {
+  const checked = checkSource(
+    "let numbers = Set { 1, 2, 2 }\n" +
+      "let empty: Set[String] = Set {}\n" +
+      "let nested: Map[String, Set[Int]] = Map { \"a\": Set {} }\n" +
+      "let added = set_add(numbers, 3)\n" +
+      "let has = set_has(numbers, 1)\n" +
+      "let removed = set_remove(numbers, 1)\n" +
+      "let values = set_values(numbers)\n" +
+      "let size = len(numbers)\n" +
+      "fn empty_set() -> Set[Bool] {\n" +
+      "    return Set {}\n" +
+      "}\n" +
+      "fn consume(value: Set[Int]) -> Void {}\n" +
+      "consume(Set {})\n" +
+      "var assigned: Set[Int] = Set { 1 }\n" +
+      "assigned = Set {}"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+  const declarations = checked.program.statements as VarDecl[]
+  assert.equal(declarations[0].type, "Set[Int]")
+  assert.equal(declarations[1].type, "Set[String]")
+  assert.equal(
+    declarations[2].type,
+    "Map[String, Set[Int]]"
+  )
+  assert.equal(declarations[3].type, "Bool")
+  assert.equal(declarations[4].type, "Bool")
+  assert.equal(declarations[5].type, "Bool")
+  assert.equal(declarations[6].type, "[Int]")
+  assert.equal(declarations[7].type, "Int")
+})
+
+test("Set 字面量推断与约束诊断", () => {
+  assert.deepEqual(codes("let value = Set {}"), [
+    "E3016"
+  ])
+  assert.deepEqual(
+    codes("let value = Set { 1, \"x\" }"),
+    ["E3001"]
+  )
+  assert.deepEqual(
+    codes("let value = Set { 1.0 }"),
+    ["E3045"]
+  )
+  assert.deepEqual(
+    codes("let value = Set { print(1) }"),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value: Set[Int] = Set { \"x\" }"
+    ),
+    ["E3001"]
+  )
+})
+
+test("Set 比较、遍历、索引与内置函数诊断", () => {
+  assert.deepEqual(
+    codes(
+      "let value = Set { 1 }\n" +
+        "let same = value == value"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Set { 1 }\n" +
+        "for item in value {}"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Set { 1 }\n" +
+        "let first = value[0]"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Set { 1 }\n" +
+        "value[0] = 2"
+    ),
+    ["E3008"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Set { 1 }\n" +
+        "let has = set_has(value, \"x\")"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      "let value = Set { 1 }\n" +
+        "let added = set_add(value)"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes("let removed = set_remove(1, 1)"),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes("let values = set_values(1)"),
+    ["E3005"]
+  )
+  assert.deepEqual(
+    codes(
+      "let values = set_values(Set { 1 }, Set { 2 })"
+    ),
+    ["E3005"]
+  )
+  assert.deepEqual(codes("let set_add = 1"), ["E3013"])
+  assert.deepEqual(
+    codes("fn set_has() -> Void {}"),
+    ["E3013"]
+  )
+})
+
 test("集合类型名保留与值位置", () => {
   assert.deepEqual(codes("let Map = 1"), ["E3013"])
   assert.deepEqual(

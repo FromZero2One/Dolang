@@ -395,6 +395,50 @@ test("格式化列表类型、字面量、索引与索引赋值", () => {
   assert.equal(second.changed, false)
 })
 
+test("格式化 Map 字面量、索引与内置函数", () => {
+  const result = format(
+    "let scores:Map[String,Int]=Map{\"a\":1,\"b\":2}\n" +
+      "let empty:Map[String,Int]=Map{}\n" +
+      "scores[\"c\"]=3\n" +
+      "let size=len(scores)"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "let scores: Map[String, Int] = Map { \"a\": 1, \"b\": 2 }\n" +
+      "\n" +
+      "let empty: Map[String, Int] = Map {}\n" +
+      "\n" +
+      "scores[\"c\"] = 3\n" +
+      "\n" +
+      "let size = len(scores)\n"
+  )
+  assert.equal(format(result.text).text, result.text)
+})
+
+test("格式化 Set 字面量与内置函数", () => {
+  const result = format(
+    "let values:Set[Int]=Set{1,2}\n" +
+      "let empty:Set[String]=Set{}\n" +
+      "let added=set_add(values,3)\n" +
+      "let size=len(values)"
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(
+    result.text,
+    "let values: Set[Int] = Set { 1, 2 }\n" +
+      "\n" +
+      "let empty: Set[String] = Set {}\n" +
+      "\n" +
+      "let added = set_add(values, 3)\n" +
+      "\n" +
+      "let size = len(values)\n"
+  )
+  assert.equal(format(result.text).text, result.text)
+})
+
 test("格式化 for、break 与 continue", () => {
   const result = format(
     "for item in [1,2,3]{\n" +

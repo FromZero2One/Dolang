@@ -1,10 +1,19 @@
 import {
   BUILTIN_ASSERT,
   BUILTIN_LEN,
+  BUILTIN_MAP_GET,
+  BUILTIN_MAP_HAS,
+  BUILTIN_MAP_KEYS,
+  BUILTIN_MAP_REMOVE,
+  BUILTIN_MAP_VALUES,
   BUILTIN_POP,
   BUILTIN_PRINT,
   BUILTIN_PUSH,
   BUILTIN_RANGE,
+  BUILTIN_SET_ADD,
+  BUILTIN_SET_HAS,
+  BUILTIN_SET_REMOVE,
+  BUILTIN_SET_VALUES,
   BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
@@ -18,6 +27,20 @@ import type { Span } from "./span.ts"
 export interface RuntimeList {
   kind: "list"
   elements: RuntimeValue[]
+}
+
+export type RuntimeMapKey = bigint | string | boolean
+
+export interface RuntimeMap {
+  kind: "map"
+  entries: Map<RuntimeMapKey, RuntimeValue>
+}
+
+export type RuntimeSetElement = bigint | string | boolean
+
+export interface RuntimeSet {
+  kind: "set"
+  elements: Set<RuntimeSetElement>
 }
 
 export interface RuntimeStruct {
@@ -39,6 +62,8 @@ export type RuntimeValue =
   | string
   | boolean
   | RuntimeList
+  | RuntimeMap
+  | RuntimeSet
   | RuntimeStruct
   | RuntimeEnum
   | undefined
@@ -127,6 +152,42 @@ function isRuntimeStruct(
   )
 }
 
+function isRuntimeMap(value: RuntimeValue): value is RuntimeMap {
+  return (
+    value !== undefined &&
+    typeof value === "object" &&
+    value.kind === "map"
+  )
+}
+
+function isRuntimeMapKey(
+  value: RuntimeValue
+): value is RuntimeMapKey {
+  return (
+    typeof value === "bigint" ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  )
+}
+
+function isRuntimeSet(value: RuntimeValue): value is RuntimeSet {
+  return (
+    value !== undefined &&
+    typeof value === "object" &&
+    value.kind === "set"
+  )
+}
+
+function isRuntimeSetElement(
+  value: RuntimeValue
+): value is RuntimeSetElement {
+  return (
+    typeof value === "bigint" ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  )
+}
+
 function isRuntimeEnum(value: RuntimeValue): value is RuntimeEnum {
   return (
     value !== undefined &&
@@ -168,6 +229,27 @@ function formatValue(
     return `[${value.elements
       .map((element) => formatValue(element, true))
       .join(", ")}]`
+  }
+  if (isRuntimeMap(value)) {
+    if (value.entries.size === 0) {
+      return "Map {}"
+    }
+    const entries = [...value.entries.entries()]
+      .map(
+        ([key, entryValue]) =>
+          `${formatValue(key, true)}: ${formatValue(entryValue, true)}`
+      )
+      .join(", ")
+    return `Map { ${entries} }`
+  }
+  if (isRuntimeSet(value)) {
+    if (value.elements.size === 0) {
+      return "Set {}"
+    }
+    const elements = [...value.elements]
+      .map((element) => formatValue(element, true))
+      .join(", ")
+    return `Set { ${elements} }`
   }
   if (isRuntimeStruct(value)) {
     const fields = [...value.fields.entries()]
@@ -368,6 +450,45 @@ class VM {
         })
         return
       }
+      case "MAKE_MAP": {
+        const count = this.#operand(instruction)
+        const entries = new Array<
+          [RuntimeMapKey, RuntimeValue]
+        >(count)
+        for (let index = count - 1; index >= 0; index -= 1) {
+          const value = this.#pop(frame)
+          const key = this.#pop(frame)
+          if (!isRuntimeMapKey(key)) {
+            throw new Error(
+              "内部错误：MAKE_MAP 的键类型不合法"
+            )
+          }
+          entries[index] = [key, value]
+        }
+        this.#push(frame, {
+          kind: "map",
+          entries: new Map(entries)
+        })
+        return
+      }
+      case "MAKE_SET": {
+        const count = this.#operand(instruction)
+        const elements = new Array<RuntimeSetElement>(count)
+        for (let index = count - 1; index >= 0; index -= 1) {
+          const element = this.#pop(frame)
+          if (!isRuntimeSetElement(element)) {
+            throw new Error(
+              "内部错误：MAKE_SET 的元素类型不合法"
+            )
+          }
+          elements[index] = element
+        }
+        this.#push(frame, {
+          kind: "set",
+          elements: new Set(elements)
+        })
+        return
+      }
       case "ITER_SNAPSHOT": {
         const iterable = this.#pop(frame)
         if (isRuntimeList(iterable)) {
@@ -391,10 +512,12 @@ class VM {
       case "LOAD_INDEX": {
         const index = this.#pop(frame)
         const target = this.#pop(frame)
-        if (typeof index !== "bigint") {
-          throw new Error("内部错误：LOAD_INDEX 索引不是 Int")
-        }
         if (isRuntimeList(target)) {
+          if (typeof index !== "bigint") {
+            throw new Error(
+              "内部错误：LOAD_INDEX 索引不是 Int"
+            )
+          }
           this.#checkSequenceIndex(
             target.elements.length,
             index,
@@ -405,6 +528,11 @@ class VM {
           return
         }
         if (typeof target === "string") {
+          if (typeof index !== "bigint") {
+            throw new Error(
+              "内部错误：LOAD_INDEX 索引不是 Int"
+            )
+          }
           const codePoints = stringCodePoints(target)
           this.#checkSequenceIndex(
             codePoints.length,
@@ -415,23 +543,57 @@ class VM {
           this.#push(frame, codePoints[Number(index)])
           return
         }
+        if (isRuntimeMap(target)) {
+          if (!isRuntimeMapKey(index)) {
+            throw new Error(
+              "内部错误：LOAD_INDEX 的 Map 键类型不合法"
+            )
+          }
+          if (!target.entries.has(index)) {
+            this.#fail(
+              "E4008",
+              `Map 中不存在键：${formatValue(index, true)}`,
+              instruction.span,
+              "使用 map_has 检查键，或使用 map_get 返回 Option"
+            )
+          }
+          this.#push(
+            frame,
+            target.entries.get(index) as RuntimeValue
+          )
+          return
+        }
         throw new Error("内部错误：LOAD_INDEX 操作数类型不匹配")
       }
       case "STORE_INDEX": {
         const value = this.#pop(frame)
         const index = this.#pop(frame)
-        const list = this.#pop(frame)
-        if (!isRuntimeList(list) || typeof index !== "bigint") {
-          throw new Error("内部错误：STORE_INDEX 操作数类型不匹配")
+        const target = this.#pop(frame)
+        if (isRuntimeList(target)) {
+          if (typeof index !== "bigint") {
+            throw new Error(
+              "内部错误：STORE_INDEX 的列表索引不是 Int"
+            )
+          }
+          this.#checkSequenceIndex(
+            target.elements.length,
+            index,
+            instruction.span,
+            "列表"
+          )
+          target.elements[Number(index)] = value
+          return
         }
-        this.#checkSequenceIndex(
-          list.elements.length,
-          index,
-          instruction.span,
-          "列表"
-        )
-        list.elements[Number(index)] = value
-        return
+        if (isRuntimeMap(target)) {
+          if (!isRuntimeMapKey(index)) {
+            throw new Error(
+              "内部错误：STORE_INDEX 的 Map 键类型不合法"
+            )
+          }
+          target.entries.set(index, value)
+          return
+        }
+        throw new Error("内部错误：STORE_INDEX 操作数类型不匹配")
       }
       case "MAKE_STRUCT": {
         const count = this.#operand(instruction)
@@ -830,11 +992,147 @@ class VM {
         this.#push(frame, BigInt(value.elements.length))
         return
       }
+      if (isRuntimeMap(value)) {
+        this.#push(frame, BigInt(value.entries.size))
+        return
+      }
+      if (isRuntimeSet(value)) {
+        this.#push(frame, BigInt(value.elements.size))
+        return
+      }
       if (typeof value === "string") {
         this.#push(frame, BigInt(stringCodePoints(value).length))
         return
       }
-      throw new Error("内部错误：len 参数不是列表或字符串")
+      throw new Error(
+        "内部错误：len 参数不是列表、Map、Set 或字符串"
+      )
+    }
+
+    if (
+      builtin === BUILTIN_MAP_GET ||
+      builtin === BUILTIN_MAP_HAS ||
+      builtin === BUILTIN_MAP_REMOVE
+    ) {
+      const key = this.#pop(frame)
+      const map = this.#pop(frame)
+      if (!isRuntimeMap(map) || !isRuntimeMapKey(key)) {
+        throw new Error(
+          "内部错误：Map 内置函数参数类型不匹配"
+        )
+      }
+
+      if (builtin === BUILTIN_MAP_HAS) {
+        this.#push(frame, map.entries.has(key))
+        return
+      }
+
+      if (builtin === BUILTIN_MAP_GET) {
+        if (map.entries.has(key)) {
+          this.#push(frame, {
+            kind: "enum",
+            enumName: "Option",
+            variantName: "Some",
+            payload: [
+              map.entries.get(key) as RuntimeValue
+            ]
+          })
+        } else {
+          this.#push(frame, {
+            kind: "enum",
+            enumName: "Option",
+            variantName: "None",
+            payload: []
+          })
+        }
+        return
+      }
+
+      if (map.entries.has(key)) {
+        const value = map.entries.get(key) as RuntimeValue
+        map.entries.delete(key)
+        this.#push(frame, {
+          kind: "enum",
+          enumName: "Option",
+          variantName: "Some",
+          payload: [value]
+        })
+      } else {
+        this.#push(frame, {
+          kind: "enum",
+          enumName: "Option",
+          variantName: "None",
+          payload: []
+        })
+      }
+      return
+    }
+
+    if (
+      builtin === BUILTIN_MAP_KEYS ||
+      builtin === BUILTIN_MAP_VALUES
+    ) {
+      const map = this.#pop(frame)
+      if (!isRuntimeMap(map)) {
+        throw new Error(
+          "内部错误：Map 内置函数参数不是 Map"
+        )
+      }
+      const elements: RuntimeValue[] =
+        builtin === BUILTIN_MAP_KEYS
+          ? [...map.entries.keys()]
+          : [...map.entries.values()]
+      this.#push(frame, {
+        kind: "list",
+        elements
+      })
+      return
+    }
+
+    if (
+      builtin === BUILTIN_SET_ADD ||
+      builtin === BUILTIN_SET_HAS ||
+      builtin === BUILTIN_SET_REMOVE
+    ) {
+      const element = this.#pop(frame)
+      const set = this.#pop(frame)
+      if (
+        !isRuntimeSet(set) ||
+        !isRuntimeSetElement(element)
+      ) {
+        throw new Error(
+          "内部错误：Set 内置函数参数类型不匹配"
+        )
+      }
+
+      if (builtin === BUILTIN_SET_ADD) {
+        const added = !set.elements.has(element)
+        set.elements.add(element)
+        this.#push(frame, added)
+        return
+      }
+
+      if (builtin === BUILTIN_SET_HAS) {
+        this.#push(frame, set.elements.has(element))
+        return
+      }
+
+      this.#push(frame, set.elements.delete(element))
+      return
+    }
+
+    if (builtin === BUILTIN_SET_VALUES) {
+      const set = this.#pop(frame)
+      if (!isRuntimeSet(set)) {
+        throw new Error(
+          "内部错误：set_values 参数不是 Set"
+        )
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements: [...set.elements]
+      })
+      return
     }
 
     if (builtin === BUILTIN_PUSH) {

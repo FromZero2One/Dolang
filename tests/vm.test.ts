@@ -737,6 +737,210 @@ test("列表索引越界与空列表 pop 报运行时错误", () => {
   )
 })
 
+test("Map 字面量、索引读写、长度与打印格式", () => {
+  const result = runSource(
+    "let scores = Map { \"a\": 1, \"b\": 2 }\n" +
+      "print(scores)\n" +
+      "scores[\"b\"] = 20\n" +
+      "scores[\"c\"] = 3\n" +
+      "print(scores[\"a\"])\n" +
+      "print(scores[\"b\"])\n" +
+      "print(scores)\n" +
+      "print(len(scores))\n" +
+      "let empty: Map[String, Int] = Map {}\n" +
+      "print(empty)\n" +
+      "print(len(empty))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Map { \"a\": 1, \"b\": 2 }\n" +
+      "1\n" +
+      "20\n" +
+      "Map { \"a\": 1, \"b\": 20, \"c\": 3 }\n" +
+      "3\n" +
+      "Map {}\n" +
+      "0\n"
+  )
+})
+
+test("Map 缺失键直接索引报 E4008", () => {
+  const result = runSource(
+    "let scores = Map { \"a\": 1 }\n" +
+      "print(scores[\"missing\"])"
+  )
+
+  assert.equal(result.stdout, "")
+  assert.equal(result.diagnostics[0].code, "E4008")
+})
+
+test("Map 内置函数返回 Option、保持插入顺序并支持删除", () => {
+  const result = runSource(
+    "let scores = Map { \"a\": 1, \"b\": 2 }\n" +
+      "print(map_get(scores, \"a\"))\n" +
+      "print(map_get(scores, \"missing\"))\n" +
+      "print(map_has(scores, \"b\"))\n" +
+      "print(map_keys(scores))\n" +
+      "print(map_values(scores))\n" +
+      "print(map_remove(scores, \"a\"))\n" +
+      "print(map_remove(scores, \"a\"))\n" +
+      "print(map_keys(scores))\n" +
+      "print(map_values(scores))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Option.Some(1)\n" +
+      "Option.None\n" +
+      "true\n" +
+      "[\"a\", \"b\"]\n" +
+      "[1, 2]\n" +
+      "Option.Some(1)\n" +
+      "Option.None\n" +
+      "[\"b\"]\n" +
+      "[2]\n"
+  )
+})
+
+test("Map 支持三种键类型、重复键覆盖与引用语义", () => {
+  const result = runSource(
+    "let text = Map { 1: \"one\", 2: \"two\", 1: \"uno\" }\n" +
+      "print(text)\n" +
+      "print(text[1])\n" +
+      "let flags = Map { true: 1, false: 0 }\n" +
+      "print(flags[true])\n" +
+      "fn update(value: Map[String, Int]) -> Void {\n" +
+      "    value[\"x\"] = 9\n" +
+      "}\n" +
+      "let original = Map { \"x\": 1 }\n" +
+      "let alias = original\n" +
+      "update(original)\n" +
+      "print(alias[\"x\"])"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Map { 1: \"uno\", 2: \"two\" }\n" +
+      "uno\n" +
+      "1\n" +
+      "9\n"
+  )
+})
+
+test("Map 支持嵌套 Map 与 Option 值", () => {
+  const result = runSource(
+    "let nested: Map[String, Map[String, Int]] = Map {\n" +
+      "    \"inner\": Map { \"x\": 1 }\n" +
+      "}\n" +
+      "print(nested[\"inner\"][\"x\"])\n" +
+      "let options: Map[String, Option[Int]] = Map {\n" +
+      "    \"some\": Option.Some(3),\n" +
+      "    \"none\": Option.None\n" +
+      "}\n" +
+      "print(options[\"some\"])\n" +
+      "print(options[\"none\"])"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "1\nOption.Some(3)\nOption.None\n"
+  )
+})
+
+test("Set 字面量、重复元素、长度与打印格式", () => {
+  const result = runSource(
+    "let values = Set { 1, 2, 2 }\n" +
+      "print(values)\n" +
+      "print(len(values))\n" +
+      "let empty: Set[String] = Set {}\n" +
+      "print(empty)\n" +
+      "print(len(empty))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Set { 1, 2 }\n" +
+      "2\n" +
+      "Set {}\n" +
+      "0\n"
+  )
+})
+
+test("Set 内置函数支持新增、查询、删除与列表快照", () => {
+  const result = runSource(
+    "let values = Set { 1, 2, 3 }\n" +
+      "print(set_add(values, 2))\n" +
+      "print(set_add(values, 4))\n" +
+      "print(set_has(values, 4))\n" +
+      "let snapshot = set_values(values)\n" +
+      "print(snapshot)\n" +
+      "print(set_remove(values, 2))\n" +
+      "print(set_remove(values, 2))\n" +
+      "print(set_values(values))\n" +
+      "print(snapshot)\n" +
+      "print(len(values))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "false\n" +
+      "true\n" +
+      "true\n" +
+      "[1, 2, 3, 4]\n" +
+      "true\n" +
+      "false\n" +
+      "[1, 3, 4]\n" +
+      "[1, 2, 3, 4]\n" +
+      "3\n"
+  )
+})
+
+test("Set 支持三种元素类型与引用语义", () => {
+  const result = runSource(
+    "let strings = Set { \"a\", \"b\", \"a\" }\n" +
+      "print(strings)\n" +
+      "let flags = Set { true, false, true }\n" +
+      "print(flags)\n" +
+      "fn add_value(value: Set[String]) -> Void {\n" +
+      "    set_add(value, \"c\")\n" +
+      "}\n" +
+      "let original = Set { \"a\" }\n" +
+      "let alias = original\n" +
+      "add_value(original)\n" +
+      "print(alias)"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Set { \"a\", \"b\" }\n" +
+      "Set { true, false }\n" +
+      "Set { \"a\", \"c\" }\n"
+  )
+})
+
+test("Set 可作为 Map 值并保持插入顺序", () => {
+  const result = runSource(
+    "let groups: Map[String, Set[Int]] = Map {\n" +
+      "    \"odd\": Set { 1, 3 }\n" +
+      "}\n" +
+      "print(groups[\"odd\"])\n" +
+      "print(set_values(groups[\"odd\"]))"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  assert.equal(
+    result.stdout,
+    "Set { 1, 3 }\n[1, 3]\n"
+  )
+})
+
 test("字符串索引越界报运行时错误", () => {
   const outOfRange = runSource(
     "let text = \"a🙂\"\nprint(text[2])"

@@ -18,9 +18,11 @@ import type {
   InterfaceDecl,
   IntLiteral,
   ListLiteral,
+  MapLiteral,
   MatchExpr,
   PropagateExpr,
   ReturnStmt,
+  SetLiteral,
   StructDecl,
   StructLiteral,
   TypeAliasDecl,
@@ -612,6 +614,130 @@ test("AST 输出包含列表与索引节点", () => {
   assert.equal(json.ast.statements[0].initializer.kind, "ListLiteral")
   assert.equal(json.ast.statements[1].kind, "IndexAssignStmt")
   assert.equal(json.ast.statements[1].index.kind, "IntLiteral")
+})
+
+test("解析 Map 字面量、空 Map 与索引赋值", () => {
+  const result = parseSource(
+    "let scores = Map { \"a\": 1, \"b\": 2 }\n" +
+      "let empty: Map[String, Int] = Map {}\n" +
+      "scores[\"c\"] = 3\n" +
+      "let value = scores[\"a\"]"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const [scores, empty, assign, value] =
+    result.program.statements as VarDecl[]
+  const scoresLiteral = scores.initializer as MapLiteral
+  const emptyLiteral = empty.initializer as MapLiteral
+
+  assert.equal(scores.initializer.kind, "MapLiteral")
+  assert.equal(scoresLiteral.entries.length, 2)
+  assert.equal(scoresLiteral.entries[0].key.kind, "StringLiteral")
+  assert.equal(scoresLiteral.entries[0].value.kind, "IntLiteral")
+  assert.equal(empty.initializer.kind, "MapLiteral")
+  assert.equal(emptyLiteral.entries.length, 0)
+
+  const indexAssign = result.program.statements[2] as IndexAssignStmt
+  assert.equal(indexAssign.index.kind, "StringLiteral")
+  assert.equal(indexAssign.value.kind, "IntLiteral")
+  assert.equal(value.initializer.kind, "IndexExpr")
+})
+
+test("Map 字面量内部允许换行且拒绝尾随逗号", () => {
+  const multiline = parseSource(
+    "let scores: Map[\n" +
+      "String,\n" +
+      "Int\n" +
+      "] = Map {\n" +
+      "    \"a\": 1,\n" +
+      "    \"b\": 2\n" +
+      "}"
+  )
+  assert.equal(multiline.diagnostics.length, 0)
+
+  const trailing = parseSource(
+    "let scores = Map { \"a\": 1, }"
+  )
+  assert.ok(
+    trailing.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+})
+
+test("AST 输出包含 Map 节点", () => {
+  const result = parseSource(
+    "let scores: Map[String, Int] = Map { \"a\": 1 }"
+  )
+  const text = formatAstText(result.program)
+  const json = JSON.parse(serializeAstJson(result.program))
+
+  assert.match(text, /MapLiteral/)
+  assert.match(text, /MapEntry/)
+  assert.equal(
+    json.ast.statements[0].initializer.kind,
+    "MapLiteral"
+  )
+  assert.equal(
+    json.ast.statements[0].initializer.entries[0].kind,
+    "MapEntry"
+  )
+})
+
+test("解析 Set 字面量与空 Set", () => {
+  const result = parseSource(
+    "let values = Set { 1, 2, 2 }\n" +
+      "let empty: Set[String] = Set {}"
+  )
+
+  assert.equal(result.diagnostics.length, 0)
+  const [values, empty] =
+    result.program.statements as VarDecl[]
+  const valuesLiteral = values.initializer as SetLiteral
+  const emptyLiteral = empty.initializer as SetLiteral
+
+  assert.equal(values.initializer.kind, "SetLiteral")
+  assert.equal(valuesLiteral.elements.length, 3)
+  assert.equal(valuesLiteral.elements[0].kind, "IntLiteral")
+  assert.equal(empty.initializer.kind, "SetLiteral")
+  assert.equal(emptyLiteral.elements.length, 0)
+})
+
+test("Set 字面量内部允许换行且拒绝尾随逗号", () => {
+  const multiline = parseSource(
+    "let values: Set[Int] = Set {\n" +
+      "    1,\n" +
+      "    2\n" +
+      "}"
+  )
+  assert.equal(multiline.diagnostics.length, 0)
+
+  const trailing = parseSource(
+    "let values = Set { 1, }"
+  )
+  assert.ok(
+    trailing.diagnostics.some(
+      (diagnostic) => diagnostic.code === "E2002"
+    )
+  )
+})
+
+test("AST 输出包含 Set 节点", () => {
+  const result = parseSource(
+    "let values: Set[Int] = Set { 1, 2 }"
+  )
+  const text = formatAstText(result.program)
+  const json = JSON.parse(serializeAstJson(result.program))
+
+  assert.match(text, /SetLiteral/)
+  assert.equal(
+    json.ast.statements[0].initializer.kind,
+    "SetLiteral"
+  )
+  assert.equal(
+    json.ast.statements[0].initializer.elements.length,
+    2
+  )
 })
 
 test("类型节点保留 span 并保留未知类型", () => {

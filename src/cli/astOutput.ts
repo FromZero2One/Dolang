@@ -71,6 +71,12 @@ function childrenOf(node: AstNode): AstNode[] {
       return [node.callee, ...node.arguments]
     case "ListLiteral":
       return node.elements
+    case "MapLiteral":
+      return node.entries
+    case "MapEntry":
+      return [node.key, node.value]
+    case "SetLiteral":
+      return node.elements
     case "IndexExpr":
       return [node.target, node.index]
     case "FieldExpr":

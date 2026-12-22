@@ -36,12 +36,15 @@ import type {
   InterfaceDecl,
   InterfaceMethod,
   ListLiteral,
+  MapEntry,
+  MapLiteral,
   MatchBranch,
   MatchExpr,
   MatchPattern,
   Param,
   Program,
   ReturnStmt,
+  SetLiteral,
   Statement,
   StringLiteral,
   StructDecl,
@@ -72,6 +75,8 @@ class Parser {
   #parenDepth = 0
   #bracketDepth = 0
   #structLiteralDepth = 0
+  #mapLiteralDepth = 0
+  #setLiteralDepth = 0
 
   constructor(tokens: Token[], source: string, file: string) {
     this.#tokens = tokens
@@ -1176,6 +1181,24 @@ class Parser {
     while (!this.#isLineBreakBeforeCurrent()) {
       if (
         expression.kind === "Ident" &&
+        expression.name === "Set" &&
+        this.#check("LBrace")
+      ) {
+        expression = this.#parseSetLiteral(start)
+        continue
+      }
+
+      if (
+        expression.kind === "Ident" &&
+        expression.name === "Map" &&
+        this.#check("LBrace")
+      ) {
+        expression = this.#parseMapLiteral(start)
+        continue
+      }
+
+      if (
+        expression.kind === "Ident" &&
         this.#check("LBrace") &&
         this.#isStructLiteralStart()
       ) {
@@ -1263,6 +1286,116 @@ class Parser {
     }
 
     return expression
+  }
+
+  #parseSetLiteral(start: Token): SetLiteral {
+    this.#advance()
+    this.#setLiteralDepth += 1
+    const elements: Expression[] = []
+
+    if (!this.#check("RBrace")) {
+      while (!this.#isAtEnd() && !this.#check("RBrace")) {
+        elements.push(this.#parseExpression())
+
+        if (!this.#match("Comma")) {
+          break
+        }
+
+        if (this.#check("RBrace")) {
+          this.#report(
+            "E2002",
+            "Set 字面量不支持尾随逗号",
+            this.#peek().span,
+            "删除逗号或补充下一个元素"
+          )
+          break
+        }
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "Set 字面量未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    this.#setLiteralDepth = Math.max(
+      0,
+      this.#setLiteralDepth - 1
+    )
+
+    return {
+      kind: "SetLiteral",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      elements
+    }
+  }
+
+  #parseMapLiteral(
+    start: Token
+  ): MapLiteral {
+    this.#advance()
+    this.#mapLiteralDepth += 1
+    const entries: MapEntry[] = []
+
+    if (!this.#check("RBrace")) {
+      while (!this.#isAtEnd() && !this.#check("RBrace")) {
+        const entryStart = this.#peek()
+        const key = this.#parseExpression()
+        this.#expect("Colon", "Map 字面量条目缺少 :")
+        const value = this.#parseExpression()
+        entries.push({
+          kind: "MapEntry",
+          span: this.#spanFrom(
+            entryStart,
+            this.#previous ?? entryStart
+          ),
+          key,
+          value
+        })
+
+        if (!this.#match("Comma")) {
+          break
+        }
+
+        if (this.#check("RBrace")) {
+          this.#report(
+            "E2002",
+            "Map 字面量不支持尾随逗号",
+            this.#peek().span,
+            "删除逗号或补充下一个条目"
+          )
+          break
+        }
+      }
+    }
+
+    if (this.#check("RBrace")) {
+      this.#advance()
+    } else {
+      this.#report(
+        "E2004",
+        "Map 字面量未闭合，缺少 }",
+        this.#peek().span,
+        "检查 { 与 } 是否成对"
+      )
+    }
+
+    this.#mapLiteralDepth = Math.max(
+      0,
+      this.#mapLiteralDepth - 1
+    )
+
+    return {
+      kind: "MapLiteral",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      entries
+    }
   }
 
   #parseStructLiteral(
@@ -2235,7 +2368,9 @@ class Parser {
     return (
       this.#parenDepth > 0 ||
       this.#bracketDepth > 0 ||
-      this.#structLiteralDepth > 0
+      this.#structLiteralDepth > 0 ||
+      this.#mapLiteralDepth > 0 ||
+      this.#setLiteralDepth > 0
     )
   }
 

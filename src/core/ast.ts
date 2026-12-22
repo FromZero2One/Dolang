@@ -337,6 +337,28 @@ export interface ListLiteral {
   elements: Expression[]
 }
 
+export interface MapEntry {
+  kind: "MapEntry"
+  span: Span
+  type?: string
+  key: Expression
+  value: Expression
+}
+
+export interface MapLiteral {
+  kind: "MapLiteral"
+  span: Span
+  type?: string
+  entries: MapEntry[]
+}
+
+export interface SetLiteral {
+  kind: "SetLiteral"
+  span: Span
+  type?: string
+  elements: Expression[]
+}
+
 export interface Ident {
   kind: "Ident"
   span: Span
@@ -403,6 +425,8 @@ export type Expression =
   | StructLiteral
   | MatchExpr
   | ListLiteral
+  | MapLiteral
+  | SetLiteral
   | Ident
   | IntLiteral
   | FloatLiteral
@@ -416,6 +440,7 @@ export type AstNode =
   | Param
   | StructField
   | StructFieldInit
+  | MapEntry
   | EnumVariant
   | InterfaceMethod
   | ImplMethod
