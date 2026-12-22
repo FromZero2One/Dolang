@@ -14,6 +14,8 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - 变量、函数、`if` / `else`、`while`
 - 动态列表 `[T]`：列表字面量、嵌套列表、索引读写、引用语义
 - 列表内置函数：`len`、`push`、`pop`、`range`
+- Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
+- 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -119,6 +121,8 @@ let numbers: [Int] = [1, 2, 3]
 - `Bool`：布尔值
 - `Void`：无返回值
 - `[T]`：动态列表，可嵌套，例如 `[[Int]]`
+- `Map[K, V]`：键值映射；首版键仅支持 `Int`、`String`、`Bool`
+- `Set[T]`：集合；首版元素仅支持 `Int`、`String`、`Bool`
 
 `let` 不可重新绑定，`var` 可重新绑定。列表是引用值：`let` 只冻结变量绑定，不冻结列表内容。
 
@@ -168,6 +172,52 @@ print(error)
 ```
 
 泛型函数、泛型结构体和泛型枚举只能顶层声明，类型实参由调用或构造上下文推断。`Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义。类型参数可声明单接口约束 `T: Interface`；多接口约束、泛型类型别名和调用点显式类型实参暂不支持。
+
+### 错误传播
+
+```do
+fn increment_option(value: Option[Int]) -> Option[Int] {
+    let inner = value?
+    return Option.Some(inner + 1)
+}
+
+fn increment_result(value: Result[Int, String]) -> Result[Int, String] {
+    let inner = value?
+    return Result.Ok(inner + 1)
+}
+
+let some = increment_option(Option.Some(1))
+let none = increment_option(Option.None)
+let ok = increment_result(Result.Ok(1))
+let err: Result[Int, String] = Result.Err("bad")
+let failed = increment_result(err)
+```
+
+`?` 只能用于 `Option[T]` 或 `Result[T, E]`，并且只能作为函数体内语句值表达式的最外层操作。遇到 `Option.None` 或 `Result.Err` 时立即从当前函数返回；函数返回类别必须匹配，`Result` 错误类型必须严格一致。`?` 不捕获除零、溢出等运行时故障；顶层和 `test` 块请使用 `match` 显式处理。
+
+### Map 与 Set
+
+```do
+let scores = Map { "a": 1, "b": 2 }
+scores["c"] = 3
+
+let keys = map_keys(scores)
+let removed = map_remove(scores, "a")
+let present = map_has(scores, "b")
+
+let values = Set { 1, 2, 2 }
+set_add(values, 3)
+let snapshot = set_values(values)
+
+print(scores)
+print(keys)
+print(removed)
+print(present)
+print(values)
+print(snapshot)
+```
+
+Map 支持 `m[key]` 读取与 `m[key] = value` 写入，缺失键直接索引报 `E4008`；`map_get` / `map_remove` 返回 `Option[V]`。Set 通过 `set_add` / `set_has` / `set_remove` / `set_values` 操作。两者都是引用值，Map 保留插入顺序并对重复键后写覆盖，Set 保留首次插入顺序并忽略重复元素。首版 Map/Set 不支持 `==` / `!=`，Map 不支持直接 `for`，Set 不支持直接 `for` 和索引；空 `Map {}` / `Set {}` 需要类型标注或上下文。
 
 ### 接口与约束
 
@@ -263,11 +313,20 @@ print(indexes)
 | --- | --- | --- |
 | `print` | `(value: 任意非 Void 类型) -> Void` | 输出值并换行 |
 | `assert` | `(condition: Bool) -> Void` | 条件为假时报告 `E4003` |
-| `len` | `(value: [T] 或 String) -> Int` | 返回列表长度或字符串 Unicode 码点数 |
+| `len` | `(value: [T] / Map[K, V] / Set[T] / String) -> Int` | 返回列表、Map、Set 长度或字符串 Unicode 码点数 |
 | `push` | `(list: [T], value: T) -> Void` | 在列表末尾追加元素 |
 | `pop` | `(list: [T]) -> T` | 移除并返回末尾元素 |
 | `range` | `(n: Int) -> [Int]` | 返回 `[0, 1, ..., n - 1]` |
 | `to_string` | `(value: Int / Float / String / Bool) -> String` | 显式转换为字符串 |
+| `map_get` | `(map: Map[K, V], key: K) -> Option[V]` | 查询键；缺失返回 `Option.None` |
+| `map_has` | `(map: Map[K, V], key: K) -> Bool` | 判断键是否存在 |
+| `map_remove` | `(map: Map[K, V], key: K) -> Option[V]` | 删除键并返回被删除的值 |
+| `map_keys` | `(map: Map[K, V]) -> [K]` | 返回按插入顺序排列的键列表 |
+| `map_values` | `(map: Map[K, V]) -> [V]` | 返回按插入顺序排列的值列表 |
+| `set_add` | `(set: Set[T], value: T) -> Bool` | 添加元素；已存在时返回 `false` |
+| `set_has` | `(set: Set[T], value: T) -> Bool` | 判断元素是否存在 |
+| `set_remove` | `(set: Set[T], value: T) -> Bool` | 删除元素；不存在时返回 `false` |
+| `set_values` | `(set: Set[T]) -> [T]` | 返回按首次插入顺序排列的列表快照 |
 
 ### 测试
 
@@ -299,6 +358,8 @@ dolang test examples/tests.do
 | [bubble_sort.do](examples/bubble_sort.do) | `dolang test examples/bubble_sort.do` | `PASS bubble sort`、`1 passed, 0 failed` |
 | [control_flow.do](examples/control_flow.do) | `dolang run examples/control_flow.do` | `15` |
 | [tests.do](examples/tests.do) | `dolang test examples/tests.do` | `PASS first`、`PASS second`、`2 passed, 0 failed` |
+| [collections.do](examples/collections.do) | `dolang test examples/collections.do` | `PASS collections`、`1 passed, 0 failed` |
+| [error_propagation.do](examples/error_propagation.do) | `dolang test examples/error_propagation.do` | `PASS error propagation`、`1 passed, 0 failed` |
 
 `run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
 
@@ -338,16 +399,16 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、索引读写、`len` / `push` / `pop` / `range`，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`。
 
 当前不包含：
 
 - 固定长度数组与切片
-- 映射
+- Map / Set 的 `==` / `!=`、Map 直接 `for` 遍历、Set 直接 `for` 遍历和索引访问、非可哈希键
 - 递归结构体、递归枚举和递归泛型类型
 - 泛型类型别名与调用点显式类型实参
 - 接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法和关联类型
-- `?` 错误传播与标准错误接口
+- 标准错误接口与更多可传播类型
 - 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
 - 字符串插值、切片语法和标准库字符串函数

@@ -33,7 +33,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
   - 类型名匹配 `^[A-Z][A-Za-z0-9]*$`（`PascalCase`）
   - 违反时默认给 warning（`W1001` / `W1002`），`--deny-warnings` 时升级为 error
 - 禁止变量遮蔽：内层作用域不得声明与外层同名的变量
-- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void`、`Option`、`Result`、`Error` 在**任何作用域**都不可重定义；`Self` 用于接口与实现签名，不能作为用户类型名或类型参数名
+- 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string`、`map_get`、`map_has`、`map_remove`、`map_keys`、`map_values`、`set_add`、`set_has`、`set_remove`、`set_values` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void`、`Option`、`Result`、`Error`、`Map`、`Set` 在**任何作用域**都不可重定义；`Self` 用于接口与实现签名，不能作为用户类型名或类型参数名
 - 未来关键字：`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
 
 ## 3. 词法
@@ -62,6 +62,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 | 二元运算符之后 | 语法错误 `E2002` |
 | `return` 之后 | 结束语句（裸 return） |
 | `fn` / `if` / `else` / `while` / `for` 与 `{` 之间 | 语法错误 `E2002` |
+| `?` 后缀与操作数之间 | 语法错误 `E2002` |
 | 行注释之后 | 正常结束语句 |
 | 块注释内部（括号外） | 按普通换行处理 |
 
@@ -88,8 +89,12 @@ switch null const import
 | 字符串 | `"hello"` | `String` |
 | 布尔 | `true`、`false` | `Bool` |
 | 列表 | `[1, 2, 3]` | `[T]`（元素同类型） |
+| Map | `Map { "a": 1, "b": 2 }`、`Map {}` | `Map[K, V]` |
+| Set | `Set { 1, 2, 3 }`、`Set {}` | `Set[T]` |
 
 空列表 `[]` 必须能从类型标注或上下文推断元素类型；无法推断时报 `E3016`。
+
+空 Map `Map {}` 与空 Set `Set {}` 必须能从类型标注或上下文推断完整类型；无法推断时报 `E3016`。Map 与 Set 的键或元素首版仅支持 `Int`、`String`、`Bool`。
 
 整数：
 
@@ -194,7 +199,7 @@ testDecl   = "test" STRING block ;
 - `for` 的循环变量不可变，作用域限于循环体；与外层同名时报 `E3003`（遮蔽）。
 - `break` / `continue` 只能出现在 `while` / `for` 循环内；出现在循环外报 `E3015`。
 - 任意两条语句之间必须有换行或 `;` 分隔。
-- 参数列表、实参列表与列表字面量不支持尾随逗号。
+- 参数列表、实参列表、列表字面量、Map 字面量与 Set 字面量不支持尾随逗号。
 
 ### 4.3 表达式与优先级
 
@@ -209,13 +214,15 @@ comparison     = additive [ ("==" | "!=" | "<" | "<=" | ">" | ">=") additive ] ;
 additive       = multiplicative { ("+" | "-") multiplicative } ;
 multiplicative = unary { ("*" | "/" | "%") unary } ;
 unary          = "-" unary | postfix ;
-postfix        = primary { "(" [ arguments ] ")" | "[" expression "]" | "." IDENT } ;
+postfix        = primary { "(" [ arguments ] ")" | "[" expression "]" | "." IDENT | "?" } ;
 arguments      = expression { "," expression } ;
 primary        = INT | FLOAT | STRING | "true" | "false" | IDENT
                | "(" expression ")" | "[" [ expression { "," expression } ] "]"
-               | structLiteral | matchExpr ;
+               | structLiteral | mapLiteral | setLiteral | matchExpr ;
 structLiteral  = IDENT "{" structFieldInit { "," structFieldInit } "}" ;
 structFieldInit = IDENT ":" expression ;
+mapLiteral     = "Map" "{" [ expression ":" expression { "," expression ":" expression } ] "}" ;
+setLiteral     = "Set" "{" [ expression { "," expression } ] "}" ;
 matchExpr      = "match" expression "{" { matchBranch } "}" ;
 matchBranch    = pattern "=>" expression ;
 pattern        = "_" | IDENT "." IDENT [ "(" IDENT { "," IDENT } ")" ] ;
@@ -226,14 +233,17 @@ pattern        = "_" | IDENT "." IDENT [ "(" IDENT { "," IDENT } ")" ] ;
 - 函数调用参数从左到右求值。
 - 一元 `+` 不支持（`+1` 是语法错误）。
 - 列表字面量中的表达式从左到右求值；非空列表的所有元素必须同类型。
-- 索引表达式 `target[i]` 的 `i` 必须为 `Int`；`target` 可以是列表或 `String`，索引从 0 开始，负索引不合法。
+- Map 字面量中的键值对从左到右求值；非空 Map 的键与值分别必须同类型；重复键采用后写覆盖。
+- Set 字面量中的元素从左到右求值；非空 Set 的元素必须同类型；重复元素忽略并保留首次插入顺序。
+- `?` 是后缀错误传播操作符，只能用于函数体内的语句值表达式最外层；操作数必须是 `Option` 或 `Result`，且 `?` 前不能换行、后面不能继续接后缀。
+- 索引表达式 `target[i]` 的 `i` 必须为 `Int`；`target` 可以是列表、Map 或 `String`，索引从 0 开始，负索引不合法；Set 不支持索引。
 - 接口方法调用使用 `receiver.method(args...)`，接收者映射到接口方法的第一个参数；首版只允许在受接口约束的泛型类型参数上调用。
 - `match` 是表达式；`{` 必须与 `match` 同行，分支之间使用换行或 `;` 分隔，分支绑定列表不支持尾随逗号。
 - `match` 分支模式为 `Enum.Variant(binding, ...)` 或 `_`；分支结果类型必须一致。
 
 ### 4.4 类型
 
-内置类型：`Int`、`Float`、`String`、`Bool`、`Void`、`[T]`（动态列表，可嵌套，例如 `[[Int]]`）。
+内置类型：`Int`、`Float`、`String`、`Bool`、`Void`、`[T]`（动态列表，可嵌套，例如 `[[Int]]`）、`Map[K, V]`、`Set[T]`。
 
 支持顶层类型别名：
 
@@ -384,7 +394,7 @@ assert(max(1, 2) == 2)
 - 接口不能作为变量、参数、字段或返回值的运行时类型，例如 `let x: Comparable = 1` 报 `E3037`。
 - 接口方法调用在泛型函数单态化后解析到具体 `impl`，不生成运行时虚表。
 - 暂不支持接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法、关联类型、泛型类型别名和调用点显式类型实参。
-- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义；`?` 错误传播尚未实现。
+- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义；后缀 `?` 错误传播已实现，语义见第 17 节。
 
 #### 4.5.1 预置类型
 
@@ -430,6 +440,10 @@ test "fib 前几项" {
 - `let` 变量与函数参数不可赋值；赋值报 `E3004`。
 - 列表类型为 `[T]`；非空列表字面量的所有元素必须同类型，空列表必须能从类型标注或上下文推断元素类型，否则报 `E3016`。
 - 列表是引用值：`let` 只禁止重新绑定变量，不冻结列表内容；`push`、`pop` 和索引赋值可以修改列表内容；`let ys = xs` 后两者共享同一列表。
+- `Map[K, V]` 的键类型 `K` 与 `Set[T]` 的元素类型 `T` 首版仅支持 `Int`、`String`、`Bool`；`Float`、列表、结构体、枚举和未约束类型变量报 `E3045`。`Map` 的值类型不受哈希限制，可包含 `Option`、列表、嵌套集合和泛型值参数。
+- 非空 Map/Set 字面量从键值或元素推断类型；空 Map/Set 必须能从类型标注或上下文推断完整类型，否则报 `E3016`。类型实参数量错误报 `E3031`，`Void` 键、值或元素报 `E3010`。
+- Map 与 Set 是引用值：`let` 只冻结变量绑定，不冻结内容；Map 保留插入顺序，重复键后写覆盖；Set 保留首次插入顺序，重复元素忽略。
+- Map 支持 `m[key]` 读取与 `m[key] = value` 写入；缺失键直接索引报 `E4008`。Map 与 Set 首版不支持 `==` / `!=`；Map 不支持 `for` 直接遍历，Set 不支持 `for` 直接遍历和索引访问。
 - `for` 循环变量不可变，作用域限于循环体，并遵守禁止遮蔽规则。
 - `break` / `continue` 只能出现在循环内；循环外使用报 `E3015`。
 - 未定义标识符报错（`E3002`）。
@@ -458,7 +472,9 @@ test "fib 前几项" {
 - 接口与 `impl` 只能顶层声明；接口显式实现，`Self` 只用于接口与实现签名；接口方法只能通过受约束泛型类型参数调用。
 - 类型不满足接口约束报 `E3033`；接口实现不匹配报 `E3034`；重复实现报 `E3035`；接口方法调用不可用报 `E3036`；接口作为运行时类型报 `E3037`。
 - 暂不支持接口值、动态分派、默认方法、接口继承、多接口约束、泛型类型别名、调用点显式类型实参、泛型 `impl`、泛型方法和关联类型。
-- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义；`?` 错误传播尚未实现。
+- `Option[T]`、`Result[T, E]` 与 `Error` 是预置类型，无需声明且不能重定义。
+- `?` 只能用于 `Option[T]` 或 `Result[T, E]`，且只能出现在函数体内语句值表达式的最外层；函数返回类别必须与操作数一致，`Result` 错误类型必须严格一致，否则分别报 `E3040`、`E3041`、`E3042`。
+- `?` 不允许嵌套在其他表达式、继续接后缀或出现在顶层与 `test` 块中，分别报 `E3043`、`E3044`；它只传播枚举分支，不捕获除零、溢出等 `E4xxx` 运行时故障。
 - `match` 只支持枚举值；非枚举待匹配值报 `E3008`，`Void` 待匹配值报 `E3010`。
 - `match` 分支结果类型必须一致；`Void` 分支只能全部为 `Void`，与其他类型混用报 `E3010`。
 - `match` 必须穷尽枚举分支或使用 `_`；缺少分支报 `E3023`，重复分支或错误枚举报 `E3022`，未知分支报 `E3021`。
@@ -475,14 +491,14 @@ test "fib 前几项" {
 | `+` | `Int`+`Int` / `Float`+`Float` / `String`+`String` | 同操作数 |
 | `-` `*` `/` | `Int` 或 `Float`（同类型） | 同操作数 |
 | `%` | `Int` | `Int` |
-| `==` `!=` | 任意同类型非 `Void` 值（不含列表、结构体和枚举） | `Bool` |
+| `==` `!=` | 任意同类型非 `Void` 值（不含列表、Map、Set、结构体和枚举） | `Bool` |
 | `<` `<=` `>` `>=` | `Int` 或 `Float`（同类型） | `Bool` |
 | `and` `or` | `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
 | 一元 `-` | `Int` 或 `Float` | 同操作数 |
 | `.` | 结构体字段、枚举类型名或受约束泛型类型参数 | 字段类型、枚举值或接口方法调用 |
 
-`String` 的 `==` / `!=` 按内容比较。列表、结构体和枚举不支持 `==` / `!=`，使用时报 `E3008`；需要比较时逐元素、逐字段或使用 `match`。
+`String` 的 `==` / `!=` 按内容比较。列表、Map、Set、结构体和枚举不支持 `==` / `!=`，使用时报 `E3008`；需要比较时逐元素、逐字段、使用集合查询函数或使用 `match`。
 
 错误码映射：操作数类型不匹配报 `E3001`（带 `expected` / `actual`）；运算符不支持该类型报 `E3008`（如 `%` 用于 `Float`、`-` 用于 `String`）。
 
@@ -503,6 +519,7 @@ test "fib 前几项" {
 - `Void` 函数作为表达式使用（如 `let x = print(1)`）报 `E3010`；作为 `if` / `while` 条件时统一报 `E3007`（条件必须为 Bool），不叠加 `E3010`。
 - `match` 的所有分支都为 `Void` 时，整个 `match` 也是 `Void`，可以作为语句使用；赋给变量或作为参数仍报 `E3010`。
 - `match` 的 `Void` 分支不能与非 `Void` 分支混用，否则报 `E3010`。
+- `?` 解包 `Option[T]` 或 `Result[T, E]` 的成功载荷；遇到 `None` 或 `Err` 时提前返回当前函数。操作数只求值一次，传播只处理枚举分支，不捕获 `E4xxx` 运行时故障。
 
 ### 5.4 内置函数
 
@@ -510,11 +527,20 @@ test "fib 前几项" {
 | --- | --- | --- |
 | `print` | `(value: 任意非 Void 类型) -> Void` | 输出值并换行 |
 | `assert` | `(condition: Bool) -> Void` | 条件为假时报告断言失败 `E4003` |
-| `len` | `(value: [T] 或 String) -> Int` | 返回列表元素数或字符串 Unicode 码点数 |
+| `len` | `(value: [T] / Map[K, V] / Set[T] / String) -> Int` | 返回列表、Map、Set 的长度或字符串 Unicode 码点数 |
 | `push` | `(list: [T], value: T) -> Void` | 在列表末尾追加元素 |
 | `pop` | `(list: [T]) -> T` | 移除并返回末尾元素；空列表报 `E4007` |
 | `range` | `(n: Int) -> [Int]` | 返回 `[0, 1, ..., n - 1]`；`n <= 0` 时返回 `[]` |
 | `to_string` | `(value: Int / Float / String / Bool) -> String` | 显式转换为字符串 |
+| `map_get` | `(map: Map[K, V], key: K) -> Option[V]` | 查询键；缺失返回 `Option.None` |
+| `map_has` | `(map: Map[K, V], key: K) -> Bool` | 判断键是否存在 |
+| `map_remove` | `(map: Map[K, V], key: K) -> Option[V]` | 删除键并返回被删除的值 |
+| `map_keys` | `(map: Map[K, V]) -> [K]` | 返回按插入顺序排列的键列表 |
+| `map_values` | `(map: Map[K, V]) -> [V]` | 返回按插入顺序排列的值列表 |
+| `set_add` | `(set: Set[T], value: T) -> Bool` | 添加元素；已存在时返回 `false` |
+| `set_has` | `(set: Set[T], value: T) -> Bool` | 判断元素是否存在 |
+| `set_remove` | `(set: Set[T], value: T) -> Bool` | 删除元素；不存在时返回 `false` |
+| `set_values` | `(set: Set[T]) -> [T]` | 返回按首次插入顺序排列的列表快照 |
 
 `print` 的格式化规则：
 
@@ -523,6 +549,8 @@ test "fib 前几项" {
 - `Bool`：`true` / `false`。
 - `String`：原样输出，不带引号。
 - `[T]`：输出 `[elem1, elem2, ...]`；空列表输出 `[]`；字符串元素带双引号并转义；嵌套列表递归输出。
+- `Map[K, V]`：输出 `Map { "a": 1, "b": 2 }`；空 Map 输出 `Map {}`；字符串键和值带双引号并转义。
+- `Set[T]`：输出 `Set { 1, 2 }`；空 Set 输出 `Set {}`；字符串元素带双引号并转义。
 - 枚举：输出 `Shape.Empty` 或 `Shape.Circle(3.0)`；字符串载荷带双引号并转义。
 
 `assert` 可在任意位置使用；失败消息格式为 `assert 失败：<file>:<line>:<column>`。
@@ -566,6 +594,9 @@ assert(result == text)
 - 求值顺序：二元运算先左后右；函数参数从左到右；`and`/`or` 短路。
 - 列表是引用值；`push`、`pop` 和索引赋值修改同一列表；索引越界报 `E4006`，空列表 `pop` 报 `E4007`。
 - `for item in xs` 在开始时对列表做浅快照；循环体内对原列表的 `push` / `pop` 不影响本次遍历；嵌套列表元素仍共享引用。
+- Map 是引用值；`m[key] = value`、`map_remove` 修改同一 Map；插入顺序稳定，重复键采用后写覆盖；直接索引缺失键报 `E4008`。
+- Set 是引用值；`set_add` / `set_remove` 修改同一 Set；保留首次插入顺序，重复元素忽略；`set_values` 返回列表快照。
+- Map 与 Set 首版不支持 `==` / `!=`；Map 不支持 `for` 直接遍历，Set 不支持 `for` 直接遍历和索引访问。
 - 结构体是引用值；赋值和传参不复制结构体，字段赋值会修改共享对象。
 - 结构体字面量按字段书写顺序求值；`print` 按字面量字段顺序输出 `Type { field: value }`。
 - 结构体不支持 `for` 遍历、索引、`len` 和 `to_string`。
@@ -574,6 +605,8 @@ assert(result == text)
 - `to_string` 对基础标量使用与 `print` 相同的标量格式化规则，不提供隐式转换。
 - `break` / `continue` 作用于最内层 `while` / `for` 循环；`continue` 跳到下一次条件检查或下一个元素。
 - `range(n)` 在 `n <= 0` 时返回空列表，不报错。
+- `?` 只传播 `Option.None` 或 `Result.Err` 分支：成功时解包载荷，失败时立即从当前函数返回；操作数只求值一次。
+- `?` 不捕获除零、整数溢出、索引越界等 `E4xxx` 运行时故障；故障仍按运行时错误终止当前执行单元。
 - 运行时错误立即终止当前执行单元（普通程序终止；`test` 模式下终止当前 test），诊断包含调用栈。
 - 调用栈顺序：最内层在前，顶层记为 `<main>`，`test` 块记为 `<test:name>`；内置函数不单独成帧。
 
@@ -666,8 +699,8 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表元素类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归 |
-| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表/Map/Set 的元素或键值类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归、`E3040` `?` 操作数不是 Option/Result、`E3041` `?` 与函数返回类别不匹配、`E3042` Result 错误类型不匹配、`E3043` `?` 位置非法、`E3044` `?` 出现在顶层或 test、`E3045` Map 键或 Set 元素不支持哈希 |
+| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引 |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
 
@@ -767,6 +800,8 @@ dolang --version
 - `not x` 中间一个空格；一元 `-x` 无空格。
 - 列表字面量写成 `[1, 2, 3]`：方括号内无多余空格，逗号后一个空格，空列表为 `[]`，不支持尾随逗号。
 - 索引写成 `xs[0]`：方括号内外不加空格。
+- Map 字面量写成 `Map { "a": 1, "b": 2 }`，空 Map 写成 `Map {}`；Set 字面量写成 `Set { 1, 2 }`，空 Set 写成 `Set {}`；键值冒号后一个空格，逗号后一个空格，不支持尾随逗号。
+- 错误传播后缀紧贴操作数，写成 `value?`；后续字段、索引、调用或 `?` 也直接相接，不插入空格。
 - `{` 与声明、条件或 `for` 头同行；`} else {` 同行。
 - `for item in xs {`、`break`、`continue` 各占一行；块内不保留空行。
 - 枚举分支与 `match` 分支各占一行并缩进 4 空格；嵌套 `match` 继续增加一级缩进。
@@ -806,17 +841,20 @@ dolang --version
 - 枚举与 `match`：枚举声明、位置载荷、模式绑定、穷尽性检查与通配分支
 - 泛型：泛型函数、泛型结构体、泛型枚举、类型实参推断、编译期单态化与多态递归限制
 - 接口与约束：`interface`、显式 `impl`、`Self`、单接口约束、受约束接口方法调用与编译期解析
+- 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
+- 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 
 ### 11.2 本版不包含（后续阶段）
 
 - `switch`（已预留为关键字）
-- `null`、映射等复合数据结构
+- `null`、固定长度数组与切片
 - 字符串插值、切片语法和标准库字符串函数
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
 - `const`（`let` 即不可变，已预留为关键字）
 - 递归结构体、递归枚举、递归泛型类型、泛型类型别名、调用点显式类型实参
 - 接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法和关联类型
-- `?` 错误传播与标准错误接口
+- Map / Set 的 `==` / `!=`、Map 直接 `for` 遍历、Set 直接 `for` 遍历和索引访问、非可哈希键
+- 标准错误接口与更多可传播类型
 - 闭包与一等函数
 - 模块与导入（`import` 已预留为关键字）、多文件、程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
@@ -837,6 +875,8 @@ dolang --version
 - **M9-List（v0.6 已实现）** 动态列表、索引、`len` / `push` / `pop` / `range`
 - **M9-Loop（v0.6 已实现）** `for` / `break` / `continue`
 - **T7-Generics（已实现）** 泛型函数、泛型结构体、泛型枚举、类型推断与单态化
+- **1.3 错误传播（已实现）** 预置 `Option` / `Result` / `Error`、后缀 `?`、Typed HIR 降级与运行时验收
+- **1.4 集合（已实现）** `Map[K, V]` / `Set[T]`、字面量、索引读写、内置函数、引用语义与诊断
 
 ## 13. 变更记录
 
@@ -858,6 +898,8 @@ dolang --version
 - 2026-12-18：T6 枚举与 `match` 落地：新增顶层非泛型 `enum`、位置载荷构造、`match` 表达式、模式绑定、穷尽性与通配分支检查；新增 `E3021` / `E3022` / `E3023`，T6 落地时暂不支持泛型枚举、递归枚举和枚举相等比较；泛型枚举后续由 T7 支持。
 - 2026-12-18：T7 泛型核心落地：新增泛型函数、泛型结构体、泛型枚举、类型参数与类型实参、类型实参推断、期望类型传播、编译期单态化与多态递归诊断；新增 `E3030` / `E3031` / `E3032` / `E3038`，暂不支持接口约束、泛型类型别名、调用点显式类型实参和递归类型。
 - 2026-12-21：1.2 接口与约束落地：新增顶层 `interface`、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；新增 `E3033` / `E3034` / `E3035` / `E3036` / `E3037`，泛型函数单态化后静态解析到具体实现；接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法和关联类型仍不支持。
+- 2026-12-22：1.3 错误传播文档同步：补充预置 `Option` / `Result` / `Error`、后缀 `?`、传播规则、`E3040`～`E3044`、运行时边界和可执行示例；`?` 只传播枚举分支，不捕获 `E4xxx` 运行时故障。
+- 2026-12-22：1.4 集合文档同步：补充 `Map[K, V]` / `Set[T]` 类型与键规则、字面量、Map 索引、集合内置函数、引用语义、插入顺序、`E3045` / `E4008` 和可执行示例；首版不支持集合相等比较与直接遍历。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -875,7 +917,7 @@ dolang --version
 非目标：
 
 - 不同时引入 Go 的固定数组和切片两套概念；先只做动态列表。
-- M9 阶段暂不支持映射；泛型与枚举已分别由 T7 / T6 落地（见第 15、16 节），1.3 已补预置 `Option` / `Result` / `Error`，`?` 仍待实现，字符串基础语义见 5.5。
+- M9 阶段暂不支持映射；泛型与枚举已分别由 T7 / T6 落地（见第 15、16 节），1.3 已补预置 `Option` / `Result` / `Error` 与 `?` 错误传播（见第 17 节），1.4 已补 Map / Set（见第 18 节），字符串基础语义见 5.5。
 - 暂不支持列表 `==` / `!=`、切片语法和列表推导式。
 
 已确认的语义决策：
@@ -1006,7 +1048,7 @@ for index in range(len(numbers)) {
   2. `enum` / ADT 与 `match`（T6 已实现）。
   3. 用户自定义泛型，例如 `struct Box[T]`、`fn first[T](xs: [T]) -> T`（T7 泛型核心已实现）。
   4. 接口与约束，例如 `T: Comparable`（1.2 已实现）；泛型排序等算法需要比较能力，不能只靠 `T` 本身。
-  5. `Map[K, V]`；需要先定义 key 的相等与 hash 规则。
+  5. `Map[K, V]` / `Set[T]`（1.4 已实现，见第 18 节）。
 - AST 的类型标注已升级为结构化 `TypeNode`，后续用户自定义泛型继续复用该表示。
 - 泛型函数已在编译器阶段按类型实参单态化；泛型结构体和泛型枚举在运行时擦除类型实参，避免过早引入运行时类型字典。
 
@@ -1226,4 +1268,187 @@ fn max[T: Comparable](a: T, b: T) -> T {
 
 - **T7-Generics（已实现）**：泛型函数、泛型结构体、泛型枚举、类型参数与类型实参、类型推断、期望类型传播、泛型枚举模式匹配、编译期单态化、多态递归诊断、格式化器、AST 输出与专项测试。
 - **T7-Interfaces（已实现）**：`interface`、显式 `impl`、`Self`、单接口约束、受约束接口方法调用、编译期实现解析、`E3033`～`E3037`、格式化器、AST 输出与专项测试。
-- **后续**：1.3 `?` 错误传播与标准错误接口、1.4 集合、1.5 模块与包。
+- **后续**：1.3 `?` 错误传播与 1.4 集合已实现（见第 17、18 节）；下一步进入 1.5 模块与包。
+
+## 17. 1.3 错误传播：`?`（已实现）
+
+> 本节记录 `?` 的已实现语义。`Option` / `Result` / `Error` 的预置定义见 1.3 与第 16 节。
+
+### 17.1 语法与允许位置
+
+```ebnf
+postfix = primary { "(" [ arguments ] ")" | "[" expression "]" | "." IDENT | "?" } ;
+```
+
+- `operand?` 只能用于 `Option[T]` 或 `Result[T, E]`。
+- `?` 只能出现在函数体内，且只能作为语句值表达式的最外层操作：变量初始化、赋值、索引赋值、字段赋值、`return` 和表达式语句。
+- 不允许嵌套在算术、调用参数、条件等表达式内部；`?` 之后不能再接字段、索引、调用或另一个 `?`。
+- `?` 与操作数之间不能换行；格式化器输出为紧贴后缀。
+- 顶层和 `test` 块不能使用 `?`，请使用 `match` 显式处理。
+
+### 17.2 类型与传播规则
+
+- `Option[T]?` 解包为 `T`；遇到 `Option.None` 时立即从当前函数返回 `Option.None`。
+- `Result[T, E]?` 解包为 `T`；遇到 `Result.Err(error)` 时立即从当前函数返回 `Result.Err(error)`。
+- 函数返回类别必须与操作数类别一致：`Option` 只能传播 `Option`，`Result` 只能传播 `Result`。
+- `Result` 的错误类型必须与函数返回的 `Result` 错误类型严格一致，不做隐式转换。
+- 传播只处理枚举分支，不捕获除零、溢出等 `E4xxx` 运行时故障。
+- 操作数只求值一次。
+
+### 17.3 错误码
+
+| 错误码 | 含义 |
+| --- | --- |
+| `E3040` | `?` 操作数不是 `Option` 或 `Result` |
+| `E3041` | `?` 与函数返回类别不匹配 |
+| `E3042` | `Result` 错误类型不匹配 |
+| `E3043` | `?` 不在允许的表达式位置或继续接后缀 |
+| `E3044` | `?` 出现在顶层或 `test` 块 |
+
+### 17.4 实现状态
+
+- 已实现后缀 `?` 解析、`PropagateExpr` AST、格式化器、AST 输出、类型检查、轻量 Typed HIR 降级、字节码生成和运行时验收。
+- 编译器复用既有枚举判断、载荷读取、构造和返回指令，未新增 VM 指令。
+- 示例：`examples/error_propagation.do`。
+
+```do
+fn increment_option(value: Option[Int]) -> Option[Int] {
+    let inner = value?
+    return Option.Some(inner + 1)
+}
+
+fn increment_result(value: Result[Int, String]) -> Result[Int, String] {
+    let inner = value?
+    return Result.Ok(inner + 1)
+}
+
+let some = increment_option(Option.Some(1))
+
+let none = increment_option(Option.None)
+
+let ok = increment_result(Result.Ok(1))
+
+let err: Result[Int, String] = Result.Err("bad")
+
+let failed = increment_result(err)
+
+let some_value = match some {
+    Option.Some(value) => value
+    Option.None => 0
+}
+
+let none_value = match none {
+    Option.Some(value) => value
+    Option.None => -1
+}
+
+let ok_value = match ok {
+    Result.Ok(value) => value
+    Result.Err(failure) => 0
+}
+
+let failed_message = match failed {
+    Result.Ok(value) => "unexpected"
+    Result.Err(failure) => failure
+}
+
+test "error propagation" {
+    assert(some_value == 2)
+    assert(none_value == -1)
+    assert(ok_value == 2)
+    assert(failed_message == "bad")
+}
+```
+
+## 18. 1.4 集合与数据建模（已实现）
+
+> 本节记录 1.4 的已实现语义。集合采用方案 A，新增内建泛型 `Map[K, V]` / `Set[T]`。
+
+### 18.1 类型与键规则
+
+- `Map[K, V]` 表示键类型为 `K`、值类型为 `V` 的映射；`Set[T]` 表示元素类型为 `T` 的集合。
+- 首版 `Map` 键与 `Set` 元素仅支持 `Int`、`String`、`Bool`；`Float`、列表、结构体、枚举和未约束类型变量报 `E3045`。
+- `Map` 的值类型不受哈希限制，可包含 `Option`、列表、嵌套集合和泛型值参数；`Void` 不能作为键、值或元素，报 `E3010`。
+- 类型实参数量错误报 `E3031`；类型别名按透明解析处理，例如 `type Scores = Map[String, Int]`。
+- `Map` 与 `Set` 是保留类型名，相关内置函数名也不能重定义。
+
+### 18.2 字面量与修改语义
+
+- 字面量写法为 `Map { "a": 1, "b": 2 }`、`Map {}`、`Set { 1, 2 }`、`Set {}`。
+- 非空 Map 从键值推断 `K` / `V`；非空 Set 从元素推断 `T`；空 Map/Set 必须依赖期望类型，否则报 `E3016`。
+- 非空 Map 的键与值分别必须同类型，非空 Set 的元素必须同类型，否则报 `E3001`。
+- 重复 Map 键采用后写覆盖，键位置保留首次插入顺序；重复 Set 元素忽略，保留首次插入顺序。
+- Map/Set 字面量不支持尾随逗号；花括号内部允许换行。
+- Map 与 Set 使用引用语义；`let` 只冻结变量绑定，不冻结内容。Map 可通过 `m[key] = value`、`map_remove` 修改，Set 可通过 `set_add` / `set_remove` 修改。
+- Map 与 Set 首版不支持 `==` / `!=`；Map 不支持 `for` 直接遍历，Set 不支持 `for` 直接遍历和索引访问。
+
+### 18.3 索引与内置函数
+
+- `m[key]` 返回 `V`；缺失键直接索引报运行时错误 `E4008`。`m[key] = value` 支持新增和更新。
+- `map_get(map, key)` 返回 `Option[V]`；`map_has(map, key)` 返回 `Bool`；`map_remove(map, key)` 删除并返回 `Option[V]`。
+- `map_keys(map)` 返回 `[K]`，`map_values(map)` 返回 `[V]`，均按插入顺序生成列表快照。
+- `set_add(set, value)` 与 `set_remove(set, value)` 返回 `Bool`，分别表示是否实际新增或删除；`set_has(set, value)` 返回 `Bool`。
+- `set_values(set)` 返回按首次插入顺序排列的 `[T]` 列表快照。
+- `len` 同时支持 `[T]`、`Map[K, V]`、`Set[T]` 与 `String`。
+
+### 18.4 运行时与打印
+
+- Map 与 Set 的赋值和传参不复制对象；通过任一别名修改内容，其他别名可见。
+- Map 保留插入顺序，重复键覆盖值但保留首次键位置；Set 保留首次插入顺序并忽略重复元素。
+- Map 缺失键直接索引报 `E4008`；`map_get` 与 `map_remove` 使用 `Option` 表达缺失。
+- `print` 输出格式：`Map { "a": 1, "b": 2 }`、`Map {}`、`Set { 1, 2 }`、`Set {}`；字符串键和值带双引号并转义。
+
+### 18.5 错误码
+
+| 错误码 | 含义 |
+| --- | --- |
+| `E3010` | `Void` 用作 Map 键/值或 Set 元素 |
+| `E3016` | 无法推断空 Map 或空 Set 的类型 |
+| `E3031` | Map/Set 类型实参数量不匹配 |
+| `E3045` | Map 键或 Set 元素不支持哈希 |
+| `E4008` | Map 缺失键直接索引 |
+
+### 18.6 实现状态
+
+- 已实现 `MapLiteral` / `MapEntry` / `SetLiteral` AST、解析器、Formatter、AST 输出、类型检查、字节码生成、VM 运行时、内置函数、打印格式与专项测试。
+- 新增 `MAKE_MAP` / `MAKE_SET` 指令和 `RuntimeMap` / `RuntimeSet`；集合内置函数通过 `CALL_BUILTIN` 调用。
+- 示例：`examples/collections.do`。
+
+```do
+let scores = Map { "a": 1, "b": 2 }
+
+scores["c"] = 3
+
+let removed = map_remove(scores, "a")
+
+let keys = map_keys(scores)
+
+let removed_value = match removed {
+    Option.Some(value) => value
+    Option.None => 0
+}
+
+let values = Set { 1, 2, 2 }
+
+set_add(values, 3)
+
+set_remove(values, 2)
+
+let snapshot = set_values(values)
+
+let empty: Map[String, Int] = Map {}
+
+let empty_set: Set[Int] = Set {}
+
+test "collections" {
+    assert(len(scores) == 2)
+    assert(keys[0] == "b")
+    assert(keys[1] == "c")
+    assert(removed_value == 1)
+    assert(len(values) == 2)
+    assert(snapshot[0] == 1)
+    assert(snapshot[1] == 3)
+    assert(len(empty) == 0)
+    assert(len(empty_set) == 0)
+}
+```
