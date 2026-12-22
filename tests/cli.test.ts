@@ -49,7 +49,7 @@ test("无参数与 --help 输出帮助并退出 0", () => {
     assert.equal(result.exitCode, 0)
     assert.match(result.stdout, /Do 0\.6\.0/)
     assert.match(result.stdout, /dolang test <file\|dir>/)
-    assert.match(result.stdout, /dolang fmt <file>/)
+    assert.match(result.stdout, /dolang fmt <file\|dir>/)
     assert.match(result.stdout, /--version/)
     assert.equal(result.stderr, "")
   }
@@ -803,6 +803,103 @@ test("fmt 处理空文件、纯注释与 BOM", (t) => {
     readFileSync(commentFile, "utf8"),
     "// comment\n"
   )
+})
+
+test("fmt 包目录格式化 src 下全部模块并忽略包外文件", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-package-fmt-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/main.do": "let x=1\n",
+    "src/nested/util.do": "let y=2\n"
+  })
+  const outside = join(root, "notes.do")
+  writeFileSync(outside, "let z=3\n", "utf8")
+
+  const result = runCli(["fmt", root])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stdout, "")
+  assert.equal(result.stderr, "")
+  assert.equal(
+    readFileSync(join(root, "src", "main.do"), "utf8"),
+    "let x = 1\n"
+  )
+  assert.equal(
+    readFileSync(
+      join(root, "src", "nested", "util.do"),
+      "utf8"
+    ),
+    "let y = 2\n"
+  )
+  assert.equal(readFileSync(outside, "utf8"), "let z=3\n")
+})
+
+test("fmt --check 包目录输出多文件 diff 且不修改文件", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-package-fmt-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/a.do": "let a=1\n",
+    "src/nested/b.do": "let b = 2\n",
+    "src/c.do": "let c=3\n"
+  })
+  const aFile = join(root, "src", "a.do")
+  const cFile = join(root, "src", "c.do")
+
+  const check = runCli(["fmt", "--check", root])
+  assert.equal(check.exitCode, 1)
+  assert.equal(check.stderr, "")
+  assert.ok(check.stdout.includes(`--- ${aFile}\n`))
+  assert.ok(check.stdout.includes(`--- ${cFile}\n`))
+  assert.equal(readFileSync(aFile, "utf8"), "let a=1\n")
+  assert.equal(readFileSync(cFile, "utf8"), "let c=3\n")
+
+  const formatted = runCli(["fmt", root])
+  assert.equal(formatted.exitCode, 0)
+  assert.equal(formatted.stdout, "")
+  assert.equal(formatted.stderr, "")
+
+  const clean = runCli(["fmt", "--check", root])
+  assert.equal(clean.exitCode, 0)
+  assert.equal(clean.stdout, "")
+  assert.equal(clean.stderr, "")
+})
+
+test("fmt 包目录中单文件语法错误不阻断其他文件", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-package-fmt-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/bad.do": "let x = 1 let y = 2\n",
+    "src/good.do": "let y=2\n"
+  })
+  const badFile = join(root, "src", "bad.do")
+  const goodFile = join(root, "src", "good.do")
+
+  const result = runCli(["fmt", root])
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.stdout, "")
+  assert.match(result.stderr, /E2003/)
+  assert.equal(
+    readFileSync(badFile, "utf8"),
+    "let x = 1 let y = 2\n"
+  )
+  assert.equal(readFileSync(goodFile, "utf8"), "let y = 2\n")
+})
+
+test("fmt 目录不是包根时报 E5002", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-package-fmt-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  mkdirSync(join(root, "src"), { recursive: true })
+  const file = join(root, "src", "main.do")
+  writeFileSync(file, "let x=1\n", "utf8")
+
+  const result = runCli(["fmt", root])
+  assert.equal(result.exitCode, 2)
+  assert.equal(result.stdout, "")
+  assert.match(result.stderr, /E5002/)
+  assert.equal(readFileSync(file, "utf8"), "let x=1\n")
 })
 
 test("parse --types 输出带类型标注的文本 AST", (t) => {

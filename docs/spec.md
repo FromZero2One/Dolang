@@ -1,7 +1,7 @@
 # Do 语言规范（v0.6）
 
-> 状态：v0.6 基线已实现，并已包含 T3 字符串、T4 类型别名、T5 结构体、T6 枚举与 `match`、T7 泛型核心。
-> 日期：2026-12-18
+> 状态：v0.6 基线已实现，并已包含 T3 字符串、T4 类型别名、T5 结构体、T6 枚举与 `match`、T7 泛型核心、1.3 错误传播、1.4 集合与 1.5 模块和包。
+> 日期：2026-12-22
 > 实现：TypeScript 编写，零 npm 依赖，Node 24 原生运行 TS。
 
 ## 1. 定位与设计目标
@@ -32,9 +32,10 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
   - 函数、变量、参数名匹配 `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`（`snake_case`，不允许前导、尾随或连续下划线）
   - 类型名匹配 `^[A-Z][A-Za-z0-9]*$`（`PascalCase`）
   - 违反时默认给 warning（`W1001` / `W1002`），`--deny-warnings` 时升级为 error
+- 模块与包：一个 `.do` 文件是一个模块；包根由 `dolang.json` 标识，模块位于 `src/`，模块路径为 `包名.相对路径`；包名、目录名和文件名使用 `snake_case`，`std` 为保留包名
 - 禁止变量遮蔽：内层作用域不得声明与外层同名的变量
 - 保留名：内置函数名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string`、`map_get`、`map_has`、`map_remove`、`map_keys`、`map_values`、`set_add`、`set_has`、`set_remove`、`set_values` 与类型名 `Int`、`Float`、`String`、`Bool`、`Void`、`Option`、`Result`、`Error`、`Map`、`Set` 在**任何作用域**都不可重定义；`Self` 用于接口与实现签名，不能作为用户类型名或类型参数名
-- 未来关键字：`switch`、`null`、`const`、`import` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
+- 未来关键字：`switch`、`null`、`const` 为保留关键字，v0.6 仍不支持；使用时报 `E2002`，`hint` 提示“MVP 不支持该特性”
 
 ## 3. 词法
 
@@ -69,13 +70,13 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 ### 3.2 关键字
 
 ```text
-fn let var if else while for in break continue return true false and or not test type struct enum match interface impl
+fn let var if else while for in break continue return true false and or not test type struct enum match interface impl import export as
 ```
 
 保留关键字（MVP 不支持，使用时报 `E2002` 并提示“MVP 不支持该特性”）：
 
 ```text
-switch null const import
+switch null const
 ```
 
 `assert`、`len`、`push`、`pop`、`range`、`to_string` 是内置函数，不是关键字。
@@ -128,6 +129,9 @@ switch null const import
 
 程序由顶层语句序列组成，按书写顺序执行；不要求 `main` 函数。
 
+- 模块顶部的 `import` 必须位于所有顶层声明和语句之前；未写 `as` 时别名取模块路径最后一段。
+- `export` 只能修饰顶层不可变 `let`、`fn`、`struct`、`enum`、`interface`、`type`；`export var`、`export test`、`export impl` 报 `E3055`。
+- 模块路径必须是 `包名.模块路径`，不支持相对导入；跨模块访问必须通过导入别名和限定名称。
 - `fn` 与 `test` 只能出现在顶层；出现在块内报 `E2002`。
 - 顶层函数声明在程序执行前全部登记，全文件可见（含函数体、测试块、顶层语句）；函数声明不是运行时语句。
 - 顶层变量按声明顺序生效，先声明后使用。
@@ -138,10 +142,14 @@ switch null const import
 - 顶层不允许 `return`（`E3011`）。
 
 ```ebnf
-program   = { statement } ;
-statement = varDecl | typeAliasDecl | structDecl | enumDecl | interfaceDecl | implDecl | fnDecl | ifStmt | whileStmt | returnStmt
+program   = { importDecl } { statement } ;
+importDecl = "import" modulePath [ "as" IDENT ] ;
+modulePath = IDENT { "." IDENT } ;
+statement = exportDecl | varDecl | typeAliasDecl | structDecl | enumDecl | interfaceDecl | implDecl | fnDecl | ifStmt | whileStmt | returnStmt
           | forStmt | breakStmt | continueStmt
           | assignStmt | exprStmt | block | testDecl ;
+exportDecl = "export" (varDecl | typeAliasDecl | structDecl | enumDecl | interfaceDecl | fnDecl) ;
+qualifiedIdent = IDENT [ "." IDENT ] ;
 ```
 
 ### 4.2 声明与语句
@@ -155,14 +163,14 @@ enumDecl   = "enum" IDENT [ typeParamList ] "{" { enumVariant } "}" ;
 enumVariant = IDENT [ "(" type { "," type } ")" ] ;
 interfaceDecl = "interface" IDENT "{" { interfaceMethod } "}" ;
 interfaceMethod = "fn" IDENT "(" param { "," param } ")" "->" type ;
-implDecl   = "impl" IDENT "for" type "{" { implMethod } "}" ;
+implDecl   = "impl" qualifiedIdent "for" type "{" { implMethod } "}" ;
 implMethod = "fn" IDENT "(" param { "," param } ")" "->" type block ;
 fnDecl     = "fn" IDENT [ typeParamList ] "(" [ param { "," param } ] ")" "->" type block ;
 typeParamList = "[" typeParam { "," typeParam } "]" ;
-typeParam  = IDENT [ ":" IDENT ] ;
+typeParam  = IDENT [ ":" qualifiedIdent ] ;
 param      = IDENT ":" type ;
 type       = "Int" | "Float" | "String" | "Bool" | "Void"
-           | "[" type "]" | IDENT [ "[" type { "," type } "]" ] ;
+           | "[" type "]" | qualifiedIdent [ "[" type { "," type } "]" ] ;
 ifStmt     = "if" expression block [ "else" ( ifStmt | block ) ] ;
 whileStmt  = "while" expression block ;
 forStmt    = "for" IDENT "in" expression block ;
@@ -198,6 +206,10 @@ testDecl   = "test" STRING block ;
 - 函数与 `test` 只能顶层声明；`return` 只能出现在函数体内。
 - `for` 的循环变量不可变，作用域限于循环体；与外层同名时报 `E3003`（遮蔽）。
 - `break` / `continue` 只能出现在 `while` / `for` 循环内；出现在循环外报 `E3015`。
+- 模块限定名称支持 `vector.Point`、`vector.Box[Int]`、`vector.Point { ... }`、`vector.Shape.Circle(...)`、`vector.Shape.Circle(x) => ...`、`impl vector.Comparable for vector.Point` 和 `T: vector.Comparable`。
+- 模块别名只能用于访问导出项，不能作为值使用（`E3002`）；跨模块访问私有符号报 `E3054`。
+- 导出 API 的签名中引用的类型必须公开、内置或来自公开模块，否则报 `E3056`。
+- 用户类型 `impl` 必须位于目标类型模块；目标为内置标量时 `impl` 必须位于接口模块，否则报 `E3061`。
 - 任意两条语句之间必须有换行或 `;` 分隔。
 - 参数列表、实参列表、列表字面量、Map 字面量与 Set 字面量不支持尾随逗号。
 
@@ -219,13 +231,13 @@ arguments      = expression { "," expression } ;
 primary        = INT | FLOAT | STRING | "true" | "false" | IDENT
                | "(" expression ")" | "[" [ expression { "," expression } ] "]"
                | structLiteral | mapLiteral | setLiteral | matchExpr ;
-structLiteral  = IDENT "{" structFieldInit { "," structFieldInit } "}" ;
+structLiteral  = qualifiedIdent "{" structFieldInit { "," structFieldInit } "}" ;
 structFieldInit = IDENT ":" expression ;
 mapLiteral     = "Map" "{" [ expression ":" expression { "," expression ":" expression } ] "}" ;
 setLiteral     = "Set" "{" [ expression { "," expression } ] "}" ;
 matchExpr      = "match" expression "{" { matchBranch } "}" ;
 matchBranch    = pattern "=>" expression ;
-pattern        = "_" | IDENT "." IDENT [ "(" IDENT { "," IDENT } ")" ] ;
+pattern        = "_" | qualifiedIdent "." IDENT [ "(" IDENT { "," IDENT } ")" ] ;
 ```
 
 - 比较运算不可连写（`a < b < c` 是语法错误）。
@@ -578,6 +590,19 @@ for ch in text {
 assert(result == text)
 ```
 
+### 5.6 模块与包
+
+- 一个 `.do` 文件对应一个模块；包根由 `dolang.json` 标识，模块位于 `src/`，模块路径为 `包名.相对路径`。包外单文件是独立模块，不能导入同目录的未打包文件。
+- 顶层声明默认私有，只有 `export` 声明的函数、不可变 `let`、结构体、枚举、接口和类型别名可被其他模块访问；`var`、`test` 和 `impl` 不可导出。
+- 导入必须置顶，语法为 `import 包名.模块路径 [as 别名]`；未写 `as` 时使用路径最后一段作为别名。首版不支持相对导入、选择性导入和重导出。
+- 跨模块支持函数、不可变 `let`、结构体、枚举、类型别名、接口、泛型函数和 `impl`；类型身份使用规范模块路径，不同模块的同名类型不视为同一类型。
+- 模块别名冲突、重复导入或自导入报 `E3052`；导入不存在的模块报 `E3051`；模块路径或文件名非法报 `E3050`。
+- 访问私有符号报 `E3054`；公开 API 的签名引用私有类型或私有接口报 `E3056`；模块循环依赖报 `E3053`，诊断包含完整循环路径。
+- 模块按依赖优先顺序初始化，每个模块的顶层语句只执行一次；包目录测试初始化全部模块一次并共享状态，包内文件测试只运行该文件测试。
+- `dolang.json` 使用严格 JSON，`schema_version` 为 `1`；`name` 为合法 `snake_case` 且不能为 `std`，`version` 使用语义化版本，`language` 当前为 `0.6`，`entry` 可选且必须是 `src/` 下的 `.do` 路径。
+- 依赖约束支持精确版本、`^` 和 `~`；`dolang.lock.json` 记录确定性包图、来源、`sha256:` 校验和及每包直接依赖边。存在 lockfile 时项目加载严格校验，缺少 lockfile 时保持本地项目兼容。
+- 当前只实现依赖解析与 lockfile 校验；网络下载、安装、包仓库、path/git 依赖、workspace 和多主版本解析尚未实现。
+
 ## 6. 运行时语义
 
 - 顶层语句按顺序执行；顶层函数声明在执行前登记。
@@ -699,7 +724,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表/Map/Set 的元素或键值类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归、`E3040` `?` 操作数不是 Option/Result、`E3041` `?` 与函数返回类别不匹配、`E3042` Result 错误类型不匹配、`E3043` `?` 位置非法、`E3044` `?` 出现在顶层或 test、`E3045` Map 键或 Set 元素不支持哈希 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表/Map/Set 的元素或键值类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归、`E3040` `?` 操作数不是 Option/Result、`E3041` `?` 与函数返回类别不匹配、`E3042` Result 错误类型不匹配、`E3043` `?` 位置非法、`E3044` `?` 出现在顶层或 test、`E3045` Map 键或 Set 元素不支持哈希、`E3050` 模块路径或文件名非法、`E3051` 导入模块不存在、`E3052` 导入别名冲突或重复导入、`E3053` 模块循环依赖、`E3054` 访问模块私有符号、`E3055` 非法 export 目标、`E3056` 公开 API 暴露私有类型或接口、`E3057` 包清单或 lockfile 非法、`E3058` 版本约束非法或无法满足、`E3059` 包身份或版本冲突、`E3060` 入口缺失或非法、`E3061` `impl` 模块归属非法 |
 | `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引 |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
@@ -722,12 +747,12 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 ## 8. 命令行接口
 
 ```text
-dolang check <file> [--json] [--deny-warnings]
-dolang run <file> [--json] [--deny-warnings]
-dolang test <file> [--json] [--deny-warnings]
+dolang check <file|dir> [--json] [--deny-warnings]
+dolang run <file|dir> [--json] [--deny-warnings]
+dolang test <file|dir> [--json] [--deny-warnings]
 dolang parse <file> [--json] [--types]
-dolang fmt <file> [--check]
-dolang fmt --check <file>
+dolang fmt <file|dir> [--check]
+dolang fmt --check <file|dir>
 dolang --help
 dolang --version
 ```
@@ -736,18 +761,20 @@ dolang --version
 - warning 默认不影响退出码；加 `--deny-warnings` 后升级为 error（保留原 `W` 开头 code，`severity` 变为 `error`），影响退出码。
 - `dolang run` 与 `dolang test` 在存在 error 级诊断（含升级后的 warning）时不执行。
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
-- 文件不存在、不可读、是目录或非 UTF-8 报 `E5001`，退出 2；空文件合法。
+- 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
+- `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
+- 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
-- `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
+- `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。遇到 `import` 时只做单文件解析，不展开包依赖。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
 - `dolang parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
-- AST 节点 `kind`（v0.6）：`Program`、`VarDecl`、`TypeAliasDecl`、`TypeParam`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`ListLiteral`、`IndexExpr`、`FieldExpr`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
+- AST 节点 `kind`（v0.6）：`Program`、`ImportDecl`、`VarDecl`、`TypeAliasDecl`、`TypeParam`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`InterfaceDecl`、`InterfaceMethod`、`ImplDecl`、`ImplMethod`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`IndexExpr`、`FieldExpr`、`PropagateExpr`、`ListLiteral`、`MapEntry`、`MapLiteral`、`SetLiteral`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
 - `dolang parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
 - `dolang fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
-- `dolang fmt <file>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。
+- `dolang fmt <file|dir>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。包根目录模式递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件；目录模式只要求 `dolang.json` 存在，不解析清单依赖或跨模块类型。单个文件语法错误不阻断其他文件，诊断汇总后退出 1；读取或写入失败退出 2。
 - `dolang` 无参数时打印帮助并退出 0；`--help` 列出全部子命令与退出码；`--version` 输出 `dolang <major>.<minor>.<patch>`（如 `dolang 0.6.0`），退出 0。
 - `dolang` 不是 shell 保留字，可直接使用；未执行 `npm link` 时使用 `node src/cli/main.ts`。
 - 未知 flag 或缺参数报 `E5002`，退出 2。
-- MVP 只接受单个源文件。
+- 包目录参数必须是包根目录；首版不隐式使用当前目录，仍要求显式路径。
 
 ## 9. 性能与实现架构
 
@@ -807,6 +834,7 @@ dolang --version
 - 枚举分支与 `match` 分支各占一行并缩进 4 空格；嵌套 `match` 继续增加一级缩进。
 - `=>` 两侧各一个空格；分支载荷与绑定列表使用 `, ` 分隔，不支持尾随逗号。
 - `match` 分支的行尾注释保留在分支行末，分支前注释按分支缩进对齐。
+- `import` 声明统一置于模块顶部；保留模块路径和 `as` 别名。`export` 置于声明前；模块限定名称不拆行。
 - 删除 `if` / `while` 条件与 `return` 表达式最外层的冗余括号；其他表达式中的括号保留（有意的保留，避免过度改写）。
 - `else { if ... }` 归一为 `else if`。
 - 块内不保留空行（含注释之间的空行）；顶层每一项（声明或语句）之间恰好一个空行。
@@ -843,6 +871,7 @@ dolang --version
 - 接口与约束：`interface`、显式 `impl`、`Self`、单接口约束、受约束接口方法调用与编译期解析
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
+- 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -856,7 +885,9 @@ dolang --version
 - Map / Set 的 `==` / `!=`、Map 直接 `for` 遍历、Set 直接 `for` 遍历和索引访问、非可哈希键
 - 标准错误接口与更多可传播类型
 - 闭包与一等函数
-- 模块与导入（`import` 已预留为关键字）、多文件、程序输入（MVP 只有 `print`）
+- 相对导入、选择性导入和重导出
+- 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
+- 程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
 - 效果系统、并发、所有权
 - 标准库（数学、字符串函数）
@@ -877,6 +908,7 @@ dolang --version
 - **T7-Generics（已实现）** 泛型函数、泛型结构体、泛型枚举、类型推断与单态化
 - **1.3 错误传播（已实现）** 预置 `Option` / `Result` / `Error`、后缀 `?`、Typed HIR 降级与运行时验收
 - **1.4 集合（已实现）** `Map[K, V]` / `Set[T]`、字面量、索引读写、内置函数、引用语义与诊断
+- **1.5 模块与包（已实现）** `import` / `export`、模块可见性、多文件编译、模块初始化、包清单、版本约束与 lockfile 校验
 
 ## 13. 变更记录
 
@@ -900,6 +932,8 @@ dolang --version
 - 2026-12-21：1.2 接口与约束落地：新增顶层 `interface`、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；新增 `E3033` / `E3034` / `E3035` / `E3036` / `E3037`，泛型函数单态化后静态解析到具体实现；接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法和关联类型仍不支持。
 - 2026-12-22：1.3 错误传播文档同步：补充预置 `Option` / `Result` / `Error`、后缀 `?`、传播规则、`E3040`～`E3044`、运行时边界和可执行示例；`?` 只传播枚举分支，不捕获 `E4xxx` 运行时故障。
 - 2026-12-22：1.4 集合文档同步：补充 `Map[K, V]` / `Set[T]` 类型与键规则、字面量、Map 索引、集合内置函数、引用语义、插入顺序、`E3045` / `E4008` 和可执行示例；首版不支持集合相等比较与直接遍历。
+- 2026-12-22：1.5 模块与包文档同步：补充 `import` / `export`、模块可见性、跨模块类型与限定名称、模块初始化、包清单、版本约束、lockfile、`E3050`～`E3061` 和 CLI 文件/包目录边界；网络下载与安装、path/git、workspace 和相对导入仍未实现。
+- 2026-12-22：1.5 收口：`dolang fmt` 支持包根目录，递归格式化 `src/` 下全部 `.do` 文件；`--check` 输出多文件 unified diff，单文件语法错误不阻断其他文件。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1268,7 +1302,7 @@ fn max[T: Comparable](a: T, b: T) -> T {
 
 - **T7-Generics（已实现）**：泛型函数、泛型结构体、泛型枚举、类型参数与类型实参、类型推断、期望类型传播、泛型枚举模式匹配、编译期单态化、多态递归诊断、格式化器、AST 输出与专项测试。
 - **T7-Interfaces（已实现）**：`interface`、显式 `impl`、`Self`、单接口约束、受约束接口方法调用、编译期实现解析、`E3033`～`E3037`、格式化器、AST 输出与专项测试。
-- **后续**：1.3 `?` 错误传播与 1.4 集合已实现（见第 17、18 节）；下一步进入 1.5 模块与包。
+- **后续**：1.3 `?` 错误传播、1.4 集合与 1.5 模块和包已实现（见第 17～19 节）；下一步进入 1.6 标准库与 I/O。
 
 ## 17. 1.3 错误传播：`?`（已实现）
 
@@ -1452,3 +1486,56 @@ test "collections" {
     assert(len(empty_set) == 0)
 }
 ```
+
+## 19. 1.5 模块与包（已实现）
+
+> 本节记录 1.5 的已实现语义。包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析仍待后续包管理器阶段。
+
+### 19.1 文件、模块与包
+
+- 一个 `.do` 文件对应一个模块；一个带 `dolang.json` 的目录是一个包，包内模块位于 `src/`。
+- 模块路径由清单 `name` 加 `src/` 下的相对路径组成，去掉 `.do` 后使用点分隔，例如 `src/math/vector.do` 对应 `my_app.math.vector`。
+- 包名、目录名和文件名使用合法 `snake_case`；`std` 是保留包名，用户包不能使用。
+- 包外单个 `.do` 文件是独立模块，可直接检查和运行，但不能导入同目录的未打包文件。
+- `dolang.json` 所在目录是包根；从文件路径启动时向上查找最近的清单，找不到则按独立文件模式处理。
+
+### 19.2 导入、导出与可见性
+
+- `import` 必须位于模块顶部，语法为 `import 包名.模块路径 [as 别名]`；未写 `as` 时别名取路径最后一段。
+- 导入后必须通过别名访问导出项，例如 `vector.add(...)`、`vector.Point { ... }`、`vector.Shape.Circle(...)`；模块别名不能作为值使用。
+- 首版不支持相对导入、无别名直接导入、选择性导入和重导出；导入别名冲突、重复导入或自导入报 `E3052`。
+- 顶层声明默认私有；`export` 可修饰不可变 `let`、`fn`、`struct`、`enum`、`interface` 和 `type`，不能修饰 `var`、`test` 或 `impl`（`E3055`）。
+- 导出结构体、枚举和接口会公开其全部字段、变体或方法；首版不支持字段、变体或方法级可见性。
+- 跨模块访问私有符号报 `E3054`；导出 API 的签名引用私有类型或私有接口报 `E3056`。
+- 跨模块支持函数、不可变 `let`、结构体、枚举、类型别名、接口、泛型函数和 `impl`；类型身份使用规范模块路径，不同模块的同名类型不视为同一类型。
+- 用户自定义目标类型的 `impl` 必须位于目标类型模块；目标为内置标量时 `impl` 必须位于接口模块，否则报 `E3061`。
+
+### 19.3 模块初始化与测试
+
+- 模块依赖图由 `import` 声明唯一确定；依赖模块先于依赖方初始化，每个模块的顶层语句只执行一次。
+- 循环依赖报 `E3053`，诊断包含完整循环路径，不隐式打破。
+- `dolang test <file.do>` 初始化该文件及其依赖，只运行该文件的测试；`dolang test <package-dir>` 初始化包内全部模块一次，再运行全部测试。
+- 包模式测试名使用 `模块路径::测试名`，例如 `my_app.math.vector::add`。
+
+### 19.4 包清单、版本约束与 lockfile
+
+- `dolang.json` 使用严格 JSON，`schema_version` 必填且当前为 `1`；`name` 必填且为合法 `snake_case`，不能为 `std`。
+- `version` 必填并遵循语义化版本；`language` 必填，当前支持 `0.6`；`entry` 可选，必须是 `src/` 下的 `.do` 路径。
+- `dependencies` 可选，支持精确版本、`^` 和 `~` 约束；未知字段、非法 JSON 或非法清单字段报 `E3057`，非法或无法满足的约束报 `E3058`，包身份或版本冲突报 `E3059`。
+- `dolang.lock.json` 的 `schema_version` 为 `1`，`packages` 按包名排序；每项包含 `name`、`version`、`source`、`checksum` 和 `dependencies`。
+- `source` 首版使用 `registry+http(s)://...`；`checksum` 使用 `sha256:` 加 64 位小写十六进制；`dependencies` 记录直接依赖名到锁定精确版本的映射。
+- 存在 lockfile 时项目加载严格校验其与清单一致；缺少 lockfile 时保持现有本地项目兼容。当前不访问网络、不下载、不安装包，也不支持 `path` / `git` 依赖。
+
+### 19.5 CLI 与诊断
+
+- `dolang check <file|dir>`、`dolang run <file|dir>` 和 `dolang test <file|dir>` 支持文件或包根目录。
+- 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。
+- 包目录 `run` 使用清单 `entry` 及其依赖闭包；缺少入口报 `E3060`。包内文件 `run` 使用该文件依赖闭包。
+- `dolang parse <file>` 首版只处理单个文件；`dolang fmt <file|dir>` 支持单文件和包根目录，目录模式递归格式化 `src/` 下全部 `.do` 文件。
+- 诊断码 `E3050`～`E3061` 分别覆盖模块路径、导入、别名、循环依赖、私有访问、非法导出、公开 API 闭包、包清单、版本约束、包身份、入口和 `impl` 归属。
+
+### 19.6 实现状态
+
+- 已实现模块路径与依赖图、`import` / `export`、跨模块类型和接口、公开 API 闭包、多模块编译与运行、包模式测试、清单校验、版本约束解析和 lockfile 校验。
+- 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
+- 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。

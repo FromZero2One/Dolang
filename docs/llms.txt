@@ -1,4 +1,4 @@
-# Do 语言卡（MVP v0.6，含 T7、1.3 错误传播与 1.4 集合）
+# Do 语言卡（MVP v0.6，含 T7、1.3 错误传播、1.4 集合与 1.5 模块和包）
 
 > 用途：把本文件直接贴进模型上下文，让模型快速掌握 Do 的语法、类型、运行时与工具链。
 > 源文件扩展名：`.do`；命令行工具：`dolang`；核心零 npm 依赖，Node 24 原生运行 TypeScript。
@@ -15,6 +15,8 @@
 - `match`：匹配枚举分支的表达式；必须穷尽或使用 `_`，所有分支结果类型一致。
 - 泛型：`fn` / `struct` / `enum` 支持 `[T]` 类型参数；类型实参由调用或构造上下文推断；类型参数可声明单接口约束 `T: Interface`。
 - 接口：`interface Name { ... }` 和 `impl Interface for Type { ... }` 只能顶层声明；接口显式实现，方法使用 `receiver.method(args...)` 调用。
+- 模块：一个 `.do` 文件是一个模块；包根由 `dolang.json` 标识，模块位于 `src/`，模块路径为 `包名.相对路径`；顶层声明默认私有，使用 `export` 导出。
+- 导入：`import 包名.模块路径 [as 别名]` 必须位于模块顶部；未写 `as` 时别名取路径最后一段，访问导出项必须使用 `别名.名称`。
 - 顶层变量：按书写顺序生效；函数和 `test` 只能引用声明在它们之前的顶层变量。
 - `test`：只能顶层声明；块内不能 `return`；测试名不可重复。
 - 语句分隔：两条语句之间必须有换行或 `;`。
@@ -29,6 +31,22 @@
 ## 2. 语法速查
 
 ```text
+// 模块
+import my_app.math.vector
+import my_app.math.vector as vector
+
+export fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+export struct Point {
+    x: Int
+    y: Int
+}
+
+let point = vector.Point { x: 1, y: 2 }
+let total = vector.add(1, 2)
+
 // 变量与类型
 type UserId = Int
 type Scores = [Int]
@@ -126,6 +144,8 @@ to_string(42)
 ```
 
 - `return` 后换行表示裸 `return`；返回值必须与 `return` 同行。
+- `import` 必须位于模块顶部；首版不支持相对导入、选择性导入和重导出。
+- `export` 只能修饰顶层不可变 `let`、`fn`、`struct`、`enum`、`interface`、`type`；`export var`、`export test`、`export impl` 报 `E3055`。
 - 参数列表和实参列表不支持尾随逗号。
 - 表达式默认不跨行；需要跨行时放在 `(` 与 `)` 内。
 - `else` 可与 `}` 同行或另起一行；格式化器统一为 `} else {`。
@@ -190,6 +210,16 @@ to_string(42)
 - `break` / `continue` 只能出现在 `while` / `for` 循环内，否则报 `E3015`。
 - 保留名 `print`、`assert`、`len`、`push`、`pop`、`range`、`to_string`、`map_get`、`map_has`、`map_remove`、`map_keys`、`map_values`、`set_add`、`set_has`、`set_remove`、`set_values`、`Int`、`Float`、`String`、`Bool`、`Void`、`Option`、`Result`、`Error`、`Map`、`Set` 不可重定义。
 - 函数名只能用于调用，作为值使用报 `E3014`。
+
+### 模块与包
+
+- 模块路径使用 `包名.模块路径`，例如 `my_app.math.vector`；包名、目录名和文件名使用 `snake_case`，`std` 为保留包名。
+- 跨模块限定名称支持 `vector.Point`、`vector.Box[Int]`、`vector.Point { ... }`、`vector.Shape.Circle(...)`、`vector.Shape.Circle(x) => ...`、`impl vector.Comparable for vector.Point` 和 `T: vector.Comparable`。
+- 访问未导出符号报 `E3054`；导出 API 的签名引用私有类型或私有接口报 `E3056`；模块循环依赖报 `E3053`。
+- 模块按依赖优先顺序初始化，每个模块只初始化一次；包目录测试初始化全部模块一次并共享状态，包内文件测试只运行该文件测试。
+- `dolang.json` 使用严格 JSON，包含 `schema_version`、`name`、`version`、`language`，可选 `entry` 和 `dependencies`；版本约束支持精确版本、`^` 和 `~`。
+- `dolang.lock.json` 记录确定性包图、来源、`sha256:` 校验和及直接依赖边；存在 lockfile 时严格校验，缺少时保持本地项目兼容。
+- 当前不支持网络下载与安装、包仓库、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
 ## 4. 运算符与优先级
 
@@ -257,7 +287,7 @@ not
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符，`E1002` 未闭合字符串，`E1003` 未闭合块注释，`E1004` 非法数字，`E1005` 非法转义 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token，`E2002` 意外 token/位置非法，`E2003` 缺少语句结束，`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配，`E3002` 未定义标识符，`E3003` 重复/遮蔽，`E3004` 不可变赋值，`E3005` 参数不匹配，`E3006` 缺少返回路径，`E3007` 条件必须为 Bool，`E3008` 运算符不支持，`E3009` 非函数调用，`E3010` Void 误用，`E3011` return 位置非法，`E3012` 重复 test 名，`E3013` 保留名冲突，`E3014` 函数名只能调用，`E3015` break/continue 位置非法，`E3016` 无法推断空列表/Map/Set 类型，`E3017` 未知类型名，`E3018` 类型循环引用，`E3019` 未知字段，`E3020` 结构体字段不匹配，`E3021` 未知枚举分支，`E3022` 枚举分支不匹配，`E3023` `match` 不穷尽，`E3030` 泛型声明非法，`E3031` 泛型类型实参数量不匹配，`E3032` 泛型类型实参无法推断，`E3033` 类型不满足接口约束，`E3034` 接口实现不匹配，`E3035` 重复接口实现，`E3036` 接口方法调用不可用，`E3037` 接口不能作为运行时值，`E3038` 多态递归，`E3040` `?` 操作数非法，`E3041` `?` 返回类别不匹配，`E3042` Result 错误类型不匹配，`E3043` `?` 位置非法，`E3044` `?` 出现在顶层或 test，`E3045` 集合键或元素不支持哈希 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配，`E3002` 未定义标识符，`E3003` 重复/遮蔽，`E3004` 不可变赋值，`E3005` 参数不匹配，`E3006` 缺少返回路径，`E3007` 条件必须为 Bool，`E3008` 运算符不支持，`E3009` 非函数调用，`E3010` Void 误用，`E3011` return 位置非法，`E3012` 重复 test 名，`E3013` 保留名冲突，`E3014` 函数名只能调用，`E3015` break/continue 位置非法，`E3016` 无法推断空列表/Map/Set 类型，`E3017` 未知类型名，`E3018` 类型循环引用，`E3019` 未知字段，`E3020` 结构体字段不匹配，`E3021` 未知枚举分支，`E3022` 枚举分支不匹配，`E3023` `match` 不穷尽，`E3030` 泛型声明非法，`E3031` 泛型类型实参数量不匹配，`E3032` 泛型类型实参无法推断，`E3033` 类型不满足接口约束，`E3034` 接口实现不匹配，`E3035` 重复接口实现，`E3036` 接口方法调用不可用，`E3037` 接口不能作为运行时值，`E3038` 多态递归，`E3040` `?` 操作数非法，`E3041` `?` 返回类别不匹配，`E3042` Result 错误类型不匹配，`E3043` `?` 位置非法，`E3044` `?` 出现在顶层或 test，`E3045` 集合键或元素不支持哈希，`E3050` 模块路径或文件名非法，`E3051` 导入模块不存在，`E3052` 导入别名冲突或重复导入，`E3053` 模块循环依赖，`E3054` 访问模块私有符号，`E3055` 非法 export 目标，`E3056` 公开 API 暴露私有类型或接口，`E3057` 包清单或 lockfile 非法，`E3058` 版本约束非法或无法满足，`E3059` 包身份或版本冲突，`E3060` 入口缺失或非法，`E3061` `impl` 模块归属非法 |
 | `E4xxx` | 运行时错误 | `E4001` 除零，`E4002` 栈溢出，`E4003` 断言失败，`E4004` 整数溢出，`E4005` 读取未初始化变量，`E4006` 序列索引越界（列表或字符串），`E4007` 空列表执行 pop，`E4008` Map 缺失键直接索引 |
 | `E5xxx` | 命令行错误 | `E5001` 文件读写失败，`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名 PascalCase，`W1002` 名称应为 snake_case，`W1003` 不可达代码 |
@@ -265,19 +295,21 @@ not
 ## 7. 命令行
 
 ```text
-dolang check <file> [--json] [--deny-warnings]
-dolang run <file> [--json] [--deny-warnings]
-dolang test <file> [--json] [--deny-warnings]
+dolang check <file|dir> [--json] [--deny-warnings]
+dolang run <file|dir> [--json] [--deny-warnings]
+dolang test <file|dir> [--json] [--deny-warnings]
 dolang parse <file> [--json] [--types]
-dolang fmt <file> [--check]
-dolang fmt --check <file>
+dolang fmt <file|dir> [--check]
+dolang fmt --check <file|dir>
 dolang --help
 dolang --version
 ```
 
 - `dolang run` 只执行顶层语句，跳过 `test` 块。
 - `dolang test` 先执行顶层语句一次，再按源码顺序执行测试；测试共享全局状态。
-- `dolang fmt` 原地格式化；`dolang fmt --check` 输出 unified diff 且不改文件。
+- `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包含 `dolang.json` 的包根目录；`parse` 首版只接受单个文件。
+- 包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 使用 `模块路径::测试名`。
+- `dolang fmt` 原地格式化；包根目录模式递归格式化 `src/` 下全部 `.do` 文件。`dolang fmt --check` 输出 unified diff 且不改文件。
 - 本地开发可执行 `npm link` 后直接使用 `dolang`；也可用 `node src/cli/main.ts` 运行。
 - `dolang` 不是 shell 保留字，可直接使用。
 - `--json` 只改变诊断格式，不改变程序输出或测试结果文本。
@@ -565,6 +597,10 @@ test "collections" {
 - 顶层变量按顺序生效；函数和 `test` 不能引用之后才声明的顶层变量。
 - 整数溢出和整数除零是运行时错误，不会静默回绕。
 - `dolang run` 不执行测试；要执行测试请用 `dolang test`。
+- 模块导入必须写在文件顶部；未写 `as` 时别名取模块路径最后一段，访问导出项必须写 `别名.名称`。
+- 访问未导出符号报 `E3054`；导出 API 不能引用私有类型或私有接口，否则报 `E3056`。
+- 模块循环依赖报 `E3053`；`impl` 必须写在目标类型模块，内置标量实现写在接口模块，否则报 `E3061`。
+- 包目录 `run` 缺少清单 `entry` 报 `E3060`；`dolang parse` 只处理单文件，`dolang fmt` 支持单文件和包根目录。
 
 ## 10. 预期失败示例
 
@@ -578,12 +614,14 @@ let value = Option.Some(1)?
 
 ## 11. MVP 不支持
 
-- `switch`、`null`、`const`、`import`
+- `switch`、`null`、`const`
 - Map / Set 的 `==` / `!=`、Map 直接 `for` 遍历、Set 直接 `for` 遍历和索引访问、非可哈希键
 - 字符串插值、切片语法和标准库字符串函数
 - `&&`、`||`、`!`、复合赋值、自增自减、三元表达式、一元 `+`
 - 递归枚举、泛型类型别名、调用点显式类型实参、接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法、关联类型、闭包、一等函数
 - 标准错误接口与更多可传播类型
-- 模块与导入、多文件、程序输入
+- 相对导入、选择性导入和重导出
+- 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
+- 程序输入
 - 文件、网络、环境变量访问
 - 标准库、JIT、原生编译后端、包管理

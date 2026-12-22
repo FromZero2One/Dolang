@@ -1,3 +1,4 @@
+import { statSync } from "node:fs"
 import { DiagnosticBag } from "../core/diagnostics.ts"
 import type { Diagnostic } from "../core/diagnostics.ts"
 import { formatSource } from "../core/formatter.ts"
@@ -27,6 +28,7 @@ import {
 } from "./io.ts"
 import type { SourceFileReadSuccess } from "./io.ts"
 import {
+  collectPackageFormatFiles,
   loadProjectForCheck,
   resolvePackageEntry
 } from "./project.ts"
@@ -48,8 +50,8 @@ function helpText(): string {
     "  dolang run <file|dir> [--json] [--deny-warnings]",
     "  dolang test <file|dir> [--json] [--deny-warnings]",
     "  dolang parse <file> [--json] [--types]",
-    "  dolang fmt <file> [--check]",
-    "  dolang fmt --check <file>",
+    "  dolang fmt <file|dir> [--check]",
+    "  dolang fmt --check <file|dir>",
     "  dolang --help",
     "  dolang --version",
     ""
@@ -625,10 +627,16 @@ function runExecutionInvocation(
   )
 }
 
-function runFmt(
+interface FormatFileOutcome {
+  exitCode: number
+  diagnostics: Diagnostic[]
+  stdout: string
+}
+
+function formatSourceFile(
   invocation: CommandInvocation,
   readResult: SourceFileReadSuccess
-): CliResult {
+): FormatFileOutcome {
   const originalText = readResult.hadBom
     ? `\uFEFF${readResult.text}`
     : readResult.text
@@ -639,18 +647,10 @@ function runFmt(
 
   if (!formatResult.ok) {
     const diagnostics = formatResult.diagnostics
-    const stderr =
-      diagnostics.length > 0
-        ? diagnosticOutput(
-            diagnosticsToBag(diagnostics),
-            false
-          )
-        : ""
-
     return {
       exitCode: 1,
-      stdout: "",
-      stderr
+      diagnostics,
+      stdout: ""
     }
   }
 
@@ -663,14 +663,6 @@ function runFmt(
         readResult.text,
         readResult.file
       ).diagnostics
-  const stderr =
-    diagnostics.length > 0
-      ? diagnosticOutput(
-          diagnosticsToBag(diagnostics),
-          false
-        )
-      : ""
-
   const changed =
     formatResult.changed || readResult.hadBom
 
@@ -678,19 +670,19 @@ function runFmt(
     if (!changed) {
       return {
         exitCode: hasErrors(diagnostics) ? 1 : 0,
-        stdout: "",
-        stderr
+        diagnostics,
+        stdout: ""
       }
     }
 
     return {
       exitCode: 1,
+      diagnostics,
       stdout: createUnifiedDiff(
         readResult.file,
         originalText,
         formatResult.text
-      ),
-      stderr
+      )
     }
   }
 
@@ -700,17 +692,125 @@ function runFmt(
       formatResult.text
     )
     if (!writeResult.ok) {
-      const bag = new DiagnosticBag()
-      bag.add(writeResult.diagnostic)
-      return diagnosticResult(bag, 2, false, false)
+      return {
+        exitCode: 2,
+        diagnostics: [writeResult.diagnostic],
+        stdout: ""
+      }
     }
   }
 
   return {
     exitCode: hasErrors(diagnostics) ? 1 : 0,
-    stdout: "",
-    stderr
+    diagnostics,
+    stdout: ""
   }
+}
+
+function combineFormatOutcomes(
+  outcomes: FormatFileOutcome[],
+  initialDiagnostics: Diagnostic[] = []
+): CliResult {
+  const diagnostics = [
+    ...initialDiagnostics,
+    ...outcomes.flatMap((outcome) => outcome.diagnostics)
+  ]
+  const exitCode =
+    initialDiagnostics.some(
+      (diagnostic) => diagnostic.severity === "error"
+    ) ||
+    outcomes.some((outcome) => outcome.exitCode === 2)
+      ? 2
+      : outcomes.some((outcome) => outcome.exitCode === 1)
+        ? 1
+        : 0
+
+  return {
+    exitCode,
+    stdout: outcomes
+      .map((outcome) => outcome.stdout)
+      .join(""),
+    stderr:
+      diagnostics.length > 0
+        ? diagnosticOutput(
+            diagnosticsToBag(diagnostics),
+            false
+          )
+        : ""
+  }
+}
+
+function runFmt(
+  invocation: CommandInvocation,
+  readResult: SourceFileReadSuccess
+): CliResult {
+  return combineFormatOutcomes([
+    formatSourceFile(invocation, readResult)
+  ])
+}
+
+function runFmtDirectory(
+  invocation: CommandInvocation
+): CliResult {
+  const collection = collectPackageFormatFiles(invocation.file)
+  if (!collection.ok) {
+    return diagnosticResult(
+      diagnosticsToBag(collection.diagnostics),
+      2,
+      false,
+      false
+    )
+  }
+
+  const outcomes: FormatFileOutcome[] = []
+  for (const file of collection.files) {
+    const readResult = readSourceFile(file)
+    if (!readResult.ok) {
+      outcomes.push({
+        exitCode: 2,
+        diagnostics: [readResult.diagnostic],
+        stdout: ""
+      })
+      continue
+    }
+
+    outcomes.push(formatSourceFile(invocation, readResult))
+  }
+
+  return combineFormatOutcomes(
+    outcomes,
+    collection.diagnostics
+  )
+}
+
+function runFmtInvocation(
+  invocation: CommandInvocation
+): CliResult {
+  let stats
+  try {
+    stats = statSync(invocation.file)
+  } catch {
+    const readResult = readSourceFile(invocation.file)
+    if (!readResult.ok) {
+      const bag = new DiagnosticBag()
+      bag.add(readResult.diagnostic)
+      return diagnosticResult(bag, 2, false, false)
+    }
+    return runFmt(invocation, readResult)
+  }
+
+  if (stats.isDirectory()) {
+    return runFmtDirectory(invocation)
+  }
+
+  const readResult = readSourceFile(invocation.file)
+  if (!readResult.ok) {
+    const bag = new DiagnosticBag()
+    bag.add(readResult.diagnostic)
+    return diagnosticResult(bag, 2, false, false)
+  }
+
+  return runFmt(invocation, readResult)
 }
 
 export function runCli(argv: string[]): CliResult {
@@ -753,6 +853,10 @@ export function runCli(argv: string[]): CliResult {
     return runExecutionInvocation(invocation)
   }
 
+  if (invocation.command === "fmt") {
+    return runFmtInvocation(invocation)
+  }
+
   const readResult = readSourceFile(invocation.file)
   if (!readResult.ok) {
     const bag = new DiagnosticBag()
@@ -767,10 +871,6 @@ export function runCli(argv: string[]): CliResult {
 
   if (invocation.command === "parse") {
     return runParse(invocation, readResult)
-  }
-
-  if (invocation.command === "fmt") {
-    return runFmt(invocation, readResult)
   }
 
   throw new Error(`内部错误：未知命令 ${invocation.command}`)

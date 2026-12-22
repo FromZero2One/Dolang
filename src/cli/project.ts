@@ -244,6 +244,58 @@ function collectSourceFiles(
   return { files, diagnostics }
 }
 
+export interface PackageFormatFilesSuccess {
+  ok: true
+  files: string[]
+  diagnostics: Diagnostic[]
+}
+
+export interface PackageFormatFilesFailure {
+  ok: false
+  diagnostics: Diagnostic[]
+}
+
+export type PackageFormatFilesResult =
+  | PackageFormatFilesSuccess
+  | PackageFormatFilesFailure
+
+// 目录级 fmt 只依赖包根标记，不解析清单和模块依赖；
+// 这样格式化和类型检查保持解耦，单个模块的类型错误不会阻断其他文件格式化。
+export function collectPackageFormatFiles(
+  inputPath: string
+): PackageFormatFilesResult {
+  const root = resolve(inputPath)
+  if (!isFile(join(root, "dolang.json"))) {
+    return {
+      ok: false,
+      diagnostics: [
+        projectDiagnostic(
+          "E5002",
+          `目录不是包根：缺少 dolang.json`,
+          root,
+          "请传入包含 dolang.json 的包根目录"
+        )
+      ]
+    }
+  }
+
+  const srcDirectory = join(root, "src")
+  if (!isDirectory(srcDirectory)) {
+    return {
+      ok: true,
+      files: [],
+      diagnostics: []
+    }
+  }
+
+  const collection = collectSourceFiles(srcDirectory)
+  return {
+    ok: true,
+    files: collection.files,
+    diagnostics: collection.diagnostics
+  }
+}
+
 interface LoadedManifest {
   manifestPath: string
   manifest: PackageManifest

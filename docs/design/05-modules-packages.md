@@ -1,6 +1,6 @@
 # 模块、包与兼容性设计
 
-> 状态：1.5.1～1.5.5 已实现模块、多文件运行、依赖解析与 lockfile 校验；包仓库、下载与安装待后续阶段
+> 状态：1.5.1～1.5.6 已实现模块、多文件运行、依赖解析、lockfile 校验与文档同步；1.5 收口已补目录级 `fmt`，包仓库、下载与安装待后续阶段
 > 关联任务：T9、T10、T17
 
 ## 1. 目标
@@ -213,7 +213,7 @@ import my_app.math.vector as vector
 - `dolang test <file.do>`：初始化该文件及依赖，只运行该文件的 `test` 块。
 - `dolang test <package-dir>`：初始化包内全部模块一次，再运行全部 `test` 块。
 - `dolang fmt <file.do>`：只格式化该文件。
-- `dolang fmt <package-dir>`：格式化包内 `src/` 下全部 `.do` 文件，不修改 `dolang.json` 和 `dolang.lock.json`。
+- `dolang fmt <package-dir>`：递归格式化包内 `src/` 下全部 `.do` 文件，不处理包外文件；只要求包根存在 `dolang.json`，不解析清单依赖或跨模块类型。
 - `dolang parse <file.do>`：首版只解析单个文件，不展开包依赖。
 - 目录参数必须是包根目录；首版不隐式使用当前目录，仍要求显式路径。
 - 退出码保持现有约定：`0` 成功，`1` 诊断/测试/格式检查失败，`2` 用法或文件读取失败。
@@ -235,7 +235,7 @@ import my_app.math.vector as vector
 | `checker.ts` | 名称解析扩展到模块作用域；增加导出/私有检查、公开 API 闭包、导入循环和 `impl` 归属检查 |
 | `compiler.ts` | 支持多模块依赖图、模块级全局状态、确定性初始化顺序和限定符号解析 |
 | `vm.ts` | 增加模块注册表、模块初始化状态和模块级全局槽位 |
-| `cli` | 支持文件与包目录输入、清单发现、`entry`、包级 `check` / `test` / `fmt` / `run` |
+| `cli` | 支持文件与包目录输入、清单发现、`entry`、包级 `check` / `test` / `run` / `fmt` |
 | `diagnostics.ts` | 诊断包含模块路径、文件路径、导入链和包清单字段路径 |
 | `formatter.ts` | 规范 import 置顶、export 修饰、模块别名和限定名称 |
 | `astOutput.ts` | 序列化 import/export、模块别名和限定名称 |
@@ -301,7 +301,7 @@ import my_app.math.vector as vector
 9. lockfile 固定使用 `dolang.lock.json`，记录确定性包图、每包直接依赖边、来源和校验和。
 10. `std` 是保留的内置包，不写入用户依赖和 lockfile。
 11. `impl` 必须位于目标类型模块；目标为内置类型时位于接口模块。
-12. `dolang check/test/fmt/run` 支持文件与包目录输入；`parse` 首版只处理单文件。
+12. `dolang check/test/run/fmt` 支持文件与包目录输入；`parse` 首版只处理单文件。
 13. workspace / monorepo、path/git 依赖和多主版本留待后续包管理器阶段。
 
 ### 6.2 后续单独立项
@@ -334,7 +334,7 @@ import my_app.math.vector as vector
 - 未导出的声明不能被其他模块访问；公开 API 中出现私有类型时报 `E3056`。
 - 模块循环依赖报 `E3053`，诊断包含完整循环路径。
 - 模块初始化顺序确定且每个模块只执行一次；测试模式共享初始化后的模块状态。
-- `dolang check <package-dir>`、`dolang test <package-dir>`、`dolang fmt <package-dir>` 和 `dolang run <package-dir>` 按包模式工作。
+- `dolang check <package-dir>`、`dolang test <package-dir>`、`dolang run <package-dir>` 和 `dolang fmt <package-dir>` 按包模式工作。
 - `dolang check <file.do>`、`dolang run <file.do>`、`dolang test <file.do>` 保持单文件兼容。
 - `dolang.json` 与 `dolang.lock.json` 的字段、排序和错误诊断有明确测试覆盖。
 - 标准库保留包 `std` 不能被用户包占用。

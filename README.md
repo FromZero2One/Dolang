@@ -16,6 +16,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - 列表内置函数：`len`、`push`、`pop`、`range`
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
+- 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -61,12 +62,12 @@ dolang --version
 ## 命令行操作手册
 
 ```text
-dolang check <file> [--json] [--deny-warnings]
-dolang run <file> [--json] [--deny-warnings]
-dolang test <file> [--json] [--deny-warnings]
+dolang check <file|dir> [--json] [--deny-warnings]
+dolang run <file|dir> [--json] [--deny-warnings]
+dolang test <file|dir> [--json] [--deny-warnings]
 dolang parse <file> [--json] [--types]
-dolang fmt <file> [--check]
-dolang fmt --check <file>
+dolang fmt <file|dir> [--check]
+dolang fmt --check <file|dir>
 dolang --help
 dolang --version
 ```
@@ -93,6 +94,12 @@ dolang fmt --check examples/loops.do
 
 # 原地格式化文件
 dolang fmt examples/loops.do
+
+# 包目录：目录内需有 dolang.json
+dolang check path/to/package
+dolang run path/to/package
+dolang test path/to/package
+dolang fmt path/to/package
 ```
 
 退出码：
@@ -102,6 +109,8 @@ dolang fmt examples/loops.do
 - `2`：用法错误或文件读取失败
 
 `--json` 只改变诊断输出格式，不改变程序输出或测试结果。`--deny-warnings` 会把 warning 升级为 error。
+
+`check`、`run`、`test` 和 `fmt` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
 
 ## 语言速查
 
@@ -125,6 +134,31 @@ let numbers: [Int] = [1, 2, 3]
 - `Set[T]`：集合；首版元素仅支持 `Int`、`String`、`Bool`
 
 `let` 不可重新绑定，`var` 可重新绑定。列表是引用值：`let` 只冻结变量绑定，不冻结列表内容。
+
+### 模块与包
+
+一个 `.do` 文件是一个模块；包根由 `dolang.json` 标识，模块位于 `src/`，模块路径为 `包名.相对路径`。顶层声明默认私有，使用 `export` 导出：
+
+```text
+import my_app.math.vector
+import my_app.math.vector as vector
+
+export fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+export struct Point {
+    x: Int
+    y: Int
+}
+
+let point = vector.Point { x: 1, y: 2 }
+let total = vector.add(1, 2)
+```
+
+`import` 必须位于模块顶部；未写 `as` 时别名取模块路径最后一段。首版不支持相对导入、选择性导入和重导出。跨模块类型、枚举、接口和泛型使用限定名称，例如 `vector.Point`、`vector.Box[Int]`、`vector.Shape.Circle(...)`。
+
+包清单 `dolang.json` 使用严格 JSON，至少包含 `schema_version`、`name`、`version` 和 `language`，可选 `entry` 与 `dependencies`。依赖约束支持精确版本、`^` 和 `~`；存在 `dolang.lock.json` 时会严格校验。当前只实现依赖解析与 lockfile 校验，不访问网络、不下载或安装包。
 
 ### 枚举与 `match`
 
@@ -399,7 +433,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -412,7 +446,9 @@ npm test
 - 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
 - 字符串插值、切片语法和标准库字符串函数
-- 模块、多文件、文件/网络/环境变量访问
+- 相对导入、选择性导入和重导出
+- 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
+- 文件/网络/环境变量访问
 - JIT 与原生编译后端
 
-`switch`、`null`、`const`、`import` 目前是预留关键字，使用时报 `E2002`。
+`switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。
