@@ -116,7 +116,13 @@ export const PRELUDE_STRUCT_NAMES = new Set([
   "Error"
 ])
 
+export const BUILTIN_COLLECTION_TYPE_NAMES = new Set([
+  "Map",
+  "Set"
+])
+
 export const PRELUDE_TYPE_NAMES = new Set([
   ...PRELUDE_ENUM_NAMES,
-  ...PRELUDE_STRUCT_NAMES
+  ...PRELUDE_STRUCT_NAMES,
+  ...BUILTIN_COLLECTION_TYPE_NAMES
 ])

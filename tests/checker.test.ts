@@ -1646,6 +1646,132 @@ test("预置泛型类型缺少期望类型时报 E3032", () => {
   )
 })
 
+test("集合类型解析与透明别名", () => {
+  const checked = checkSource(
+    "type StringMap = Map[String, Int]\n" +
+      "type IntSet = Set[Int]\n" +
+      "fn identity_map(value: StringMap) -> Map[String, Int] {\n" +
+      "    return value\n" +
+      "}\n" +
+      "fn identity_set(value: IntSet) -> Set[Int] {\n" +
+      "    return value\n" +
+      "}\n" +
+      "fn nested(value: Map[String, Set[Int]]) -> Map[String, Set[Int]] {\n" +
+      "    return value\n" +
+      "}\n" +
+      "fn option_map(value: Option[Map[String, Int]]) -> Option[Map[String, Int]] {\n" +
+      "    return value\n" +
+      "}\n"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+  const mapFn = checked.program.statements[2] as FnDecl
+  const setFn = checked.program.statements[3] as FnDecl
+  assert.equal(mapFn.params[0].type, "Map[String, Int]")
+  assert.equal(mapFn.type, "Map[String, Int]")
+  assert.equal(setFn.params[0].type, "Set[Int]")
+  assert.equal(setFn.type, "Set[Int]")
+})
+
+test("Map 值类型和泛型值参数", () => {
+  const checked = checkSource(
+    "fn option_value(value: Map[String, Option[Int]]) -> Map[String, Option[Int]] {\n" +
+      "    return value\n" +
+      "}\n" +
+      "fn list_value(value: Map[Int, [String]]) -> Map[Int, [String]] {\n" +
+      "    return value\n" +
+      "}\n" +
+      "fn nested_value(value: Map[Bool, Map[String, Bool]]) -> Map[Bool, Map[String, Bool]] {\n" +
+      "    return value\n" +
+      "}\n" +
+      "fn generic_value[T](value: Map[String, T]) -> Map[String, T] {\n" +
+      "    return value\n" +
+      "}\n"
+  )
+
+  assert.equal(checked.diagnostics.length, 0)
+})
+
+test("集合类型实参数量与 Void 校验", () => {
+  assert.deepEqual(codes("let value: Map = 0"), ["E3031"])
+  assert.deepEqual(codes("let value: Map[Int] = 0"), ["E3031"])
+  assert.deepEqual(
+    codes("let value: Set[Int, String] = 0"),
+    ["E3031"]
+  )
+  assert.deepEqual(
+    codes("let value: Map[String, Void] = 0"),
+    ["E3010"]
+  )
+  assert.deepEqual(
+    codes("let value: Map[Void, Int] = 0"),
+    ["E3010"]
+  )
+  assert.deepEqual(codes("let value: Set[Void] = 0"), ["E3010"])
+  assert.deepEqual(
+    codes("let value: Map[String, [Void]] = 0"),
+    ["E3010"]
+  )
+})
+
+test("集合键类型限制", () => {
+  assert.deepEqual(
+    codes("let value: Map[Float, Int] = 0"),
+    ["E3045"]
+  )
+  assert.deepEqual(codes("let value: Set[Float] = 0"), [
+    "E3045"
+  ])
+  assert.deepEqual(
+    codes("let value: Map[[Int], String] = 0"),
+    ["E3045"]
+  )
+  assert.deepEqual(
+    codes(
+      "struct Key { value: Int }\n" +
+        "let value: Map[Key, Int] = 0"
+    ),
+    ["E3045"]
+  )
+  assert.deepEqual(
+    codes(
+      "enum Key { A }\n" +
+        "let value: Set[Key] = 0"
+    ),
+    ["E3045"]
+  )
+  assert.deepEqual(
+    codes(
+      "fn f[T](value: Map[T, Int]) -> Void {}"
+    ),
+    ["E3045"]
+  )
+  assert.deepEqual(
+    codes("fn f[T](value: Set[T]) -> Void {}"),
+    ["E3045"]
+  )
+})
+
+test("集合类型名保留与值位置", () => {
+  assert.deepEqual(codes("let Map = 1"), ["E3013"])
+  assert.deepEqual(
+    codes("fn Set() -> Void {}"),
+    ["E3013"]
+  )
+  assert.deepEqual(
+    codes("struct Map { value: Int }"),
+    ["E3013"]
+  )
+  assert.deepEqual(codes("enum Set { A }"), ["E3013"])
+  assert.deepEqual(codes("type Map = Int"), ["E3013"])
+  assert.deepEqual(
+    codes("fn f[Map](value: Int) -> Void {}"),
+    ["E3030"]
+  )
+  assert.deepEqual(codes("let value = Map"), ["E3002"])
+  assert.deepEqual(codes("let value = Set"), ["E3002"])
+})
+
 test("接口与实现声明通过检查", () => {
   assert.deepEqual(
     codes(

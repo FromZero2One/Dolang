@@ -47,6 +47,7 @@ import {
   containsVoidType,
   ERROR_TYPE,
   formatType,
+  isHashableKeyType,
   isListType,
   isNumericType,
   isPrimitiveType,
@@ -54,6 +55,8 @@ import {
   isTypeVariable,
   enumType,
   listType,
+  mapType,
+  setType,
   substituteType,
   typeVariable,
   typesEqual
@@ -92,7 +95,9 @@ const RESERVED_NAMES = new Set([
   "Void",
   "Option",
   "Result",
-  "Error"
+  "Error",
+  "Map",
+  "Set"
 ])
 
 const BUILTIN_FUNCTIONS = new Set([
@@ -325,6 +330,7 @@ class Checker {
   #implTargets = new Map<ImplDecl, Type>()
   #typeParametersById = new Map<number, TypeParameterSymbol>()
   #reportedSelfSpans = new Set<string>()
+  #reportedCollectionKeySpans = new Set<string>()
   #resolvedTypes = new Map<string, Type>()
   #resolvedTypeDeclarations = new Set<string>()
   #resolvingTypes = new Set<string>()
@@ -1040,6 +1046,14 @@ class Checker {
       return this.#resolveAlias(node.name, node.span)
     }
 
+    if (node.name === "Map" || node.name === "Set") {
+      return this.#resolveCollectionType(
+        node,
+        typeEnvironment,
+        selfType
+      )
+    }
+
     const iface = this.#interfaces.get(node.name)
     if (iface !== undefined) {
       this.#report(
@@ -1160,6 +1174,71 @@ class Checker {
       "先声明 type、struct 或 enum，或检查类型名拼写"
     )
     return ERROR_TYPE
+  }
+
+  #resolveCollectionType(
+    node: NamedTypeNode,
+    typeEnvironment: TypeEnvironment,
+    selfType?: Type
+  ): Type {
+    const args = this.#resolveTypeArguments(
+      node.args,
+      typeEnvironment,
+      selfType
+    )
+    const expectedArity = node.name === "Map" ? 2 : 1
+
+    if (
+      !this.#checkTypeArity(
+        node.name,
+        args,
+        expectedArity,
+        node.span
+      )
+    ) {
+      return ERROR_TYPE
+    }
+
+    if (args.some((arg) => arg === ERROR_TYPE)) {
+      return ERROR_TYPE
+    }
+
+    if (
+      args.some(
+        (arg) =>
+          arg === "Void" || containsVoidType(arg)
+      )
+    ) {
+      this.#report(
+        "E3010",
+        `${node.name} 的类型实参不能包含 Void`,
+        node.span,
+        "为集合类型提供非 Void 的类型实参"
+      )
+      return ERROR_TYPE
+    }
+
+    const keyType = args[0]
+    if (!isHashableKeyType(keyType)) {
+      const keySpan = node.args[0].span
+      const key = `${keySpan.file}:${keySpan.line}:${keySpan.column}:${keySpan.length}`
+      if (!this.#reportedCollectionKeySpans.has(key)) {
+        this.#reportedCollectionKeySpans.add(key)
+        this.#report(
+          "E3045",
+          node.name === "Map"
+            ? `Map 的键类型不支持哈希：${formatType(keyType)}`
+            : `Set 的元素类型不支持哈希：${formatType(keyType)}`,
+          keySpan,
+          "首版仅支持 Int、String 或 Bool 作为 Map 键或 Set 元素"
+        )
+      }
+      return ERROR_TYPE
+    }
+
+    return node.name === "Map"
+      ? mapType(args[0], args[1])
+      : setType(args[0])
   }
 
   #resolveTypeArguments(
@@ -5665,6 +5744,7 @@ class Checker {
   #isTypeName(name: string): boolean {
     return (
       isPrimitiveType(name) ||
+      PRELUDE_TYPE_NAMES.has(name) ||
       this.#currentTypeEnvironment.has(name) ||
       this.#typeAliases.has(name) ||
       this.#structs.has(name) ||

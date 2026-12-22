@@ -115,6 +115,49 @@ export function listType(elementType: Type): TypeApp {
   }
 }
 
+export function isMapType(type: Type): type is TypeApp {
+  return (
+    isTypeApp(type) &&
+    type.name === "Map" &&
+    type.args.length === 2
+  )
+}
+
+export function mapType(
+  keyType: Type,
+  valueType: Type
+): TypeApp {
+  return {
+    kind: "typeApp",
+    name: "Map",
+    args: [keyType, valueType]
+  }
+}
+
+export function isSetType(type: Type): type is TypeApp {
+  return (
+    isTypeApp(type) &&
+    type.name === "Set" &&
+    type.args.length === 1
+  )
+}
+
+export function setType(elementType: Type): TypeApp {
+  return {
+    kind: "typeApp",
+    name: "Set",
+    args: [elementType]
+  }
+}
+
+export function isHashableKeyType(type: Type): boolean {
+  return (
+    type === "Int" ||
+    type === "String" ||
+    type === "Bool"
+  )
+}
+
 export function structType(name: string): TypeApp {
   return {
     kind: "typeApp",
