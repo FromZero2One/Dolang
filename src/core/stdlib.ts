@@ -1,9 +1,15 @@
 import {
   BUILTIN_STD_STRING_FIND,
+  BUILTIN_STD_STRING_FROM_UTF8,
+  BUILTIN_STD_STRING_GRAPHEME_LEN,
+  BUILTIN_STD_STRING_GRAPHEMES,
   BUILTIN_STD_STRING_JOIN,
+  BUILTIN_STD_STRING_NORMALIZE_NFC,
+  BUILTIN_STD_STRING_NORMALIZE_NFD,
   BUILTIN_STD_STRING_REPLACE,
   BUILTIN_STD_STRING_SLICE,
   BUILTIN_STD_STRING_SPLIT,
+  BUILTIN_STD_STRING_TO_BYTES,
   BUILTIN_STD_STRING_TO_LOWER,
   BUILTIN_STD_STRING_TO_UPPER,
   BUILTIN_STD_STRING_TRIM
@@ -71,6 +77,14 @@ const OPTION_INT: Type = {
 
 const STRING_LIST = listType("String")
 
+const INT_LIST = listType("Int")
+
+const RESULT_STRING_ERROR: Type = {
+  kind: "typeApp",
+  name: "Result",
+  args: ["String", "Error"]
+}
+
 const STRING_MODULE: StandardLibraryModule = {
   exports: createExports([
     functionExport(
@@ -100,7 +114,33 @@ const STRING_MODULE: StandardLibraryModule = {
     ),
     functionExport("trim", ["String"], "String"),
     functionExport("to_lower", ["String"], "String"),
-    functionExport("to_upper", ["String"], "String")
+    functionExport("to_upper", ["String"], "String"),
+    functionExport(
+      "normalize_nfc",
+      ["String"],
+      "String"
+    ),
+    functionExport(
+      "normalize_nfd",
+      ["String"],
+      "String"
+    ),
+    functionExport("to_bytes", ["String"], INT_LIST),
+    functionExport(
+      "from_utf8",
+      [INT_LIST],
+      RESULT_STRING_ERROR
+    ),
+    functionExport(
+      "graphemes",
+      ["String"],
+      STRING_LIST
+    ),
+    functionExport(
+      "grapheme_len",
+      ["String"],
+      "Int"
+    )
   ]),
   builtins: new Map([
     ["slice", BUILTIN_STD_STRING_SLICE],
@@ -110,7 +150,22 @@ const STRING_MODULE: StandardLibraryModule = {
     ["join", BUILTIN_STD_STRING_JOIN],
     ["trim", BUILTIN_STD_STRING_TRIM],
     ["to_lower", BUILTIN_STD_STRING_TO_LOWER],
-    ["to_upper", BUILTIN_STD_STRING_TO_UPPER]
+    ["to_upper", BUILTIN_STD_STRING_TO_UPPER],
+    [
+      "normalize_nfc",
+      BUILTIN_STD_STRING_NORMALIZE_NFC
+    ],
+    [
+      "normalize_nfd",
+      BUILTIN_STD_STRING_NORMALIZE_NFD
+    ],
+    ["to_bytes", BUILTIN_STD_STRING_TO_BYTES],
+    ["from_utf8", BUILTIN_STD_STRING_FROM_UTF8],
+    ["graphemes", BUILTIN_STD_STRING_GRAPHEMES],
+    [
+      "grapheme_len",
+      BUILTIN_STD_STRING_GRAPHEME_LEN
+    ]
   ])
 }
 

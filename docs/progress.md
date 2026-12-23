@@ -1,9 +1,9 @@
 # Do 语言开发进度
 
-> 更新时间：2026-12-22
+> 更新时间：2026-12-23
 > 当前版本：`0.6.0`
-> 当前阶段：1.6.1a 标准库基础设施与 `std.string` 已实现并验证；待提交
-> 最近功能提交：`371b164 模块与多文件项目支持 :`
+> 当前阶段：1.6.1b Unicode 字符串操作已实现并验证；待提交
+> 最近功能提交：`fa088f6 1.6.1a 标准库基础与字符串函数 :`
 > Git 状态：分支和远端同步状态以实际 Git 查询为准，本文不长期记录易变状态
 
 ## 当前阶段
@@ -22,6 +22,7 @@
 - 1.5.6 文档同步与阶段回归已完成：`spec.md`、`llms.txt`、`README.md`、路线图、设计索引和进度文档已同步 1.5 模块与包能力；当时将目录级 `fmt` 记录为待确认缺口。
 - 1.5.7 目录级 `fmt` 收口已完成：`dolang fmt <package-dir>` 递归格式化 `src/` 下全部 `.do` 文件，`--check` 支持多文件 unified diff，单文件语法错误不阻断其他文件。
 - 1.6.1a 标准库基础设施与 `std.string` 已完成：`std` 作为内建保留包，首批提供八个字符串基础函数，标准库模块不进入用户模块图、包依赖或 lockfile。
+- 1.6.1b Unicode 字符串操作已完成：`std.string` 新增 NFC / NFD 规范化、UTF-8 字节转换和字素簇操作，非法 UTF-8 通过 `Err(Error)` 显式返回。
 - 已有功能示例已补充到 `examples/`，覆盖类型、字符串、结构体、枚举、泛型、预置类型、错误传播、接口、约束、Map 和 Set。
 - 编译器架构与实现建议已整理并提交；统一编译流水线和 Formatter 解耦已实现。
 
@@ -140,8 +141,10 @@
 - 1.6.1a 已完成：新增内建标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入，编译器将标准库函数调用编译为内置调用，VM 实现对应运行时语义。
 - `std` 是工具链内建保留包；标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
 - 首批 `std.string` API：`slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower`、`to_upper`。
+- 1.6.1b 新增 `std.string` API：`normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes`、`grapheme_len`。
 - `slice`、`find`、`replace`、`split` 和 `trim` 按 Unicode 码点或 Unicode `White_Space` 定义；`slice` 越界报 `E4006`，空分隔符、空替换和查找缺失均有专项测试。
-- 尚未实现 `std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`，也未实现 Unicode 规范化、UTF-8 转换、字素簇操作、资源生命周期和权限模型。
+- `from_utf8` 严格校验 UTF-8：非法或截断序列、超出 0–255 的字节返回 `Err(Error { code: "invalid_utf8" })`，不报运行时故障，不剥离 BOM；字素簇按 UAX #29 默认规则分割。
+- 尚未实现 `std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`，也未实现资源生命周期和权限模型。
 
 ### 编译流水线收口（A 方案）
 
@@ -165,7 +168,7 @@
 - `examples/structs_and_enums.do`：结构体、字段赋值、枚举和 `match`。
 - `examples/generics_and_results.do`：泛型、`Option`、`Result` 和 `Error`。
 - `examples/interfaces.do`：接口、显式 `impl`、`Self` 和泛型约束。
-- `examples/stdlib.do`：`std.string` 基础字符串函数。
+- `examples/stdlib.do`：`std.string` 基础与 Unicode 字符串函数。
 
 ### 已提交设计文档
 
@@ -182,7 +185,7 @@
 
 ## 验证状态
 
-- `node --test`：419 项全部通过。
+- `node --test`：423 项全部通过。
 - `git diff --check`：通过。
 - 1.5.1 包与模块基础层测试通过：模块路径、依赖图、循环依赖、清单校验、包根发现、模块枚举和入口解析。
 - 1.5.2 多模块语法与检查测试通过：import/export 解析与格式化、跨模块函数/`let`/泛型检查、私有访问与别名冲突诊断、依赖闭包、包模式检查和 AST 输出。
@@ -192,6 +195,7 @@
 - 1.5.6 文档同步与回归通过：`spec.md` / `llms.txt` 代码块一致性、README 与设计文档边界核对、完整测试套件通过。
 - 1.5.7 目录级 `fmt` 测试通过：包根目录递归格式化、`--check` 多文件 diff、忽略包外文件、单文件语法错误不阻断其他文件、非包根目录报 `E5002`。
 - 1.6.1a 标准库测试通过：`std.string` 八个基础函数、空分隔符、空替换、查找缺失、类型与未知函数诊断、切片越界 `E4006`、标准库模块不进入用户模块图，以及文档代码块和 `examples/stdlib.do`。
+- 1.6.1b Unicode 字符串测试通过：NFC / NFD 规范化、UTF-8 编码往返、非法与截断序列及越界字节返回 `invalid_utf8`、BOM 保留、字素簇分割（ZWJ emoji、组合字符、旗帜）、类型诊断，以及 `spec.md` / `llms.txt` 代码块和 `examples/stdlib.do`。
 - 1.4.1 类型检查测试通过：集合类型解析、键限制、保留名与诊断。
 - 1.4.2 Map 测试通过：解析、类型推断与约束、字节码、运行时索引读写、`E4008`、内置函数、三种键类型、重复键覆盖、嵌套值与引用语义。
 - 1.4.3 Set 测试通过：解析、类型推断与约束、字节码、运行时内置函数、重复元素、插入顺序、列表快照、引用语义与打印格式。
@@ -215,11 +219,11 @@
 - `Map` 首版不支持 `==` / `!=` 和 `for` 直接遍历。
 - `Set` 首版不支持 `==` / `!=`、`for` 直接遍历和索引访问；需要遍历时使用 `set_values`。
 - 包依赖解析器和 lockfile 校验已实现；网络下载、安装、包仓库、path/git 依赖和 `dolang resolve` 命令尚未实现。
-- 标准库当前只实现 `std.string` 基础函数；`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`、Unicode 规范化、UTF-8 转换、字素簇操作、资源生命周期和权限模型尚未实现。
+- 标准库当前只实现 `std.string`（基础函数与 Unicode 字符串函数）；`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`、资源生命周期和权限模型尚未实现；`std.string` 尚不提供字符串插值、NFKC / NFKD 规范化和独立 `Bytes` 类型。
 
 ## 文档同步
 
-以下文档已同步到 1.3 预置类型与 `?` 错误传播、1.4 集合、1.5 模块与包和 1.6.1a 标准库基础：
+以下文档已同步到 1.3 预置类型与 `?` 错误传播、1.4 集合、1.5 模块与包、1.6.1a 标准库基础和 1.6.1b Unicode 字符串操作：
 
 - `docs/spec.md`
 - `docs/llms.txt`
@@ -238,13 +242,21 @@
 ### 当前待办
 
 - 1.5.6 文档同步与阶段回归已完成。
-- 1.6.1a 标准库基础设施与 `std.string` 已实现并验证；下一步继续 1.6 的 Unicode 字符串操作、I/O、资源生命周期和权限模型。
+- 1.6.1a 标准库基础设施与 `std.string` 已完成、验证并提交。
+- 1.6.1b Unicode 字符串操作已实现并验证；待提交。下一步继续 1.6 的 I/O、资源生命周期和权限模型。
+
+### 本次会话交接（2026-12-23）
+
+- 已完成 1.6.1b：`std.string` 新增 `normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes`、`grapheme_len`。
+- 完整回归 `node --test` 423 项全部通过，`git diff --check` 通过。
+- 1.6.1b 尚未提交，提交信息需先过目；`docs/progress.md` 与本次改动一并待提交。
+- 下次继续时从 1.6 的 `std.math` / `std.collections`、`std.io`、`std.fs` + 权限模型、`use` + `Closeable` 开始，先确认下一子任务的具体方案，再进入实现。
 
 ### 后续顺序
 
 1. 1.4 集合与数据建模：1.4.1～1.4.4 已完成。
 2. 1.5 模块与多文件项目：1.5.1～1.5.5 实现、1.5.6 文档同步与回归、1.5.7 目录级 `fmt` 收口已完成。
-3. 1.6 标准库与 I/O：1.6.1a `std.*` 基础与 `std.string` 已完成；继续 Unicode 字符串操作、I/O、`use` / `Closeable` 和权限模型。
+3. 1.6 标准库与 I/O：1.6.1a `std.*` 基础与 `std.string`、1.6.1b Unicode 字符串操作已完成；继续 I/O、`use` / `Closeable` 和权限模型。
 4. 1.7 开发工具链：REPL、LSP、调试器、`vet`、`doc`、`watch`。
 5. 1.8 生态与性能：包管理、原生/WASM 后端、FFI、基准测试和并发路线。
 
@@ -259,7 +271,8 @@
 - 1.5.5 包依赖解析与 lockfile 已完成并验证；提交状态以实际 Git 查询为准。
 - 1.5.6 文档同步与阶段回归已完成并验证。
 - 1.5.7 目录级 `fmt` 收口已完成并验证；提交状态以实际 Git 查询为准。
-- 1.6.1a 标准库基础设施与 `std.string` 已完成并验证；提交状态以实际 Git 查询为准。
+- 1.6.1a 标准库基础设施与 `std.string` 已完成、验证并提交（`fa088f6`）。
+- 1.6.1b Unicode 字符串操作已完成并验证；提交状态以实际 Git 查询为准。
 - 1.3 第一批功能提交已完成（`72beca7`），功能示例提交已完成（`95af398`），错误传播提交已完成（`e5dddf4`），错误传播运行验收已完成（`b912a9c`）。
 - 1.4.1 集合类型与键规则已完成（`3b90e04`），1.4.2～1.4.3 集合端到端已完成（`b203fb1`）。
 - 分支和远端同步状态在每次提交或推送前重新查询，不沿用本文记录。

@@ -296,6 +296,12 @@ not
 | `trim` | `(value: String) -> String` | 去除首尾 Unicode `White_Space` 字符 |
 | `to_lower` | `(value: String) -> String` | 按 Unicode 默认规则转小写，不做区域特化 |
 | `to_upper` | `(value: String) -> String` | 按 Unicode 默认规则转大写，不做区域特化 |
+| `normalize_nfc` | `(value: String) -> String` | 按 Unicode NFC 规范化 |
+| `normalize_nfd` | `(value: String) -> String` | 按 Unicode NFD 分解 |
+| `to_bytes` | `(value: String) -> [Int]` | 转为 UTF-8 字节列表，元素范围为 0–255 |
+| `from_utf8` | `(bytes: [Int]) -> Result[String, Error]` | 严格解码 UTF-8；非法或截断序列、越界字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM |
+| `graphemes` | `(value: String) -> [String]` | 按扩展字素簇（UAX #29 默认规则）分割；空串返回 `[]` |
+| `grapheme_len` | `(value: String) -> Int` | 字素簇数量，恒等于 `len(graphemes(value))` |
 
 ```do
 import std.string
@@ -304,6 +310,18 @@ assert(string.slice("a😀bc", 1, 3) == "😀b")
 assert(string.join(string.split("a,b,c", ","), "|") == "a|b|c")
 assert(string.trim(" \t\nhello　") == "hello")
 assert(string.to_lower("DoLang") == "dolang")
+
+let bytes = string.to_bytes("A😀")
+assert(len(bytes) == 5)
+
+let decoded = match string.from_utf8(bytes) {
+    Result.Ok(text) => text
+    Result.Err(error) => "error:" + error.code
+}
+assert(decoded == "A😀")
+
+assert(string.normalize_nfc("é") == "é")
+assert(string.grapheme_len("👨‍👩‍👧‍👦") == 1)
 ```
 
 ## 6. 错误码
@@ -642,7 +660,7 @@ let value = Option.Some(1)?
 
 - `switch`、`null`、`const`
 - Map / Set 的 `==` / `!=`、Map 直接 `for` 遍历、Set 直接 `for` 遍历和索引访问、非可哈希键
-- 字符串插值、切片语法、Unicode 规范化与编码转换
+- 字符串插值、切片语法、NFKC / NFKD 兼容性规范化与独立 `Bytes` 类型
 - `&&`、`||`、`!`、复合赋值、自增自减、三元表达式、一元 `+`
 - 递归枚举、泛型类型别名、调用点显式类型实参、接口值、动态分派、默认方法、接口继承、多接口约束、泛型 `impl`、泛型方法、关联类型、闭包、一等函数
 - 标准错误接口与更多可传播类型

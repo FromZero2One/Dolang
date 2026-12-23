@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
-- 标准库基础：内建 `std.string` 的切片、查找、替换、分割、连接、裁剪和大小写转换
+- 标准库基础：内建 `std.string` 的切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -387,6 +387,12 @@ print(indexes)
 | `trim` | `(value: String) -> String` | 去除首尾 Unicode `White_Space` 字符 |
 | `to_lower` | `(value: String) -> String` | 按 Unicode 默认规则转小写，不做区域特化 |
 | `to_upper` | `(value: String) -> String` | 按 Unicode 默认规则转大写，不做区域特化 |
+| `normalize_nfc` | `(value: String) -> String` | 按 Unicode NFC 规范化 |
+| `normalize_nfd` | `(value: String) -> String` | 按 Unicode NFD 分解 |
+| `to_bytes` | `(value: String) -> [Int]` | 转为 UTF-8 字节列表，元素范围为 0–255 |
+| `from_utf8` | `(bytes: [Int]) -> Result[String, Error]` | 严格解码 UTF-8；非法或截断序列、越界字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM |
+| `graphemes` | `(value: String) -> [String]` | 按扩展字素簇（UAX #29 默认规则）分割；空串返回 `[]` |
+| `grapheme_len` | `(value: String) -> Int` | 字素簇数量，恒等于 `len(graphemes(value))` |
 
 ### 测试
 
@@ -460,7 +466,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪和大小写转换；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -472,7 +478,7 @@ npm test
 - 标准错误接口与更多可传播类型
 - 列表、结构体与枚举 `==` / `!=`
 - 列表推导式
-- 字符串插值、切片语法、Unicode 规范化与编码转换
+- 字符串插值、切片语法、NFKC / NFKD 兼容性规范化与独立 `Bytes` 类型
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 文件/网络/环境变量访问

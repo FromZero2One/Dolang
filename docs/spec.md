@@ -575,7 +575,7 @@ test "fib 前几项" {
 - 字符串索引从 0 开始；负索引和越界报运行时错误 `E4006`。
 - 字符串不支持索引赋值；`s[i] = value` 报类型错误 `E3008`。
 - `to_string` 只接受 `Int`、`Float`、`String`、`Bool`；`Float` 的格式与 `print` 一致。
-- 字符串比较不自动做 Unicode 规范化；大小写转换由 `std.string.to_lower` / `std.string.to_upper` 显式提供，Unicode 规范化与编码转换尚未实现。
+- 字符串比较不自动做 Unicode 规范化；大小写转换、NFC / NFD 规范化和 UTF-8 编码转换由 `std.string` 显式提供（见第 20 节）。
 
 ```do
 let text = "a🙂b"
@@ -873,13 +873,13 @@ dolang --version
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
-- 标准库基础：内建 `std.*` 模块解析与 `std.string` 基础字符串函数（见第 20 节）
+- 标准库基础：内建 `std.*` 模块解析与 `std.string` 字符串函数（见第 20 节）
 
 ### 11.2 本版不包含（后续阶段）
 
 - `switch`（已预留为关键字）
 - `null`、固定长度数组与切片
-- 字符串插值、切片语法、Unicode 规范化与编码转换
+- 字符串插值、切片语法、NFKC / NFKD 兼容性规范化与独立 `Bytes` 类型
 - `&&` / `||` / `!`、复合赋值、自增自减、三元表达式、一元 `+`
 - `const`（`let` 即不可变，已预留为关键字）
 - 递归结构体、递归枚举、递归泛型类型、泛型类型别名、调用点显式类型实参
@@ -912,6 +912,7 @@ dolang --version
 - **1.4 集合（已实现）** `Map[K, V]` / `Set[T]`、字面量、索引读写、内置函数、引用语义与诊断
 - **1.5 模块与包（已实现）** `import` / `export`、模块可见性、多文件编译、模块初始化、包清单、版本约束与 lockfile 校验
 - **1.6.1a 标准库基础（已实现）** 内建 `std.*` 模块解析与 `std.string` 首批基础函数
+- **1.6.1b Unicode 字符串操作（已实现）** `std.string` 增加 NFC / NFD 规范化、UTF-8 字节转换与字素簇操作
 
 ## 13. 变更记录
 
@@ -938,6 +939,7 @@ dolang --version
 - 2026-12-22：1.5 模块与包文档同步：补充 `import` / `export`、模块可见性、跨模块类型与限定名称、模块初始化、包清单、版本约束、lockfile、`E3050`～`E3061` 和 CLI 文件/包目录边界；网络下载与安装、path/git、workspace 和相对导入仍未实现。
 - 2026-12-22：1.5 收口：`dolang fmt` 支持包根目录，递归格式化 `src/` 下全部 `.do` 文件；`--check` 输出多文件 unified diff，单文件语法错误不阻断其他文件。
 - 2026-12-22：1.6.1a 标准库基础落地：`std` 作为内建保留包，`std.string` 提供 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower`、`to_upper`；标准库模块不进入用户模块图、依赖或 lockfile。
+- 2026-12-23：1.6.1b Unicode 字符串操作落地：`std.string` 新增 `normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes`、`grapheme_len`；`from_utf8` 严格校验 UTF-8，非法字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM；字素簇按 UAX #29 默认规则分割。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1544,7 +1546,7 @@ test "collections" {
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
-## 20. 1.6.1a 标准库基础与 `std.string`（已实现）
+## 20. 1.6.1a / 1.6.1b 标准库基础与 `std.string`（已实现）
 
 > 本节只描述当前已实现的首批标准库能力。`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time` 和 `std.env` 尚未实现。
 
@@ -1568,6 +1570,12 @@ test "collections" {
 | `trim` | `(value: String) -> String` | 去除首尾 Unicode `White_Space` 字符 |
 | `to_lower` | `(value: String) -> String` | 按 Unicode 默认规则转为小写，不做区域特化 |
 | `to_upper` | `(value: String) -> String` | 按 Unicode 默认规则转为大写，不做区域特化 |
+| `normalize_nfc` | `(value: String) -> String` | 按 Unicode NFC 规范化 |
+| `normalize_nfd` | `(value: String) -> String` | 按 Unicode NFD 分解 |
+| `to_bytes` | `(value: String) -> [Int]` | 转为 UTF-8 字节列表，元素范围为 0–255 |
+| `from_utf8` | `(bytes: [Int]) -> Result[String, Error]` | 严格解码 UTF-8；非法序列或越界字节返回 `Err(Error { code: "invalid_utf8", ... })` |
+| `graphemes` | `(value: String) -> [String]` | 按扩展字素簇（UAX #29 默认规则）分割；空串返回 `[]` |
+| `grapheme_len` | `(value: String) -> Int` | 字素簇数量，恒等于 `len(graphemes(value))` |
 
 ### 20.3 边界语义
 
@@ -1575,7 +1583,11 @@ test "collections" {
 - `find` 返回的索引按 Unicode 码点计数；空 `needle` 返回 `Option.Some(0)`。
 - `split` 对空 `value` 和非空分隔符返回 `[""]`；空 `value` 与空分隔符返回 `[]`。
 - `to_lower` / `to_upper` 不执行 Unicode 规范化，也不提供土耳其语等区域特化规则。
-- 当前不提供字符串插值、切片语法、Unicode 规范化、UTF-8 转换或字素簇操作。
+- `normalize_nfc` / `normalize_nfd` 只做 NFC / NFD，不提供 NFKC / NFKD 兼容性规范化。
+- `to_bytes` 把字符串编码为 UTF-8 字节列表；孤立代理码点按 UTF-8 标准替换为 U+FFFD。
+- `from_utf8` 严格校验字节序列：非法或截断的 UTF-8、以及超出 0–255 的元素都返回 `Err(Error { code: "invalid_utf8", ... })`，不报运行时故障；解码不剥离 BOM；空字节列表解码为 `""`。
+- `graphemes` / `grapheme_len` 按扩展字素簇分割，空串返回 `[]` 和 `0`；字素簇不等于码点，`len` 仍按码点数计算。
+- 当前不提供字符串插值、切片语法、NFKC / NFKD 规范化和独立 `Bytes` 类型。
 
 ```do
 import std.string
@@ -1592,11 +1604,25 @@ let found = match string.find("a😀bc", "😀") {
     Option.None => -1
 }
 assert(found == 1)
+
+let bytes = string.to_bytes("A😀")
+assert(len(bytes) == 5)
+
+let decoded = match string.from_utf8(bytes) {
+    Result.Ok(text) => text
+    Result.Err(error) => "error:" + error.code
+}
+assert(decoded == "A😀")
+
+assert(string.normalize_nfc("é") == "é")
+assert(string.normalize_nfd("é") == "é")
+assert(string.grapheme_len("👨‍👩‍👧‍👦") == 1)
+assert(string.grapheme_len("a😀b") == 3)
 ```
 
 ### 20.4 实现状态
 
 - 已新增标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入。
 - 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应字符串语义。
-- 已实现 `std.string` 八个基础函数、类型检查、运行时边界、模块图隔离和专项测试。
+- 已实现 `std.string` 十四个函数（八个基础函数加六个 Unicode 函数）、类型检查、运行时边界、模块图隔离和专项测试。
 - 尚未实现其他标准库模块、I/O、资源生命周期与权限模型。

@@ -1,6 +1,6 @@
 # 字符串与 Unicode 语义设计
 
-> 状态：T3 基础语义与 1.6.1a `std.string` 首批基础操作已落地；插值、Unicode 规范化、编码转换和字素簇操作待评审
+> 状态：T3 基础语义、1.6.1a `std.string` 基础操作与 1.6.1b Unicode 字符串操作已落地；插值、切片语法和 NFKC / NFKD 规范化待评审
 > 关联任务：T3、T13
 
 ## 1. 目标
@@ -123,6 +123,8 @@ let message = "hello ${name}"
 - `std.string.from_utf8(bytes)` 返回 `Result[String, Error]`
 - 非法 UTF-8 必须显式失败，不能替换为占位符
 
+1.6.1b 首版用 `[Int]` 表示字节序列（元素范围 0–255），独立 `Bytes` 类型留待后续；`from_utf8` 对非法或截断的 UTF-8、越界字节返回 `Err(Error { code: "invalid_utf8" })`，解码不剥离 BOM。
+
 ### 2.9 规范化
 
 核心语言不自动规范化：
@@ -136,7 +138,7 @@ let message = "hello ${name}"
 - `normalize_nfc`
 - `normalize_nfd`
 
-当前已实现 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower` 和 `to_upper`；规范化与编码转换尚未实现。
+当前已实现 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower`、`to_upper`、`normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes` 和 `grapheme_len`；NFKC / NFKD 规范化与字符串插值尚未实现。
 
 ## 3. 与诊断和格式化器的关系
 
@@ -180,4 +182,4 @@ let message = "hello ${name}"
 - `for ch in s` 按 Unicode 码点遍历，循环变量为 `String`。
 - `to_string(value)` 支持 `Int`、`Float`、`String`、`Bool`，不支持隐式转换。
 - 字符串不可变，`s[i] = value` 报 `E3008`。
-- 切片语法、字符串插值、Unicode 规范化和 `std.string` 留待后续任务。
+- Unicode 规范化和 `std.string` 已在 1.6.1a / 1.6.1b 落地；切片语法与字符串插值留待后续任务。

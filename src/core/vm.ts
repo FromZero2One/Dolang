@@ -15,10 +15,16 @@ import {
   BUILTIN_SET_REMOVE,
   BUILTIN_SET_VALUES,
   BUILTIN_STD_STRING_FIND,
+  BUILTIN_STD_STRING_FROM_UTF8,
+  BUILTIN_STD_STRING_GRAPHEME_LEN,
+  BUILTIN_STD_STRING_GRAPHEMES,
   BUILTIN_STD_STRING_JOIN,
+  BUILTIN_STD_STRING_NORMALIZE_NFC,
+  BUILTIN_STD_STRING_NORMALIZE_NFD,
   BUILTIN_STD_STRING_REPLACE,
   BUILTIN_STD_STRING_SLICE,
   BUILTIN_STD_STRING_SPLIT,
+  BUILTIN_STD_STRING_TO_BYTES,
   BUILTIN_STD_STRING_TO_LOWER,
   BUILTIN_STD_STRING_TO_UPPER,
   BUILTIN_STD_STRING_TRIM,
@@ -332,6 +338,69 @@ function trimCodePoints(value: string): string {
   }
 
   return codePoints.slice(start, end).join("")
+}
+
+const UTF8_ENCODER = new TextEncoder()
+
+const UTF8_DECODER = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true
+})
+
+const GRAPHEME_SEGMENTER = new Intl.Segmenter("en", {
+  granularity: "grapheme"
+})
+
+function encodeUtf8Bytes(value: string): bigint[] {
+  return Array.from(
+    UTF8_ENCODER.encode(value),
+    (byte) => BigInt(byte)
+  )
+}
+
+type Utf8DecodeResult =
+  | { ok: true; value: string }
+  | { ok: false; message: string }
+
+function decodeUtf8Bytes(
+  bytes: readonly RuntimeValue[]
+): Utf8DecodeResult {
+  const buffer = new Uint8Array(bytes.length)
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index]
+    if (typeof byte !== "bigint") {
+      throw new Error(
+        "内部错误：std.string.from_utf8 参数类型不匹配"
+      )
+    }
+    if (byte < 0n || byte > 255n) {
+      return {
+        ok: false,
+        message: `UTF-8 字节越界：索引 ${index} 的值为 ${byte.toString()}`
+      }
+    }
+    buffer[index] = Number(byte)
+  }
+
+  try {
+    return {
+      ok: true,
+      value: UTF8_DECODER.decode(buffer)
+    }
+  } catch {
+    return {
+      ok: false,
+      message: "字节序列不是合法的 UTF-8"
+    }
+  }
+}
+
+function graphemeSegments(value: string): string[] {
+  const segments: string[] = []
+  for (const segment of GRAPHEME_SEGMENTER.segment(value)) {
+    segments.push(segment.segment)
+  }
+  return segments
 }
 
 function formatStringLiteral(value: string): string {
@@ -1602,6 +1671,105 @@ class VM {
           ? value.toLowerCase()
           : value.toUpperCase()
       )
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_STRING_NORMALIZE_NFC ||
+      builtin === BUILTIN_STD_STRING_NORMALIZE_NFD
+    ) {
+      const value = this.#pop(frame)
+      if (typeof value !== "string") {
+        throw new Error(
+          "内部错误：std.string 规范化参数类型不匹配"
+        )
+      }
+      this.#push(
+        frame,
+        value.normalize(
+          builtin === BUILTIN_STD_STRING_NORMALIZE_NFC
+            ? "NFC"
+            : "NFD"
+        )
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_TO_BYTES) {
+      const value = this.#pop(frame)
+      if (typeof value !== "string") {
+        throw new Error(
+          "内部错误：std.string.to_bytes 参数类型不匹配"
+        )
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements: encodeUtf8Bytes(value)
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_STRING_FROM_UTF8) {
+      const bytes = this.#pop(frame)
+      if (
+        !isRuntimeList(bytes) ||
+        !bytes.elements.every(
+          (element) => typeof element === "bigint"
+        )
+      ) {
+        throw new Error(
+          "内部错误：std.string.from_utf8 参数类型不匹配"
+        )
+      }
+
+      const decoded = decodeUtf8Bytes(bytes.elements)
+      this.#push(
+        frame,
+        decoded.ok
+          ? {
+              kind: "enum",
+              enumName: "Result",
+              variantName: "Ok",
+              payload: [decoded.value]
+            }
+          : {
+              kind: "enum",
+              enumName: "Result",
+              variantName: "Err",
+              payload: [
+                {
+                  kind: "struct",
+                  typeName: "Error",
+                  fields: new Map<string, RuntimeValue>([
+                    ["code", "invalid_utf8"],
+                    ["message", decoded.message]
+                  ])
+                }
+              ]
+            }
+      )
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_STRING_GRAPHEMES ||
+      builtin === BUILTIN_STD_STRING_GRAPHEME_LEN
+    ) {
+      const value = this.#pop(frame)
+      if (typeof value !== "string") {
+        throw new Error(
+          "内部错误：std.string 字素簇参数类型不匹配"
+        )
+      }
+      const segments = graphemeSegments(value)
+      if (builtin === BUILTIN_STD_STRING_GRAPHEMES) {
+        this.#push(frame, {
+          kind: "list",
+          elements: segments
+        })
+      } else {
+        this.#push(frame, BigInt(segments.length))
+      }
       return
     }
 
