@@ -32,6 +32,7 @@ export type TokenKind =
   | "Import"
   | "Export"
   | "As"
+  | "Use"
   | "LParen"
   | "RParen"
   | "LBracket"

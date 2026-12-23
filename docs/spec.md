@@ -70,7 +70,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 ### 3.2 关键字
 
 ```text
-fn let var if else while for in break continue return true false and or not test type struct enum match interface impl import export as
+fn let var if else while for in break continue return true false and or not test type struct enum match interface impl import export as use
 ```
 
 保留关键字（MVP 不支持，使用时报 `E2002` 并提示“MVP 不支持该特性”）：
@@ -177,6 +177,7 @@ forStmt    = "for" IDENT "in" expression block ;
 breakStmt  = "break" ;
 continueStmt = "continue" ;
 returnStmt = "return" [ expression ] ;
+useStmt    = "use" IDENT "=" expression block ;
 assignStmt = IDENT "=" expression
            | IDENT "[" expression "]" "=" expression
            | IDENT "." IDENT "=" expression ;
@@ -206,6 +207,8 @@ testDecl   = "test" STRING block ;
 - 函数与 `test` 只能顶层声明；`return` 只能出现在函数体内。
 - `for` 的循环变量不可变，作用域限于循环体；与外层同名时报 `E3003`（遮蔽）。
 - `break` / `continue` 只能出现在 `while` / `for` 循环内；出现在循环外报 `E3015`。
+- `use` 只能出现在返回 `Result[T, Error]` 的函数中，顶层、`test` 块或其它返回类型的函数报 `E3062`。
+- `use` 初始化表达式类型必须实现 `std.resource.Closeable`，否则报 `E3063`；`use` 绑定不可变且作用域限于 `use` 块，遮蔽外层变量报 `E3003`（见第 21 节）。
 - 模块限定名称支持 `vector.Point`、`vector.Box[Int]`、`vector.Point { ... }`、`vector.Shape.Circle(...)`、`vector.Shape.Circle(x) => ...`、`impl vector.Comparable for vector.Point` 和 `T: vector.Comparable`。
 - 模块别名只能用于访问导出项，不能作为值使用（`E3002`）；跨模块访问私有符号报 `E3054`。
 - 导出 API 的签名中引用的类型必须公开、内置或来自公开模块，否则报 `E3056`。
@@ -725,8 +728,8 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | --- | --- | --- |
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
-| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表/Map/Set 的元素或键值类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归、`E3040` `?` 操作数不是 Option/Result、`E3041` `?` 与函数返回类别不匹配、`E3042` Result 错误类型不匹配、`E3043` `?` 位置非法、`E3044` `?` 出现在顶层或 test、`E3045` Map 键或 Set 元素不支持哈希、`E3050` 模块路径或文件名非法、`E3051` 导入模块不存在、`E3052` 导入别名冲突或重复导入、`E3053` 模块循环依赖、`E3054` 访问模块私有符号、`E3055` 非法 export 目标、`E3056` 公开 API 暴露私有类型或接口、`E3057` 包清单或 lockfile 非法、`E3058` 版本约束非法或无法满足、`E3059` 包身份或版本冲突、`E3060` 入口缺失或非法、`E3061` `impl` 模块归属非法 |
-| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引、`E4009` 使用已关闭或无效的资源句柄 |
+| `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表/Map/Set 的元素或键值类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归、`E3040` `?` 操作数不是 Option/Result、`E3041` `?` 与函数返回类别不匹配、`E3042` Result 错误类型不匹配、`E3043` `?` 位置非法、`E3044` `?` 出现在顶层或 test、`E3045` Map 键或 Set 元素不支持哈希、`E3050` 模块路径或文件名非法、`E3051` 导入模块不存在、`E3052` 导入别名冲突或重复导入、`E3053` 模块循环依赖、`E3054` 访问模块私有符号、`E3055` 非法 export 目标、`E3056` 公开 API 暴露私有类型或接口、`E3057` 包清单或 lockfile 非法、`E3058` 版本约束非法或无法满足、`E3059` 包身份或版本冲突、`E3060` 入口缺失或非法、`E3061` `impl` 模块归属非法、`E3062` `use` 所在函数返回类型非法、`E3063` `use` 初始化类型未实现 `std.resource.Closeable` |
+| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引、`E4009` 使用已关闭或无效的资源句柄、`E4010` 资源清理过程中发生运行时故障 |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
 
@@ -874,7 +877,8 @@ dolang --version
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
-- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` 函数（见第 20 节）
+- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` 函数（见第 20 节）
+- 资源生命周期：`std.resource.Closeable` / `CloseStatus` 与 `use` 语句的确定性清理（见第 21 节）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -917,6 +921,7 @@ dolang --version
 - **1.6.2 数学与集合辅助（已实现）** `std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序函数
 - **1.6.3 标准 I/O（已实现）** `std.io` 提供标准输入读取与标准输出/标准错误写入
 - **1.6.4 文件系统与权限模型（已实现）** `std.fs` 提供不透明 `File` 与文件读写，`run` / `test` 支持 `--allow-read` / `--allow-write` 授权
+- **1.6.5 资源生命周期（已实现）** `std.resource` 提供 `Closeable` / `CloseStatus`，`use` 语句覆盖全部控制流出口的 LIFO 确定性关闭
 
 ## 13. 变更记录
 
@@ -947,6 +952,7 @@ dolang --version
 - 2026-12-23：1.6.2 数学与集合辅助落地：`std.math` 新增 `abs_int` / `min_int` / `max_int`、`abs_float` / `min_float` / `max_float`、`sqrt` / `floor` / `ceil` / `trunc` / `round` / `pow`、`to_float` / `to_int`；`std.collections` 新增泛型 `slice` / `reverse` / `first` / `last` / `concat` 与 `sort_int` / `sort_string`。
 - 2026-12-23：1.6.3 标准 I/O 落地：`std.io` 新增 `read_line`、`read_all`、`write`、`write_line`、`write_error`、`write_error_line`；执行选项可注入 `stdin` 文本，`dolang run` / `dolang test` 在非 TTY 时读取管道输入；程序 stderr 与诊断拼接输出。
 - 2026-12-23：1.6.4 文件系统与权限模型落地：`std.fs` 新增 `open_read`、`open_write`、`read_all`、`write_all`、`close`、`exists` 与不透明类型 `File`；`dolang run` / `dolang test` 支持可重复的 `--allow-read[=path]` / `--allow-write[=path]`，默认拒绝，按 realpath 校验防符号链接逃逸，拒绝返回 `Err(Error { code: "permission_denied" })`；使用已关闭或无效句柄报 `E4009`。
+- 2026-12-23：1.6.5 资源生命周期落地：新增 `std.resource`（`CloseStatus`、`Closeable`）与 `use` 语句；`use` 只能用于返回 `Result[T, Error]` 的函数（`E3062`）、资源类型须实现 `std.resource.Closeable`（`E3063`）；正常结束、`return`、`?`、`break`、`continue` 和运行时故障均按 LIFO 关闭；`std.fs.File` 为内建 `Closeable` 实现；清理代码运行时故障报 `E4010`，关闭失败按主结果分类并记附加诊断。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1553,14 +1559,14 @@ test "collections" {
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
-## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io` / `std.fs`（已实现）
+## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource`（已实现）
 
 > 本节只描述当前已实现的标准库能力。`std.time` 和 `std.env` 尚未实现。
 
 ### 20.1 模块边界
 
-- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections`、`std.io` 和 `std.fs`。
-- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`、`fs`。
+- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 和 `std.resource`。
+- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`、`fs`、`resource`。
 - 标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
 - 调用标准库函数仍须通过模块别名，例如 `string.trim(value)`；首版不支持选择性导入。
 - 导入未实现的 `std.*` 模块报 `E3051`；参数数量或类型错误沿用 `E3005`。
@@ -1756,4 +1762,82 @@ assert(code == "permission_denied")
 - 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应语义；`std.collections` 的泛型函数经检查器推断类型实参。
 - 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数、`std.io` 六个函数和 `std.fs` 六个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
 - `ExecutionResult` / `TestExecutionResult` 提供 `stderr` 字段；CLI 按「程序 stderr + 诊断」拼接。
-- 已实现 `std.fs.File` 不透明类型与 `--allow-read` / `--allow-write` 权限模型；尚未实现 `std.time` / `std.env` 和资源生命周期（`std.resource` / `use`）。
+- 已实现 `std.fs.File` 不透明类型与 `--allow-read` / `--allow-write` 权限模型；`std.resource` 与 `use` 见第 21 节；尚未实现 `std.time` / `std.env`。
+
+## 21. 1.6.5 资源生命周期：`std.resource` 与 `use`（已实现）
+
+### 21.1 `std.resource` 模块
+
+```do
+enum CloseStatus {
+    Closed
+}
+
+interface Closeable {
+    fn close(self: Self) -> Result[CloseStatus, Error]
+}
+```
+
+- 引用写法：`resource.CloseStatus.Closed`、`resource.Closeable`
+- `std.fs.File` 是 `std.resource.Closeable` 的内建实现；用户类型需显式 `impl resource.Closeable for T { fn close(self: Self) -> Result[resource.CloseStatus, Error] { ... } }`
+- `close` 必须幂等：重复关闭返回 `Ok(CloseStatus.Closed)`，不得重复执行破坏性操作
+
+### 21.2 `use` 语句
+
+```do
+import std.fs
+
+fn read_text(path: String) -> Result[String, Error] {
+    use file = fs.open_read(path)? {
+        let content = fs.read_all(file)?
+        return Result.Ok(content)
+    }
+}
+```
+
+- 语法：`use <名字> = <初始化表达式> { <块> }`；一条 `use` 声明一个资源，多个资源用嵌套 `use`
+- `use` 是语句并引入独立词法作用域；绑定不可变、不可遮蔽，块外不可见；初始化表达式只求值一次
+- `use` 不自动解包 `Result`：初始化表达式类型必须直接实现 `std.resource.Closeable`（常见写法 `fs.open_read(path)?`）
+- `use` 只能出现在返回 `Result[T, Error]` 的函数中；顶层、`test` 块和其它返回类型报 `E3062`
+- 资源类型未实现 `std.resource.Closeable` 报 `E3063`
+- 块内允许 `return` / `break` / `continue` / `?`
+
+### 21.3 关闭时机与失败处理
+
+- 离开 `use` 块的全部路径（正常结束、`return`、`?`、`break`、`continue`、运行时故障）都会关闭资源；嵌套 `use` 按后进先出顺序关闭
+- 初始化失败（`?` 提前返回）时不进入 `use` 块、不执行关闭
+- 正常结束、`return Ok(...)`、`break`、`continue`：第一个关闭失败成为函数的 `Err(Error)`，不再执行后续代码，外层资源继续清理
+- 已通过 `return Err(...)` 或 `?` 传播错误：保留主错误，关闭失败记为附加诊断（`code` 取 `Error.code`）
+- 已发生运行时故障：保留主故障，关闭失败记入主诊断的 `related`
+- 多个关闭失败按后进先出，第一个为主错误，其余为附加诊断
+- 清理代码自身触发运行时故障报 `E4010`；已有主错误时保留主错误
+- 关闭后通过别名继续操作资源报 `E4009`（文件句柄）
+
+```do
+import std.resource
+
+struct Tracked {
+    closed: Bool
+}
+
+impl resource.Closeable for Tracked {
+    fn close(self: Self) -> Result[resource.CloseStatus, Error] {
+        self.closed = true
+        return Result.Ok(resource.CloseStatus.Closed)
+    }
+}
+
+fn flow() -> Result[Bool, Error] {
+    let item = Tracked { closed: false }
+    use handle = item {
+        print(handle.closed)
+    }
+    return Result.Ok(item.closed)
+}
+
+let closed_ok = match flow() {
+    Result.Ok(value) => value
+    Result.Err(error) => false
+}
+assert(closed_ok)
+```

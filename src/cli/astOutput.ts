@@ -65,6 +65,8 @@ function childrenOf(node: AstNode): AstNode[] {
       return []
     case "ReturnStmt":
       return node.value === undefined ? [] : [node.value]
+    case "UseStmt":
+      return [node.name, node.initializer, node.body]
     case "AssignStmt":
       return [node.name, node.value]
     case "IndexAssignStmt":

@@ -41,7 +41,12 @@ export type OpCode =
   | "JUMP_IF_TRUE"
   | "CALL"
   | "CALL_BUILTIN"
+  | "ENTER_USE"
+  | "CLOSE_USE"
   | "RETURN"
+
+// ENTER_USE 操作数：-1 表示通过宿主关闭 std.fs.File，否则为 impl close 函数索引。
+export const USE_CLOSE_TARGET_FILE = -1
 
 export interface Instruction {
   op: OpCode

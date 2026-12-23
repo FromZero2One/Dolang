@@ -37,7 +37,8 @@ const KEYWORDS: Record<string, TokenKind> = {
   match: "Match",
   import: "Import",
   export: "Export",
-  as: "As"
+  as: "As",
+  use: "Use"
 }
 
 const FUTURE_KEYWORDS = new Set([

@@ -1292,12 +1292,12 @@ test("错误传播操作数只求值一次", () => {
       "    if ok { return Option.Some(3) }\n" +
       "    return Option.None\n" +
       "}\n" +
-      "fn use(ok: Bool) -> Option[Int] {\n" +
+      "fn unwrap_option(ok: Bool) -> Option[Int] {\n" +
       "    let value = next(ok)?\n" +
       "    return Option.Some(value)\n" +
       "}\n" +
-      "print(use(true))\n" +
-      "print(use(false))\n" +
+      "print(unwrap_option(true))\n" +
+      "print(unwrap_option(false))\n" +
       "print(calls)\n"
   )
 

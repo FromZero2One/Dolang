@@ -40,6 +40,7 @@ import type {
   TypeAliasDecl,
   TypeParam,
   UnaryExpr,
+  UseStmt,
   VarDecl,
   WhileStmt
 } from "./ast.ts"
@@ -280,6 +281,16 @@ const SELF_TYPE_VARIABLE: TypeVariable = {
   name: "Self"
 }
 
+const RESOURCE_CLOSEABLE_IDENTITY = "std.resource.Closeable"
+
+function isStdFsFileType(type: Type): boolean {
+  return (
+    isTypeApp(type) &&
+    type.name === "std.fs.File" &&
+    type.args.length === 0
+  )
+}
+
 interface TypeAliasSymbol {
   name: string
   identity: string
@@ -416,6 +427,8 @@ function statementAlwaysReturns(statement: Statement): boolean {
   switch (statement.kind) {
     case "ReturnStmt":
       return true
+    case "UseStmt":
+      return blockAlwaysReturns(statement.body)
     case "Block":
       return blockAlwaysReturns(statement)
     case "IfStmt":
@@ -437,6 +450,8 @@ function statementAlwaysTerminates(statement: Statement): boolean {
     case "BreakStmt":
     case "ContinueStmt":
       return true
+    case "UseStmt":
+      return blockAlwaysTerminates(statement.body)
     case "Block":
       return blockAlwaysTerminates(statement)
     case "IfStmt":
@@ -2302,6 +2317,9 @@ class Checker {
       case "ReturnStmt":
         this.#checkReturnStmt(statement, scope)
         return
+      case "UseStmt":
+        this.#checkUseStmt(statement, scope)
+        return
       case "AssignStmt":
         this.#checkAssignStmt(statement, scope)
         return
@@ -3055,6 +3073,126 @@ class Checker {
         formatType(valueType)
       )
     }
+  }
+
+  #checkUseStmt(stmt: UseStmt, scope: Scope): void {
+    const name = stmt.name.name
+    const reserved = RESERVED_NAMES.has(name)
+
+    if (reserved) {
+      this.#report(
+        "E3013",
+        `不能重定义保留名：${name}`,
+        stmt.name.span
+      )
+    } else {
+      this.#checkName(name, stmt.name.span)
+    }
+
+    if (scope.hasVariableInCurrent(name)) {
+      this.#report(
+        "E3003",
+        `重复声明：${name}`,
+        stmt.name.span
+      )
+    }
+    if (scope.hasVariableInOuter(name)) {
+      this.#report(
+        "E3003",
+        `变量 ${name} 遮蔽了外层变量`,
+        stmt.name.span
+      )
+    }
+    const functionConflict =
+      !reserved &&
+      (this.#functions.has(name) ||
+        this.#currentFunction?.name === name)
+    if (functionConflict) {
+      this.#report(
+        "E3003",
+        `变量 ${name} 与函数名冲突`,
+        stmt.name.span
+      )
+    }
+
+    const fn = this.#currentFunction
+    if (fn === null) {
+      this.#report(
+        "E3062",
+        "use 只能出现在返回 Result[T, Error] 的函数中",
+        stmt.span,
+        "把资源使用逻辑提取为返回 Result[T, Error] 的函数"
+      )
+    } else if (!this.#isResultErrorReturnType(fn.returnType)) {
+      this.#report(
+        "E3062",
+        `use 所在函数必须返回 Result[T, Error]，实际返回 ${formatType(fn.returnType)}`,
+        stmt.span,
+        "把函数返回类型改为 Result[T, Error]"
+      )
+    }
+
+    const initializerType = this.#checkExpression(
+      stmt.initializer,
+      scope,
+      undefined,
+      true
+    )
+    if (
+      initializerType !== ERROR_TYPE &&
+      !this.#implementsCloseable(initializerType)
+    ) {
+      this.#report(
+        "E3063",
+        `use 资源类型 ${formatType(initializerType)} 未实现 std.resource.Closeable`,
+        stmt.initializer.span,
+        "实现 std.resource.Closeable，或检查初始化表达式类型"
+      )
+    }
+
+    this.#setType(stmt, "Void")
+    this.#setType(stmt.name, initializerType)
+
+    const useScope = new Scope(scope)
+    if (!reserved) {
+      useScope.declare({
+        name,
+        type: initializerType,
+        mutable: false,
+        kind: "variable",
+        span: stmt.name.span
+      })
+    }
+    this.#checkBlock(stmt.body, useScope)
+  }
+
+  #isResultErrorReturnType(type: Type): boolean {
+    if (
+      !isTypeApp(type) ||
+      type.name !== "Result" ||
+      type.args.length !== 2
+    ) {
+      return false
+    }
+    const errorType = type.args[1]
+    if (errorType === ERROR_TYPE) {
+      return true
+    }
+    return (
+      isTypeApp(errorType) &&
+      errorType.name === "Error" &&
+      errorType.args.length === 0
+    )
+  }
+
+  #implementsCloseable(type: Type): boolean {
+    if (isStdFsFileType(type)) {
+      return true
+    }
+    const impls = this.#impls.implementations.get(
+      RESOURCE_CLOSEABLE_IDENTITY
+    )
+    return impls?.has(this.#typeKey(type)) ?? false
   }
 
   #checkAssignStmt(stmt: AssignStmt, scope: Scope): void {
@@ -7219,6 +7357,13 @@ class Checker {
     constraint: InterfaceSymbol
   ): boolean {
     if (type === ERROR_TYPE) {
+      return true
+    }
+
+    if (
+      constraint.identity === RESOURCE_CLOSEABLE_IDENTITY &&
+      isStdFsFileType(type)
+    ) {
       return true
     }
 

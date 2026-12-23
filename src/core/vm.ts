@@ -61,6 +61,7 @@ import {
   BUILTIN_STD_STRING_TO_LOWER,
   BUILTIN_STD_STRING_TO_UPPER,
   BUILTIN_STD_STRING_TRIM,
+  USE_CLOSE_TARGET_FILE,
   BUILTIN_TO_STRING
 } from "./bytecode.ts"
 import type {
@@ -184,13 +185,75 @@ interface Frame {
   locals: SlotValue[]
   stack: RuntimeValue[]
   callSiteSpan: Span | null
+  resources: ResourceEntry[]
 }
+
+interface ResourceEntry {
+  value: RuntimeValue
+  closeTarget: number
+  span: Span
+}
+
+type CloseFailure =
+  | { kind: "error"; error: RuntimeValue; span: Span }
+  | { kind: "fault"; diagnostic: Diagnostic }
 
 class VmFailure {
   readonly diagnostic: Diagnostic
 
   constructor(diagnostic: Diagnostic) {
     this.diagnostic = diagnostic
+  }
+}
+
+function resultErrValue(error: RuntimeValue): RuntimeValue {
+  return {
+    kind: "enum",
+    enumName: "Result",
+    variantName: "Err",
+    payload: [error]
+  }
+}
+
+function errorStructValue(
+  code: string,
+  message: string
+): RuntimeValue {
+  return {
+    kind: "struct",
+    typeName: "Error",
+    fields: new Map<string, RuntimeValue>([
+      ["code", code],
+      ["message", message]
+    ])
+  }
+}
+
+function errorStructField(
+  error: RuntimeValue,
+  field: string
+): string {
+  if (!isRuntimeStruct(error)) {
+    return ""
+  }
+  const value = error.fields.get(field)
+  return typeof value === "string" ? value : ""
+}
+
+function closeFailureDiagnostic(
+  error: RuntimeValue,
+  span: Span
+): Diagnostic {
+  const code = errorStructField(error, "code")
+  const message = errorStructField(error, "message")
+  return {
+    code: code.length > 0 ? code : "io_error",
+    severity: "error",
+    message: `资源关闭失败：${message}`,
+    file: span.file,
+    line: span.line,
+    column: span.column,
+    length: span.length
   }
 }
 
@@ -661,6 +724,7 @@ class VM {
   #stdin: string
   #stdinCursor = 0
   #fs?: FileHost
+  #extraDiagnostics: Diagnostic[] = []
   #initializedModules = new Set<string>()
 
   constructor(
@@ -684,14 +748,14 @@ class VM {
       return {
         stdout: this.#stdout,
         stderr: this.#stderr,
-        diagnostics: []
+        diagnostics: [...this.#extraDiagnostics]
       }
     }
 
     return {
       stdout: this.#stdout,
       stderr: this.#stderr,
-      diagnostics: [diagnostic]
+      diagnostics: [diagnostic, ...this.#extraDiagnostics]
     }
   }
 
@@ -703,7 +767,10 @@ class VM {
       return {
         stdout: this.#stdout,
         stderr: this.#stderr,
-        diagnostics: [mainDiagnostic],
+        diagnostics: [
+          mainDiagnostic,
+          ...this.#extraDiagnostics
+        ],
         tests: [],
         topLevelFailed: true
       }
@@ -732,7 +799,10 @@ class VM {
     return {
       stdout: this.#stdout,
       stderr: this.#stderr,
-      diagnostics,
+      diagnostics: [
+        ...diagnostics,
+        ...this.#extraDiagnostics
+      ],
       tests,
       topLevelFailed: false
     }
@@ -747,7 +817,10 @@ class VM {
         return {
           stdout: this.#stdout,
           stderr: this.#stderr,
-          diagnostics: [diagnostic]
+          diagnostics: [
+            diagnostic,
+            ...this.#extraDiagnostics
+          ]
         }
       }
     }
@@ -755,7 +828,7 @@ class VM {
     return {
       stdout: this.#stdout,
       stderr: this.#stderr,
-      diagnostics: []
+      diagnostics: [...this.#extraDiagnostics]
     }
   }
 
@@ -769,7 +842,10 @@ class VM {
         return {
           stdout: this.#stdout,
           stderr: this.#stderr,
-          diagnostics: [diagnostic],
+          diagnostics: [
+            diagnostic,
+            ...this.#extraDiagnostics
+          ],
           tests: [],
           topLevelFailed: true
         }
@@ -815,7 +891,10 @@ class VM {
     return {
       stdout: this.#stdout,
       stderr: this.#stderr,
-      diagnostics,
+      diagnostics: [
+        ...diagnostics,
+        ...this.#extraDiagnostics
+      ],
       tests,
       topLevelFailed: false
     }
@@ -851,7 +930,8 @@ class VM {
         ip: 0,
         locals: new Array(chunk.localCount).fill(UNINITIALIZED),
         stack: [],
-        callSiteSpan: null
+        callSiteSpan: null,
+        resources: []
       }
     ]
 
@@ -859,10 +939,25 @@ class VM {
       this.#loop()
       return null
     } catch (error) {
-      this.#frames = []
       if (error instanceof VmFailure) {
+        const extras = this.#cleanupFramesAbove(0)
+        this.#frames = []
+        if (extras.length > 0) {
+          const diagnostic = error.diagnostic
+          diagnostic.related = [
+            ...(diagnostic.related ?? []),
+            ...extras.map((extra) => ({
+              message: extra.message,
+              file: extra.file,
+              line: extra.line,
+              column: extra.column,
+              length: extra.length
+            }))
+          ]
+        }
         return error.diagnostic
       }
+      this.#frames = []
       throw error
     }
   }
@@ -880,18 +975,26 @@ class VM {
   }
 
   #loop(): void {
-    while (this.#frames.length > 0) {
-      const frame = this.#frames[this.#frames.length - 1]
+    this.#runUntilDepth(0)
+  }
 
-      if (frame.ip >= frame.chunk.code.length) {
-        this.#returnFromFrame(undefined)
-        continue
-      }
-
-      const instruction = frame.chunk.code[frame.ip]
-      frame.ip += 1
-      this.#executeInstruction(frame, instruction)
+  #runUntilDepth(depth: number): void {
+    while (this.#frames.length > depth) {
+      this.#step()
     }
+  }
+
+  #step(): void {
+    const frame = this.#frames[this.#frames.length - 1]
+
+    if (frame.ip >= frame.chunk.code.length) {
+      this.#returnFromFrame(undefined)
+      return
+    }
+
+    const instruction = frame.chunk.code[frame.ip]
+    frame.ip += 1
+    this.#executeInstruction(frame, instruction)
   }
 
   #executeInstruction(
@@ -1312,10 +1415,282 @@ class VM {
       case "CALL_BUILTIN":
         this.#callBuiltin(frame, instruction)
         return
+      case "ENTER_USE": {
+        const closeTarget = this.#operand(instruction)
+        const value = this.#pop(frame)
+        frame.resources.push({
+          value,
+          closeTarget,
+          span: instruction.span
+        })
+        return
+      }
+      case "CLOSE_USE": {
+        const entry = frame.resources.pop()
+        if (entry === undefined) {
+          throw new Error("内部错误：use 清理栈为空")
+        }
+        this.#closeUseEntry(frame, entry, instruction.span)
+        return
+      }
       case "RETURN":
-        this.#returnFromFrame(this.#pop(frame))
+        {
+          const value = this.#pop(frame)
+          const finalValue = this.#runFrameCleanup(
+            frame,
+            value,
+            instruction.span
+          )
+          this.#returnFromFrame(finalValue)
+        }
         return
     }
+  }
+
+  #closeUseEntry(
+    frame: Frame,
+    entry: ResourceEntry,
+    span: Span
+  ): void {
+    const failure = this.#closeEntryCollect(entry)
+    if (failure === undefined) {
+      return
+    }
+    if (failure.kind === "fault") {
+      throw new VmFailure(failure.diagnostic)
+    }
+    const pending = resultErrValue(failure.error)
+    const finalValue = this.#runFrameCleanup(
+      frame,
+      pending,
+      span
+    )
+    this.#returnFromFrame(finalValue)
+  }
+
+  #runFrameCleanup(
+    frame: Frame,
+    pending: RuntimeValue,
+    _span: Span
+  ): RuntimeValue {
+    const entries = frame.resources
+    if (entries.length === 0) {
+      return pending
+    }
+    frame.resources = []
+    const failures: CloseFailure[] = []
+    for (
+      let index = entries.length - 1;
+      index >= 0;
+      index -= 1
+    ) {
+      const failure = this.#closeEntryCollect(entries[index])
+      if (failure !== undefined) {
+        failures.push(failure)
+      }
+    }
+    if (failures.length === 0) {
+      return pending
+    }
+    if (this.#isErrorResultValue(pending)) {
+      for (const failure of failures) {
+        this.#extraDiagnostics.push(
+          this.#failureDiagnostic(failure)
+        )
+      }
+      return pending
+    }
+    const first = failures[0]
+    for (
+      let index = 1;
+      index < failures.length;
+      index += 1
+    ) {
+      this.#extraDiagnostics.push(
+        this.#failureDiagnostic(failures[index])
+      )
+    }
+    if (first.kind === "fault") {
+      throw new VmFailure(first.diagnostic)
+    }
+    return resultErrValue(first.error)
+  }
+
+  #closeEntryCollect(
+    entry: ResourceEntry
+  ): CloseFailure | undefined {
+    const baseDepth = this.#frames.length
+    try {
+      return this.#invokeResourceClose(entry)
+    } catch (error) {
+      if (error instanceof VmFailure) {
+        const nested = this.#cleanupFramesAbove(baseDepth)
+        this.#extraDiagnostics.push(...nested)
+        return {
+          kind: "fault",
+          diagnostic: {
+            code: "E4010",
+            severity: "error",
+            message: "资源清理过程中发生运行时故障",
+            file: entry.span.file,
+            line: entry.span.line,
+            column: entry.span.column,
+            length: entry.span.length,
+            hint: error.diagnostic.message
+          }
+        }
+      }
+      throw error
+    }
+  }
+
+  #invokeResourceClose(
+    entry: ResourceEntry
+  ): CloseFailure | undefined {
+    if (entry.closeTarget === USE_CLOSE_TARGET_FILE) {
+      const handle = fileHandleOf(entry.value)
+      if (handle === undefined) {
+        return {
+          kind: "error",
+          error: errorStructValue(
+            "invalid_handle",
+            "使用已关闭或无效的资源句柄"
+          ),
+          span: entry.span
+        }
+      }
+      const host = this.#fs
+      if (host === undefined) {
+        return {
+          kind: "error",
+          error: errorStructValue(
+            "permission_denied",
+            "未授权访问文件系统"
+          ),
+          span: entry.span
+        }
+      }
+      const result = host.close(handle)
+      if (result.ok) {
+        return undefined
+      }
+      if (result.kind === "invalid_handle") {
+        return {
+          kind: "error",
+          error: errorStructValue(
+            "invalid_handle",
+            "使用已关闭或无效的资源句柄"
+          ),
+          span: entry.span
+        }
+      }
+      return {
+        kind: "error",
+        error: errorStructValue(
+          result.code,
+          result.message
+        ),
+        span: entry.span
+      }
+    }
+
+    const closeResult = this.#callCloseFunction(
+      entry.closeTarget,
+      entry.value,
+      entry.span
+    )
+    if (
+      isRuntimeEnum(closeResult) &&
+      closeResult.enumName === "Result" &&
+      closeResult.variantName === "Err"
+    ) {
+      return {
+        kind: "error",
+        error: closeResult.payload[0],
+        span: entry.span
+      }
+    }
+    if (
+      isRuntimeEnum(closeResult) &&
+      closeResult.enumName === "Result" &&
+      closeResult.variantName === "Ok"
+    ) {
+      return undefined
+    }
+    throw new Error(
+      "内部错误：Closeable.close 返回值不是 Result"
+    )
+  }
+
+  #callCloseFunction(
+    functionIndex: number,
+    value: RuntimeValue,
+    span: Span
+  ): RuntimeValue {
+    const callee = this.#program.functions[functionIndex]
+    if (callee === undefined) {
+      throw new Error("内部错误：未找到资源关闭函数")
+    }
+    if (this.#frames.length - 1 >= MAX_CALL_DEPTH) {
+      this.#fail(
+        "E4002",
+        "函数调用深度超过上限 10000",
+        span,
+        "减少递归层数"
+      )
+    }
+    const locals: SlotValue[] = new Array(
+      callee.localCount
+    ).fill(UNINITIALIZED)
+    locals[0] = value
+    const baseDepth = this.#frames.length
+    this.#frames.push({
+      chunk: callee,
+      ip: 0,
+      locals,
+      stack: [],
+      callSiteSpan: span,
+      resources: []
+    })
+    this.#runUntilDepth(baseDepth)
+    const caller = this.#frames[this.#frames.length - 1]
+    return this.#pop(caller)
+  }
+
+  #cleanupFramesAbove(depth: number): Diagnostic[] {
+    const extras: Diagnostic[] = []
+    while (this.#frames.length > depth) {
+      const frame = this.#frames.pop() as Frame
+      const entries = frame.resources
+      frame.resources = []
+      for (
+        let index = entries.length - 1;
+        index >= 0;
+        index -= 1
+      ) {
+        const failure = this.#closeEntryCollect(
+          entries[index]
+        )
+        if (failure !== undefined) {
+          extras.push(this.#failureDiagnostic(failure))
+        }
+      }
+    }
+    return extras
+  }
+
+  #failureDiagnostic(failure: CloseFailure): Diagnostic {
+    return failure.kind === "fault"
+      ? failure.diagnostic
+      : closeFailureDiagnostic(failure.error, failure.span)
+  }
+
+  #isErrorResultValue(value: RuntimeValue): boolean {
+    return (
+      isRuntimeEnum(value) &&
+      value.enumName === "Result" &&
+      value.variantName === "Err"
+    )
   }
 
   #executeBinary(frame: Frame, instruction: Instruction): void {
@@ -1465,7 +1840,8 @@ class VM {
       ip: 0,
       locals,
       stack: [],
-      callSiteSpan: instruction.span
+      callSiteSpan: instruction.span,
+      resources: []
     })
   }
 

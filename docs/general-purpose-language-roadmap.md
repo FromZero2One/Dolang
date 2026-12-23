@@ -42,7 +42,7 @@ Do 当前已经具备可运行的词法、语法、类型检查、字节码编�
 - 内置函数：`print`、`assert`、`len`、`push`、`pop`、`range`、`to_string`、Map/Set 查询与修改函数
 - 模式匹配：枚举 `match`、穷尽性检查与通配分支
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束与 lockfile 校验
-- 标准库基础：内建 `std.*` 模块解析与 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 函数
+- 标准库基础：内建 `std.*` 模块解析与 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource` 函数
 - 测试：`test` 块与 `dolang test`
 - 工具链：`check`、`run`、`test`、`parse`、`fmt`
 - 诊断：错误码、位置、hint、JSON 输出、运行时调用栈
@@ -53,11 +53,11 @@ Do 当前已经具备可运行的词法、语法、类型检查、字节码编�
 
 - Map/Set 首版不支持相等比较、直接遍历（Set 索引）和非可哈希键
 - 没有递归类型和类型收窄
-- 除 `print` / `assert` 外没有输入输出能力
-- 标准库已实现 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`，没有时间、环境变量等模块
+- 无交互式终端输入、异步 I/O 与网络能力
+- 标准库已实现 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`，没有时间、环境变量等模块
 - 字符串基础语义与 `std.string` 基础及 Unicode 操作已实现，插值、切片语法和 NFKC / NFKD 规范化尚未实现
 - 没有 REPL、LSP、调试器和包管理器
-- 没有资源生命周期管理，例如文件或连接的确定性关闭
+- 资源生命周期只保证词法作用域内的确定性关闭，没有所有权、借用检查或跨任务资源管理
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析尚未实现
 - 并发/异步只有设计路线，尚未实现
 - 没有跨 VM 与未来后端的语义一致性测试
@@ -70,7 +70,7 @@ Do 当前已经具备可运行的词法、语法、类型检查、字节码编�
 | 数据建模 | 列表、Map、Set、结构体、枚举 / ADT、泛型 | 递归类型、集合相等与更多遍历能力 | P0 |
 | 错误处理 | 预置 `Option[T]` / `Result[T, E]` / `Error`、`?` 错误传播与 `match` 已实现，运行时错误终止执行 | 标准错误接口与更多可传播类型 | P0 |
 | 字符串与 Unicode | 码点长度、索引、遍历、`to_string`、`std.string` 基础与 Unicode 操作 | 插值、切片语法与 NFKC / NFKD 规范化 | P0 |
-| 资源生命周期 | 无 | 文件/连接等资源的确定性关闭与作用域管理 | P0 |
+| 资源生命周期 | `std.resource`、`use` 与 LIFO 确定性关闭 | 所有权、借用检查与跨任务资源管理 | P1 |
 | 程序组织 | `import` / `export`、可见性、多文件编译、包清单、版本约束与 lockfile | workspace、包仓库与网络包管理 | P0 |
 | 运行时能力 | `print` / `assert` 与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` | 时间、环境变量 | P0 |
 | 工具链 | CLI + 格式化器 + 测试 | REPL、LSP、调试器、`vet`、`doc`、`watch`、测试过滤 | P0 |
@@ -254,7 +254,7 @@ dolang watch
 - 接口、泛型约束和类型收窄的设计（接口与约束设计已完成并实现；类型收窄待实现）
 - 错误传播语法设计，例如 `?` 或 `try`（`?` 已实现）
 - 字符串与 Unicode 语义设计（基础语义已实现，切片/插值/规范化待实现）
-- 资源生命周期语法设计，例如 `use` 作用域（设计已完成，待实现）
+- 资源生命周期语法设计，例如 `use` 作用域（已实现）
 - 模块/包身份与版本模型设计（已实现模块、包清单、版本约束与 lockfile 校验）
 - 类型检查器与 AST 输出的兼容迁移（已实现）
 - 明确错误模型与模块边界的设计文档（已提交）
@@ -346,11 +346,11 @@ dolang watch
 - 需要同时调整 CLI、编译器、VM、诊断和测试
 - 包身份和版本模型如果过晚设计，会迫使标准库和工具链返工
 
-### Phase 3：标准库与 I/O（1.6.1a～1.6.4 已开始）
+### Phase 3：标准库与 I/O（1.6.1a～1.6.5 已开始）
 
 目标：让语言能与外部世界交互。
 
-当前已实现内建 `std.*` 模块解析和 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 及文件权限模型；标准库模块不进入用户模块图、包依赖或 lockfile。时间、环境变量和资源生命周期仍待实现。
+当前已实现内建 `std.*` 模块解析和 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 及文件权限模型，以及 `std.resource` 与 `use` 资源生命周期；标准库模块不进入用户模块图、包依赖或 lockfile。时间、环境变量仍待实现。
 
 建议模块：
 
@@ -512,7 +512,7 @@ Phase 0 的基础设计、T2～T6、T7 泛型核心、1.2 接口约束、1.3 错
 1. 1.3 错误模型：预置 `Option` / `Result` / `Error` 与 `?` 传播已完成，并验证了轻量 Typed HIR。
 2. 1.4 集合与数据建模：`Map[K, V]`、`Set[T]`、字面量、索引读写、内置函数与键规则已完成首版。
 3. 1.5 模块与多文件项目：`import` / `export`、可见性、依赖图、包清单、版本约束、lockfile 和目录级 `fmt` 已完成。
-4. 1.6 标准库与 I/O：1.6.1a `std.*` 基础与 `std.string`、1.6.1b Unicode 字符串操作、1.6.2 数学与集合辅助、1.6.3 标准 I/O、1.6.4 `std.fs` 与权限模型已完成；继续 `use` / `Closeable` 和剩余标准库。
+4. 1.6 标准库与 I/O：1.6.1a `std.*` 基础与 `std.string`、1.6.1b Unicode 字符串操作、1.6.2 数学与集合辅助、1.6.3 标准 I/O、1.6.4 `std.fs` 与权限模型、1.6.5 资源生命周期已完成；继续剩余标准库（`std.time` / `std.env`）与标准库稳定级别。
 5. 1.7 开发工具链：REPL、LSP、调试器、`vet`、`doc` 和 `watch`。
 6. 1.8 生态与性能：包管理、原生/WASM 后端、FFI、基准测试和并发路线。
 

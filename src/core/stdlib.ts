@@ -50,6 +50,8 @@ import {
 import type {
   ModuleExports,
   ModuleFunctionExport,
+  ModuleEnumExport,
+  ModuleInterfaceExport,
   ModuleOpaqueTypeExport,
   ModuleTypeParameterExport
 } from "./checker.ts"
@@ -127,7 +129,9 @@ function typeVariableExport(name: string): TypeVariableExport {
 
 function createExports(
   functions: readonly ModuleFunctionExport[],
-  opaqueTypes: readonly ModuleOpaqueTypeExport[] = []
+  opaqueTypes: readonly ModuleOpaqueTypeExport[] = [],
+  enums: readonly ModuleEnumExport[] = [],
+  interfaces: readonly ModuleInterfaceExport[] = []
 ): ModuleExports {
   const functionMap = new Map(
     functions.map((fn) => [fn.name, fn])
@@ -135,16 +139,25 @@ function createExports(
   const opaqueTypeMap = new Map(
     opaqueTypes.map((type) => [type.name, type])
   )
-  const opaqueTypeNames = new Set(opaqueTypeMap.keys())
+  const enumMap = new Map(
+    enums.map((item) => [item.name, item])
+  )
+  const interfaceMap = new Map(
+    interfaces.map((item) => [item.name, item])
+  )
+  const opaqueTypeNames = new Set([
+    ...opaqueTypeMap.keys(),
+    ...enumMap.keys()
+  ])
 
   return {
     functions: functionMap,
     values: new Map(),
     structs: new Map(),
     opaqueTypes: opaqueTypeMap,
-    enums: new Map(),
+    enums: enumMap,
     typeAliases: new Map(),
-    interfaces: new Map(),
+    interfaces: interfaceMap,
     declaredFunctions: new Set(functionMap.keys()),
     declaredValues: new Set(),
     declaredTypes: new Set(opaqueTypeNames),
@@ -168,16 +181,22 @@ const STRING_LIST = listType("String")
 
 const INT_LIST = listType("Int")
 
+const ERROR_STRUCT_TYPE: Type = {
+  kind: "typeApp",
+  name: "Error",
+  args: []
+}
+
 const RESULT_STRING_ERROR: Type = {
   kind: "typeApp",
   name: "Result",
-  args: ["String", "Error"]
+  args: ["String", ERROR_STRUCT_TYPE]
 }
 
 const RESULT_INT_ERROR: Type = {
   kind: "typeApp",
   name: "Result",
-  args: ["Int", "Error"]
+  args: ["Int", ERROR_STRUCT_TYPE]
 }
 
 const STRING_MODULE: StandardLibraryModule = {
@@ -424,13 +443,13 @@ const FS_FILE_TYPE: Type = {
 const RESULT_FILE_ERROR: Type = {
   kind: "typeApp",
   name: "Result",
-  args: [FS_FILE_TYPE, "Error"]
+  args: [FS_FILE_TYPE, ERROR_STRUCT_TYPE]
 }
 
 const RESULT_BOOL_ERROR: Type = {
   kind: "typeApp",
   name: "Result",
-  args: ["Bool", "Error"]
+  args: ["Bool", ERROR_STRUCT_TYPE]
 }
 
 const FS_MODULE: StandardLibraryModule = {
@@ -485,6 +504,71 @@ const FS_MODULE: StandardLibraryModule = {
   ])
 }
 
+const SELF_TYPE: TypeVariable = {
+  kind: "typeVariable",
+  id: -1,
+  name: "Self"
+}
+
+const RESOURCE_CLOSE_STATUS_TYPE: Type = {
+  kind: "typeApp",
+  name: "std.resource.CloseStatus",
+  args: []
+}
+
+const RESOURCE_CLOSE_STATUS_ENUM: ModuleEnumExport = {
+  name: "CloseStatus",
+  identity: "std.resource.CloseStatus",
+  ownerModulePath: "std.resource",
+  typeParams: [],
+  variants: new Map([
+    [
+      "Closed",
+      {
+        name: "Closed",
+        payloadTypes: [],
+        span: STDLIB_SPAN
+      }
+    ]
+  ]),
+  span: STDLIB_SPAN
+}
+
+const RESOURCE_CLOSEABLE_INTERFACE: ModuleInterfaceExport = {
+  name: "Closeable",
+  identity: "std.resource.Closeable",
+  ownerModulePath: "std.resource",
+  methods: new Map([
+    [
+      "close",
+      {
+        name: "close",
+        params: [SELF_TYPE],
+        returnType: {
+          kind: "typeApp",
+          name: "Result",
+          args: [
+            RESOURCE_CLOSE_STATUS_TYPE,
+            ERROR_STRUCT_TYPE
+          ]
+        },
+        span: STDLIB_SPAN
+      }
+    ]
+  ]),
+  span: STDLIB_SPAN
+}
+
+const RESOURCE_MODULE: StandardLibraryModule = {
+  exports: createExports(
+    [],
+    [],
+    [RESOURCE_CLOSE_STATUS_ENUM],
+    [RESOURCE_CLOSEABLE_INTERFACE]
+  ),
+  builtins: new Map()
+}
+
 const STANDARD_LIBRARY_MODULES = new Map<
   string,
   StandardLibraryModule
@@ -493,7 +577,8 @@ const STANDARD_LIBRARY_MODULES = new Map<
   ["std.math", MATH_MODULE],
   ["std.collections", COLLECTIONS_MODULE],
   ["std.io", IO_MODULE],
-  ["std.fs", FS_MODULE]
+  ["std.fs", FS_MODULE],
+  ["std.resource", RESOURCE_MODULE]
 ])
 
 export function isStandardLibraryModule(

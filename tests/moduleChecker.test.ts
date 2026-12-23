@@ -827,7 +827,7 @@ test("导出函数签名引用私有类型或私有接口报 E3056", () => {
           "export fn nested(values: [Secret]) -> [Secret] {\n" +
           "    return values\n" +
           "}\n" +
-          "export fn use[T: Hidden](value: T) -> T {\n" +
+          "export fn forward[T: Hidden](value: T) -> T {\n" +
           "    return value\n" +
           "}\n"
       )

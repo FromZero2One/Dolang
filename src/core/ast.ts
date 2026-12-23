@@ -202,6 +202,15 @@ export interface ReturnStmt {
   value?: Expression
 }
 
+export interface UseStmt {
+  kind: "UseStmt"
+  span: Span
+  type?: string
+  name: Ident
+  initializer: Expression
+  body: Block
+}
+
 export interface AssignStmt {
   kind: "AssignStmt"
   span: Span
@@ -427,6 +436,7 @@ export type Statement =
   | BreakStmt
   | ContinueStmt
   | ReturnStmt
+  | UseStmt
   | AssignStmt
   | IndexAssignStmt
   | FieldAssignStmt

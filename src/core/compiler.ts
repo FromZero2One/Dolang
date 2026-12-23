@@ -8,7 +8,8 @@ import type {
   Program,
   PropagateExpr,
   Statement,
-  TestDecl
+  TestDecl,
+  UseStmt
 } from "./ast.ts"
 import {
   BUILTIN_ASSERT,
@@ -26,7 +27,8 @@ import {
   BUILTIN_SET_HAS,
   BUILTIN_SET_REMOVE,
   BUILTIN_SET_VALUES,
-  BUILTIN_TO_STRING
+  BUILTIN_TO_STRING,
+  USE_CLOSE_TARGET_FILE
 } from "./bytecode.ts"
 import type {
   CompiledModule,
@@ -144,6 +146,7 @@ function moduleSymbolKey(
 interface LoopContext {
   breakJumps: number[]
   continueJumps: number[]
+  useDepth: number
 }
 
 function inIntRange(value: bigint): boolean {
@@ -343,6 +346,7 @@ class Compiler {
   #localScopes: Map<string, number>[] = []
   #localCount = 0
   #loopStack: LoopContext[] = []
+  #useDepth = 0
 
   constructor(
     hir: TypedHir,
@@ -747,11 +751,13 @@ class Compiler {
     const savedLocalCount = this.#localCount
     const savedLoopStack = this.#loopStack
     const savedTypeBindings = this.#currentTypeBindings
+    const savedUseDepth = this.#useDepth
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
     this.#loopStack = []
+    this.#useDepth = 0
     this.#currentTypeBindings = new Map(typeBindings)
 
     for (const param of fn.params) {
@@ -780,6 +786,7 @@ class Compiler {
     this.#localCount = savedLocalCount
     this.#loopStack = savedLoopStack
     this.#currentTypeBindings = savedTypeBindings
+    this.#useDepth = savedUseDepth
   }
 
   #compileImplDecl(decl: ImplDecl): void {
@@ -812,11 +819,13 @@ class Compiler {
     const savedLocalCount = this.#localCount
     const savedLoopStack = this.#loopStack
     const savedTypeBindings = this.#currentTypeBindings
+    const savedUseDepth = this.#useDepth
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
     this.#loopStack = []
+    this.#useDepth = 0
     this.#currentTypeBindings = new Map()
 
     for (const param of method.params) {
@@ -845,6 +854,7 @@ class Compiler {
     this.#localCount = savedLocalCount
     this.#loopStack = savedLoopStack
     this.#currentTypeBindings = savedTypeBindings
+    this.#useDepth = savedUseDepth
   }
 
   #compileTest(test: TestDecl): void {
@@ -853,11 +863,13 @@ class Compiler {
     const savedLocalCount = this.#localCount
     const savedLoopStack = this.#loopStack
     const savedTypeBindings = this.#currentTypeBindings
+    const savedUseDepth = this.#useDepth
 
     this.#code = []
     this.#localScopes = [new Map()]
     this.#localCount = 0
     this.#loopStack = []
+    this.#useDepth = 0
     this.#currentTypeBindings = new Map()
 
     for (const statement of test.body.statements) {
@@ -887,6 +899,7 @@ class Compiler {
     this.#localCount = savedLocalCount
     this.#loopStack = savedLoopStack
     this.#currentTypeBindings = savedTypeBindings
+    this.#useDepth = savedUseDepth
   }
 
   #ensureGenericSpecialization(
@@ -1098,7 +1111,8 @@ class Compiler {
         )
         const loopContext: LoopContext = {
           breakJumps: [],
-          continueJumps: []
+          continueJumps: [],
+          useDepth: this.#useDepth
         }
         this.#loopStack.push(loopContext)
         this.#compileBlock(statement.body)
@@ -1159,7 +1173,8 @@ class Compiler {
         )
         const loopContext: LoopContext = {
           breakJumps: [],
-          continueJumps: []
+          continueJumps: [],
+          useDepth: this.#useDepth
         }
         this.#loopStack.push(loopContext)
         this.#compileBlock(statement.body)
@@ -1193,6 +1208,7 @@ class Compiler {
         if (loopContext === undefined) {
           throw new Error("内部错误：break 不在循环内")
         }
+        this.#emitExitUseCloses(loopContext, statement.span)
         loopContext.breakJumps.push(
           this.#emit("JUMP", undefined, statement.span)
         )
@@ -1204,6 +1220,7 @@ class Compiler {
         if (loopContext === undefined) {
           throw new Error("内部错误：continue 不在循环内")
         }
+        this.#emitExitUseCloses(loopContext, statement.span)
         loopContext.continueJumps.push(
           this.#emit("JUMP", undefined, statement.span)
         )
@@ -1219,6 +1236,9 @@ class Compiler {
         return
       case "Block":
         this.#compileBlock(statement)
+        return
+      case "UseStmt":
+        this.#compileUseStmt(statement)
         return
       case "FnDecl":
       case "TestDecl":
@@ -1237,6 +1257,70 @@ class Compiler {
       this.#compileStatement(statement, false)
     }
     this.#localScopes.pop()
+  }
+
+  #compileUseStmt(statement: UseStmt): void {
+    const declaredType = this.#semantic?.getNodeType(
+      statement.initializer
+    )
+    if (declaredType === undefined) {
+      throw new Error(
+        "内部错误：use 初始化表达式缺少类型信息"
+      )
+    }
+    const resourceType = substituteType(
+      declaredType,
+      this.#currentTypeBindings
+    )
+    const closeTarget = this.#useCloseTarget(resourceType)
+
+    this.#compileExpression(statement.initializer)
+    const slot = this.#localCount
+    this.#localCount += 1
+    this.#emit(
+      "STORE_LOCAL",
+      slot,
+      statement.initializer.span
+    )
+    this.#emit("LOAD_LOCAL", slot, statement.span)
+    this.#emit("ENTER_USE", closeTarget, statement.span)
+
+    this.#useDepth += 1
+    this.#localScopes.push(
+      new Map([[statement.name.name, slot]])
+    )
+    for (const inner of statement.body.statements) {
+      this.#compileStatement(inner, false)
+    }
+    this.#localScopes.pop()
+    this.#useDepth -= 1
+
+    this.#emit("CLOSE_USE", undefined, statement.span)
+  }
+
+  #useCloseTarget(type: Type): number {
+    if (
+      isTypeApp(type) &&
+      type.name === "std.fs.File" &&
+      type.args.length === 0
+    ) {
+      return USE_CLOSE_TARGET_FILE
+    }
+    return this.#implMethodIndex(
+      "std.resource.Closeable",
+      type,
+      "close"
+    )
+  }
+
+  #emitExitUseCloses(
+    loopContext: LoopContext,
+    span: Span
+  ): void {
+    const crossed = this.#useDepth - loopContext.useDepth
+    for (let index = 0; index < crossed; index += 1) {
+      this.#emit("CLOSE_USE", undefined, span)
+    }
   }
 
   #compileExpression(expression: Expression): void {

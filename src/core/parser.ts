@@ -56,6 +56,7 @@ import type {
   TypeAliasDecl,
   TypeParam,
   UnaryExpr,
+  UseStmt,
   VarDecl,
   WhileStmt,
   WildcardPattern
@@ -238,6 +239,8 @@ class Parser {
         return this.#parseContinueStmt()
       case "Return":
         return this.#parseReturnStmt()
+      case "Use":
+        return this.#parseUseStmt()
       case "Test":
         if (!allowTopLevelDeclarations) {
           this.#report(
@@ -1020,6 +1023,22 @@ class Parser {
       kind: "WhileStmt",
       span: this.#spanFrom(start, this.#previous ?? start),
       condition,
+      body
+    }
+  }
+
+  #parseUseStmt(): UseStmt {
+    const start = this.#advance()
+    const name = this.#parseIdentifier("use 资源名")
+    this.#expect("Equal", "use 语句缺少 =")
+    const initializer = this.#parseExpression()
+    const body = this.#parseBlockWithBraceRule("use 初始化表达式")
+
+    return {
+      kind: "UseStmt",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      name,
+      initializer,
       body
     }
   }
