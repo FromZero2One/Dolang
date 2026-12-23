@@ -71,9 +71,15 @@ const STDLIB_SPAN: Span = {
   length: 0
 }
 
+export type StandardLibraryStability =
+  | "experimental"
+  | "stable"
+  | "deprecated"
+
 interface StandardLibraryModule {
   exports: ModuleExports
   builtins: ReadonlyMap<string, number>
+  stability: StandardLibraryStability
 }
 
 function functionExport(
@@ -205,6 +211,7 @@ const RESULT_INT_ERROR: Type = {
 }
 
 const STRING_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports([
     functionExport(
       "slice",
@@ -289,6 +296,7 @@ const STRING_MODULE: StandardLibraryModule = {
 }
 
 const MATH_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports([
     functionExport("abs_int", ["Int"], "Int"),
     functionExport("min_int", ["Int", "Int"], "Int"),
@@ -342,6 +350,7 @@ function createCollectionsModule(): StandardLibraryModule {
   const concatList = listType(concatType.type)
 
   return {
+    stability: "stable",
     exports: createExports([
       genericFunctionExport(
         "slice",
@@ -406,6 +415,7 @@ function createCollectionsModule(): StandardLibraryModule {
 const COLLECTIONS_MODULE = createCollectionsModule()
 
 const IO_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports([
     functionExport("read_line", [], OPTION_STRING),
     functionExport("read_all", [], "String"),
@@ -458,6 +468,7 @@ const RESULT_BOOL_ERROR: Type = {
 }
 
 const FS_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports(
     [
       functionExport(
@@ -565,6 +576,7 @@ const RESOURCE_CLOSEABLE_INTERFACE: ModuleInterfaceExport = {
 }
 
 const RESOURCE_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports(
     [],
     [],
@@ -575,6 +587,7 @@ const RESOURCE_MODULE: StandardLibraryModule = {
 }
 
 const TIME_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports([
     functionExport("now_millis", [], "Int"),
     functionExport("monotonic_millis", [], "Int"),
@@ -597,6 +610,7 @@ const TIME_MODULE: StandardLibraryModule = {
 }
 
 const ENV_MODULE: StandardLibraryModule = {
+  stability: "stable",
   exports: createExports([
     functionExport("get", ["String"], RESULT_STRING_ERROR)
   ]),
@@ -635,4 +649,22 @@ export function getStandardLibraryBuiltinId(
 ): number | undefined {
   return STANDARD_LIBRARY_MODULES.get(modulePath)
     ?.builtins.get(functionName)
+}
+
+export function getStandardLibraryStability(
+  modulePath: string
+): StandardLibraryStability | undefined {
+  return STANDARD_LIBRARY_MODULES.get(modulePath)?.stability
+}
+
+export function listStandardLibraryModules(): {
+  path: string
+  stability: StandardLibraryStability
+}[] {
+  return [...STANDARD_LIBRARY_MODULES.entries()].map(
+    ([path, module]) => ({
+      path,
+      stability: module.stability
+    })
+  )
 }

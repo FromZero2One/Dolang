@@ -924,6 +924,7 @@ dolang --version
 - **1.6.4 文件系统与权限模型（已实现）** `std.fs` 提供不透明 `File` 与文件读写，`run` / `test` 支持 `--allow-read` / `--allow-write` 授权
 - **1.6.5 资源生命周期（已实现）** `std.resource` 提供 `Closeable` / `CloseStatus`，`use` 语句覆盖全部控制流出口的 LIFO 确定性关闭
 - **1.6.6 时间与环境变量（已实现）** `std.time` 提供时间戳、格式化与休眠，`std.env` 在 `--allow-env` 授权下读取环境变量
+- **1.6.7 标准库稳定级别（已实现）** 标准库模块带 `experimental` / `stable` / `deprecated` 稳定级别元数据与兼容约束
 
 ## 13. 变更记录
 
@@ -956,6 +957,7 @@ dolang --version
 - 2026-12-23：1.6.4 文件系统与权限模型落地：`std.fs` 新增 `open_read`、`open_write`、`read_all`、`write_all`、`close`、`exists` 与不透明类型 `File`；`dolang run` / `dolang test` 支持可重复的 `--allow-read[=path]` / `--allow-write[=path]`，默认拒绝，按 realpath 校验防符号链接逃逸，拒绝返回 `Err(Error { code: "permission_denied" })`；使用已关闭或无效句柄报 `E4009`。
 - 2026-12-23：1.6.5 资源生命周期落地：新增 `std.resource`（`CloseStatus`、`Closeable`）与 `use` 语句；`use` 只能用于返回 `Result[T, Error]` 的函数（`E3062`）、资源类型须实现 `std.resource.Closeable`（`E3063`）；正常结束、`return`、`?`、`break`、`continue` 和运行时故障均按 LIFO 关闭；`std.fs.File` 为内建 `Closeable` 实现；清理代码运行时故障报 `E4010`，关闭失败按主结果分类并记附加诊断。
 - 2026-12-23：1.6.6 时间与环境变量落地：`std.time` 新增 `now_millis`、`monotonic_millis`、`format_iso`、`sleep_millis`；`std.env` 新增 `get`，`dolang run` / `dolang test` 支持 `--allow-env[=name]`，默认拒绝并返回 `permission_denied`，未设置返回 `not_found`。
+- 2026-12-23：1.6.7 标准库稳定级别落地：`stdlib.ts` 模块元数据增加 `stability`（`experimental` / `stable` / `deprecated`），8 个标准库模块当前均为 `stable`；新增稳定级别与兼容约束章节和代码-文档一致性测试；1.6 标准库与 I/O 阶段收口。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1804,6 +1806,7 @@ assert(denied == "permission_denied")
 - 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数、`std.io` 六个函数、`std.fs` 六个函数、`std.time` 四个函数和 `std.env` 一个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
 - `ExecutionResult` / `TestExecutionResult` 提供 `stderr` 字段；CLI 按「程序 stderr + 诊断」拼接。
 - 已实现 `std.fs.File` 不透明类型与 `--allow-read` / `--allow-write` / `--allow-env` 权限模型；`std.resource` 与 `use` 见第 21 节。
+- 标准库模块稳定级别见第 22 节。
 
 ## 21. 1.6.5 资源生命周期：`std.resource` 与 `use`（已实现）
 
@@ -1882,3 +1885,33 @@ let closed_ok = match flow() {
 }
 assert(closed_ok)
 ```
+
+## 22. 1.6.7 标准库稳定级别与兼容约束（已实现）
+
+### 22.1 稳定级别
+
+| 级别 | 含义 | 变更规则 |
+| --- | --- | --- |
+| `experimental` | 实验 | 可在 minor 版本内调整或移除，不承诺兼容 |
+| `stable` | 稳定 | 破坏性变更必须提升语言或标准库版本并提供迁移说明 |
+| `deprecated` | 废弃 | 保留兼容期，文档必须给出替代方案与移除版本 |
+
+当前没有 `experimental` 或 `deprecated` 的标准库模块。
+
+### 22.2 模块级别
+
+| 模块 | 稳定级别 | 说明 |
+| --- | --- | --- |
+| `std.string` | `stable` | 字符串与 Unicode 操作 |
+| `std.math` | `stable` | 数学函数与显式数值转换 |
+| `std.collections` | `stable` | 列表辅助与排序 |
+| `std.io` | `stable` | 标准输入输出 |
+| `std.fs` | `stable` | 文件读写与权限模型 |
+| `std.resource` | `stable` | `Closeable` 与 `use` 资源协议 |
+| `std.time` | `stable` | 时间戳、格式化与休眠 |
+| `std.env` | `stable` | 环境变量访问（`--allow-env`） |
+
+- 稳定级别记录在 `src/core/stdlib.ts` 的模块元数据中，并与本表由一致性测试互相约束。
+- 新增标准库 API 默认以 `experimental` 起步，经评审后升级为 `stable`；`stable` API 的破坏性变更必须提升语言或标准库版本并写明迁移方式。
+- 本版没有 `deprecated` API；出现废弃 API 时须在文档标注替代方案与计划移除版本。
+- 1.6 未包含且留作后续的能力：`std.fs` 目录操作与路径函数、交互式 `std.io` 终端输入、`std.net`、`std.process`。

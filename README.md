@@ -491,6 +491,16 @@ fn flow() -> Result[Bool, Error] {
 | `time.sleep_millis` | `(millis: Int) -> Void` | 阻塞休眠指定毫秒；`millis <= 0` 立即返回 |
 | `env.get` | `(name: String) -> Result[String, Error]` | 读取环境变量；未授权返回 `permission_denied`，未设置返回 `not_found` |
 
+标准库稳定级别：
+
+| 级别 | 含义 |
+| --- | --- |
+| `experimental` | 实验；可在 minor 版本内调整或移除 |
+| `stable` | 稳定；破坏性变更须提升语言或标准库版本并给出迁移说明 |
+| `deprecated` | 废弃；文档须给出替代方案与移除版本 |
+
+当前 8 个标准库模块均为 `stable`，级别记录在 `src/core/stdlib.ts` 的模块元数据中，并与 `docs/spec.md` 的稳定级别表由一致性测试约束。
+
 ### 测试
 
 ```do

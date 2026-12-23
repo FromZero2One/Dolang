@@ -522,6 +522,16 @@ let denied = match env.get("DO_SPEC_ENV") {
 assert(denied == "permission_denied")
 ```
 
+### 标准库稳定级别
+
+| 级别 | 含义 |
+| --- | --- |
+| `experimental` | 实验；可在 minor 版本内调整或移除 |
+| `stable` | 稳定；破坏性变更须提升语言或标准库版本并给出迁移说明 |
+| `deprecated` | 废弃；文档须给出替代方案与移除版本 |
+
+当前 8 个标准库模块（`std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time`、`std.env`）均为 `stable`；暂无 `experimental` / `deprecated` 模块。1.6 未包含：`std.fs` 目录操作与路径函数、交互式 `std.io` 终端输入、`std.net`、`std.process`。
+
 ## 6. 错误码
 
 | 段 | 含义 | 常见错误码 |

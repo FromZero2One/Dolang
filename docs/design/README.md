@@ -90,5 +90,5 @@
 ## 下一步
 
 1. 继续评审并落地 `07-compiler-architecture.md` 的后续阶段，统一编译流水线接口已完成
-2. 1.3 错误模型、1.4 集合、1.5 模块和包、目录级 `fmt`、1.6.1a `std.string`、1.6.1b Unicode 字符串操作、1.6.2 `std.math` / `std.collections`、1.6.3 `std.io`、1.6.4 `std.fs` + 权限模型、1.6.5 资源生命周期（`std.resource` / `use`）及 1.6.6 `std.time` / `std.env` 已完成；继续 1.6 稳定级别与收口
+2. 1.3 错误模型、1.4 集合、1.5 模块和包、目录级 `fmt`、1.6.1a～1.6.7 标准库与 I/O（`std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` / `std.time` / `std.env`、`use` 资源生命周期、权限模型、稳定级别）已完成，1.6 收口；进入 1.7 开发工具链
 3. 按 1.6～1.8 顺序推进标准库、工具链和生态能力
