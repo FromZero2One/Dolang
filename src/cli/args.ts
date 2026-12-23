@@ -1,4 +1,10 @@
-export type CommandName = "check" | "run" | "test" | "parse" | "fmt"
+export type CommandName =
+  | "check"
+  | "run"
+  | "test"
+  | "parse"
+  | "fmt"
+  | "repl"
 
 interface BaseInvocation {
   json: boolean
@@ -21,6 +27,10 @@ export interface VersionInvocation extends BaseInvocation {
   kind: "version"
 }
 
+export interface ReplInvocation extends BaseInvocation {
+  kind: "repl"
+}
+
 export interface CommandInvocation extends BaseInvocation {
   kind: "command"
   command: CommandName
@@ -30,6 +40,7 @@ export interface CommandInvocation extends BaseInvocation {
 export type CliInvocation =
   | HelpInvocation
   | VersionInvocation
+  | ReplInvocation
   | CommandInvocation
 
 export interface CliArgumentError {
@@ -40,7 +51,14 @@ export type CliParseResult =
   | { ok: true; invocation: CliInvocation }
   | { ok: false; error: CliArgumentError }
 
-const COMMAND_NAMES: CommandName[] = ["check", "run", "test", "parse", "fmt"]
+const COMMAND_NAMES: CommandName[] = [
+  "check",
+  "run",
+  "test",
+  "parse",
+  "fmt",
+  "repl"
+]
 
 const COMMON_FLAGS = new Set(["--json", "--deny-warnings"])
 
@@ -49,7 +67,8 @@ const COMMAND_FLAGS: Record<CommandName, Set<string>> = {
   run: COMMON_FLAGS,
   test: COMMON_FLAGS,
   parse: new Set(["--json", "--types"]),
-  fmt: new Set(["--check"])
+  fmt: new Set(["--check"]),
+  repl: new Set()
 }
 
 function emptyFlags(): BaseInvocation {
@@ -152,7 +171,11 @@ export function parseCliArgs(argv: string[]): CliParseResult {
     if (!optionsEnded && arg.startsWith("-")) {
       const permissionFlag = parsePermissionFlag(arg)
       if (permissionFlag !== undefined) {
-        if (command !== "run" && command !== "test") {
+        if (
+          command !== "run" &&
+          command !== "test" &&
+          command !== "repl"
+        ) {
           return fail(`选项 ${arg} 不适用于 ${command}`)
         }
         if (permissionFlag.path === "") {
@@ -201,7 +224,14 @@ export function parseCliArgs(argv: string[]): CliParseResult {
     if (file !== null) {
       return fail("MVP 只接受单个文件或目录")
     }
+    if (command === "repl") {
+      return fail("repl 不接受文件参数")
+    }
     file = arg
+  }
+
+  if (command === "repl") {
+    return ok({ kind: "repl", ...flags })
   }
 
   if (file === null) {

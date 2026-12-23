@@ -25,6 +25,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - 结构化诊断、JSON 输出和 `--deny-warnings`
 - 字节码编译器与栈式 VM
 - `dolang fmt` 格式化器
+- REPL：`dolang repl` 多行输入、状态保留与 `:help` / `:reset` / `:quit`
 - 文档代码块一致性测试
 
 完整语言规则见 [docs/spec.md](docs/spec.md)，适合直接喂给模型的单页语言卡见 [docs/llms.txt](docs/llms.txt)。
@@ -67,6 +68,7 @@ dolang --version
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -112,11 +114,26 @@ dolang fmt path/to/package
 
 `--json` 只改变诊断输出格式，不改变程序输出或测试结果。`--deny-warnings` 会把 warning 升级为 error。
 
-`--allow-read` / `--allow-write` 只适用于 `run` 与 `test`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。
+`--allow-read` / `--allow-write` 只适用于 `run`、`test` 与 `repl`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。
 
-`--allow-env` 只适用于 `run` 与 `test`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。
+`--allow-env` 只适用于 `run`、`test` 与 `repl`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。
 
 `check`、`run`、`test` 和 `fmt` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
+
+`dolang repl` 启动交互式会话（提示符 `do> `，未闭合结构续行 `...> `）：顶层变量、函数和类型跨输入保留；最后一条语句是表达式时按 `print` 规则回显结果；支持 `:help`、`:reset`、`:quit`（Ctrl+D 退出）；首版只支持 `import std.*`。标准输入不是 TTY 时按行读入到 EOF、不打印提示符。
+
+```text
+do> 1 + 2
+3
+do> let x = 10
+do> fn add(a: Int, b: Int) -> Int {
+...>     return a + b
+...> }
+do> add(x, 5)
+15
+do> :reset
+已重置
+```
 
 ## 语言速查
 

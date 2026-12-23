@@ -549,6 +549,7 @@ assert(denied == "permission_denied")
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -565,8 +566,9 @@ dolang --version
 - `dolang` 不是 shell 保留字，可直接使用。
 - `--json` 只改变诊断格式，不改变程序输出或测试结果文本。
 - `--deny-warnings` 将 warning 升级为 error。
-- `--allow-read` / `--allow-write` 只适用于 `run` 与 `test`；不带路径表示允许全部，`=path` 允许指定文件或目录子树，可重复。
-- `--allow-env` 只适用于 `run` 与 `test`；不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复。
+- `--allow-read` / `--allow-write` 只适用于 `run`、`test` 与 `repl`；不带路径表示允许全部，`=path` 允许指定文件或目录子树，可重复。
+- `--allow-env` 只适用于 `run`、`test` 与 `repl`；不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复。
+- `dolang repl` 启动交互式会话：提示符 `do> `，未闭合结构续行 `...> `；命令 `:help` / `:reset` / `:quit`（Ctrl+D 退出）；顶层变量、函数、类型跨输入保留；最后一条语句是表达式时按 `print` 规则回显；解析/检查失败不改变会话状态，运行时错误回滚本次输入的全局变量变化；首版只支持 `import std.*`；stdin 非 TTY 时按行读入到 EOF、不打印提示符。
 
 ## 8. 完整示例
 

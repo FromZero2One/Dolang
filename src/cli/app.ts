@@ -58,6 +58,7 @@ function helpText(): string {
     "  dolang check <file|dir> [--json] [--deny-warnings]",
     "  dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
+    "  dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang parse <file> [--json] [--types]",
     "  dolang fmt <file|dir> [--check]",
     "  dolang fmt --check <file|dir>",

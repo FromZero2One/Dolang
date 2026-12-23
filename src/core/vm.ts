@@ -768,7 +768,8 @@ class VM {
 
   constructor(
     program: CompiledProgram | CompiledModuleGraph,
-    options: ExecutionOptions = {}
+    options: ExecutionOptions = {},
+    initialGlobals?: readonly SlotValue[]
   ) {
     this.#program = program
     this.#stdin = options.stdin ?? ""
@@ -776,6 +777,15 @@ class VM {
     this.#time = options.time ?? DEFAULT_TIME_HOST
     this.#env = options.env
     this.#globals = new Array(program.globalCount).fill(UNINITIALIZED)
+    if (initialGlobals !== undefined) {
+      const count = Math.min(
+        initialGlobals.length,
+        this.#globals.length
+      )
+      for (let index = 0; index < count; index += 1) {
+        this.#globals[index] = initialGlobals[index]
+      }
+    }
     if ("main" in program) {
       this.#main = program.main
       this.#tests = program.tests
@@ -941,6 +951,38 @@ class VM {
     }
   }
 
+  snapshotGlobals(): SlotValue[] {
+    return [...this.#globals]
+  }
+
+  runModuleInitFrom(
+    modules: readonly CompiledModule[],
+    entryPath: string,
+    startIp: number
+  ): ExecutionResult {
+    const entry = modules.find(
+      (module) => module.path === entryPath
+    )
+    if (entry === undefined) {
+      throw new Error(
+        `内部错误：未找到入口模块 ${entryPath}`
+      )
+    }
+    const diagnostic = this.#runChunk(entry.init, startIp)
+    if (diagnostic === null) {
+      return {
+        stdout: this.#stdout,
+        stderr: this.#stderr,
+        diagnostics: [...this.#extraDiagnostics]
+      }
+    }
+    return {
+      stdout: this.#stdout,
+      stderr: this.#stderr,
+      diagnostics: [diagnostic, ...this.#extraDiagnostics]
+    }
+  }
+
   #requireMain(): FunctionChunk {
     if (this.#main === undefined) {
       throw new Error(
@@ -964,11 +1006,14 @@ class VM {
     return diagnostic
   }
 
-  #runChunk(chunk: FunctionChunk): Diagnostic | null {
+  #runChunk(
+    chunk: FunctionChunk,
+    startIp = 0
+  ): Diagnostic | null {
     this.#frames = [
       {
         chunk,
-        ip: 0,
+        ip: startIp,
         locals: new Array(chunk.localCount).fill(UNINITIALIZED),
         stack: [],
         callSiteSpan: null,
@@ -3167,4 +3212,41 @@ export function executeModuleTests(
     graph.modules,
     options
   )
+}
+
+// REPL 会话跨输入保留全局槽状态；每次输入重新编译累积源码后只执行新增的入口代码段。
+export class ReplVmSession {
+  #options: ExecutionOptions
+  #globals: SlotValue[] = []
+
+  constructor(options: ExecutionOptions = {}) {
+    this.#options = options
+  }
+
+  reset(): void {
+    this.#globals = []
+  }
+
+  snapshot(): readonly unknown[] {
+    return [...this.#globals]
+  }
+
+  restore(snapshot: readonly unknown[]): void {
+    this.#globals = [...snapshot] as SlotValue[]
+  }
+
+  runEntry(
+    graph: CompiledModuleGraph,
+    entryPath: string,
+    startIp: number
+  ): ExecutionResult {
+    const vm = new VM(graph, this.#options, this.#globals)
+    const result = vm.runModuleInitFrom(
+      graph.modules,
+      entryPath,
+      startIp
+    )
+    this.#globals = vm.snapshotGlobals()
+    return result
+  }
 }

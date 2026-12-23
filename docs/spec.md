@@ -754,6 +754,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -765,8 +766,9 @@ dolang --version
 - warning 默认不影响退出码；加 `--deny-warnings` 后升级为 error（保留原 `W` 开头 code，`severity` 变为 `error`），影响退出码。
 - `dolang run` 与 `dolang test` 在存在 error 级诊断（含升级后的 warning）时不执行。
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
-- `--allow-read` / `--allow-write` 只适用于 `run` 与 `test`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。未授权时 `std.fs` 返回 `Err(Error { code: "permission_denied" })`。
-- `--allow-env` 只适用于 `run` 与 `test`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。未授权时 `std.env.get` 返回 `Err(Error { code: "permission_denied" })`。
+- `--allow-read` / `--allow-write` 只适用于 `run`、`test` 与 `repl`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。未授权时 `std.fs` 返回 `Err(Error { code: "permission_denied" })`。
+- `--allow-env` 只适用于 `run`、`test` 与 `repl`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。未授权时 `std.env.get` 返回 `Err(Error { code: "permission_denied" })`。
+- `dolang repl` 启动交互式会话（见第 23 节）：提示符 `do> `，未闭合结构续行 `...> `；命令 `:help` / `:reset` / `:quit`（Ctrl+D 退出）；顶层变量、函数和类型跨输入保留；stdin 不是 TTY 时按行读入到 EOF、不打印提示符。
 - 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
 - `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
 - 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
@@ -880,6 +882,7 @@ dolang --version
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
 - 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` / `std.time` / `std.env` 函数（见第 20 节）
 - 资源生命周期：`std.resource.Closeable` / `CloseStatus` 与 `use` 语句的确定性清理（见第 21 节）
+- REPL：`dolang repl` 多行输入、状态保留与 `:help` / `:reset` / `:quit`（见第 23 节）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -925,6 +928,7 @@ dolang --version
 - **1.6.5 资源生命周期（已实现）** `std.resource` 提供 `Closeable` / `CloseStatus`，`use` 语句覆盖全部控制流出口的 LIFO 确定性关闭
 - **1.6.6 时间与环境变量（已实现）** `std.time` 提供时间戳、格式化与休眠，`std.env` 在 `--allow-env` 授权下读取环境变量
 - **1.6.7 标准库稳定级别（已实现）** 标准库模块带 `experimental` / `stable` / `deprecated` 稳定级别元数据与兼容约束
+- **1.7.1 REPL（已实现）** `dolang repl` 支持多行输入、跨输入状态保留、表达式回显与 `:help` / `:reset` / `:quit`
 
 ## 13. 变更记录
 
@@ -958,6 +962,7 @@ dolang --version
 - 2026-12-23：1.6.5 资源生命周期落地：新增 `std.resource`（`CloseStatus`、`Closeable`）与 `use` 语句；`use` 只能用于返回 `Result[T, Error]` 的函数（`E3062`）、资源类型须实现 `std.resource.Closeable`（`E3063`）；正常结束、`return`、`?`、`break`、`continue` 和运行时故障均按 LIFO 关闭；`std.fs.File` 为内建 `Closeable` 实现；清理代码运行时故障报 `E4010`，关闭失败按主结果分类并记附加诊断。
 - 2026-12-23：1.6.6 时间与环境变量落地：`std.time` 新增 `now_millis`、`monotonic_millis`、`format_iso`、`sleep_millis`；`std.env` 新增 `get`，`dolang run` / `dolang test` 支持 `--allow-env[=name]`，默认拒绝并返回 `permission_denied`，未设置返回 `not_found`。
 - 2026-12-23：1.6.7 标准库稳定级别落地：`stdlib.ts` 模块元数据增加 `stability`（`experimental` / `stable` / `deprecated`），8 个标准库模块当前均为 `stable`；新增稳定级别与兼容约束章节和代码-文档一致性测试；1.6 标准库与 I/O 阶段收口。
+- 2026-12-23：1.7.1 REPL 落地：新增 `dolang repl`，支持多行续行、跨输入保留顶层变量/函数/类型、最后表达式按 `print` 格式回显、`:help` / `:reset` / `:quit`、错误不污染会话、运行时错误回滚全局状态，以及 `--allow-read` / `--allow-write` / `--allow-env`；首版仅支持 `import std.*`。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1915,3 +1920,40 @@ assert(closed_ok)
 - 新增标准库 API 默认以 `experimental` 起步，经评审后升级为 `stable`；`stable` API 的破坏性变更必须提升语言或标准库版本并写明迁移方式。
 - 本版没有 `deprecated` API；出现废弃 API 时须在文档标注替代方案与计划移除版本。
 - 1.6 未包含且留作后续的能力：`std.fs` 目录操作与路径函数、交互式 `std.io` 终端输入、`std.net`、`std.process`。
+
+## 23. 1.7.1 REPL（已实现）
+
+### 23.1 启动与交互
+
+```text
+dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+```
+
+- 交互提示符 `do> `；未闭合结构（块、括号、列表、`match` 等）续行提示 `...> `
+- 命令：`:help` 显示帮助；`:reset` 清空已定义的变量、函数与类型；`:quit` 退出（同 Ctrl+D）
+- 标准输入不是 TTY 时按行读入到 EOF，不打印提示符
+
+### 23.2 语义
+
+- 顶层 `let` / `var`、函数、类型别名、结构体、枚举、接口与 `impl` 跨输入保留
+- 输入的最后一条语句是表达式语句且类型非 `Void` 时，按 `print` 的格式化规则回显结果；声明与赋值不打印
+- 解析或类型检查失败时打印诊断并丢弃本次输入，会话状态保持输入前
+- 运行时错误打印诊断并回滚本次输入造成的全局变量变化（已打印的输出不回滚）
+- 首版只支持 `import std.*`；用户模块导入按不存在模块报 `E3051`
+- 首版用「累积源码重编译 + 只执行新增入口指令」实现增量求值：追加语句不改变已有语句生成的入口指令，若不一致报内部错误
+- `--allow-read` / `--allow-write` / `--allow-env` 语义与 `run` 相同，默认拒绝文件与环境变量访问
+
+### 23.3 示例
+
+```text
+do> 1 + 2
+3
+do> let x = 10
+do> fn add(a: Int, b: Int) -> Int {
+...>     return a + b
+...> }
+do> add(x, 5)
+15
+do> :reset
+已重置
+```
