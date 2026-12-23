@@ -6,6 +6,12 @@ import {
   BUILTIN_STD_COLLECTIONS_SLICE,
   BUILTIN_STD_COLLECTIONS_SORT_INT,
   BUILTIN_STD_COLLECTIONS_SORT_STRING,
+  BUILTIN_STD_IO_READ_ALL,
+  BUILTIN_STD_IO_READ_LINE,
+  BUILTIN_STD_IO_WRITE,
+  BUILTIN_STD_IO_WRITE_ERROR,
+  BUILTIN_STD_IO_WRITE_ERROR_LINE,
+  BUILTIN_STD_IO_WRITE_LINE,
   BUILTIN_STD_MATH_ABS_FLOAT,
   BUILTIN_STD_MATH_ABS_INT,
   BUILTIN_STD_MATH_CEIL,
@@ -137,6 +143,12 @@ const OPTION_INT: Type = {
   kind: "typeApp",
   name: "Option",
   args: ["Int"]
+}
+
+const OPTION_STRING: Type = {
+  kind: "typeApp",
+  name: "Option",
+  args: ["String"]
 }
 
 const STRING_LIST = listType("String")
@@ -356,13 +368,48 @@ function createCollectionsModule(): StandardLibraryModule {
 
 const COLLECTIONS_MODULE = createCollectionsModule()
 
+const IO_MODULE: StandardLibraryModule = {
+  exports: createExports([
+    functionExport("read_line", [], OPTION_STRING),
+    functionExport("read_all", [], "String"),
+    functionExport("write", ["String"], "Void"),
+    functionExport(
+      "write_line",
+      ["String"],
+      "Void"
+    ),
+    functionExport(
+      "write_error",
+      ["String"],
+      "Void"
+    ),
+    functionExport(
+      "write_error_line",
+      ["String"],
+      "Void"
+    )
+  ]),
+  builtins: new Map([
+    ["read_line", BUILTIN_STD_IO_READ_LINE],
+    ["read_all", BUILTIN_STD_IO_READ_ALL],
+    ["write", BUILTIN_STD_IO_WRITE],
+    ["write_line", BUILTIN_STD_IO_WRITE_LINE],
+    ["write_error", BUILTIN_STD_IO_WRITE_ERROR],
+    [
+      "write_error_line",
+      BUILTIN_STD_IO_WRITE_ERROR_LINE
+    ]
+  ])
+}
+
 const STANDARD_LIBRARY_MODULES = new Map<
   string,
   StandardLibraryModule
 >([
   ["std.string", STRING_MODULE],
   ["std.math", MATH_MODULE],
-  ["std.collections", COLLECTIONS_MODULE]
+  ["std.collections", COLLECTIONS_MODULE],
+  ["std.io", IO_MODULE]
 ])
 
 export function isStandardLibraryModule(

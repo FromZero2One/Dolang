@@ -17,7 +17,10 @@ import {
   executeModuleTests,
   executeTests
 } from "../core/vm.ts"
-import type { ModuleTestOptions } from "../core/vm.ts"
+import type {
+  ExecutionOptions,
+  ModuleTestOptions
+} from "../core/vm.ts"
 import { formatAstText, serializeAstJson } from "./astOutput.ts"
 import { parseCliArgs } from "./args.ts"
 import type { CommandInvocation } from "./args.ts"
@@ -37,6 +40,10 @@ export interface CliResult {
   exitCode: number
   stdout: string
   stderr: string
+}
+
+export interface RunCliOptions {
+  stdin?: string
 }
 
 const VERSION = "0.6.0"
@@ -283,7 +290,8 @@ function runParse(
 
 function runRun(
   invocation: CommandInvocation,
-  readResult: SourceFileReadSuccess
+  readResult: SourceFileReadSuccess,
+  executionOptions: ExecutionOptions
 ): CliResult {
   const compilation = compileSource(
     readResult.text,
@@ -309,12 +317,15 @@ function runRun(
     throw new Error("内部错误：编译成功但缺少字节码")
   }
 
-  const execution = execute(compilation.compiled)
+  const execution = execute(
+    compilation.compiled,
+    executionOptions
+  )
   const diagnostics = [
     ...compileDiagnostics,
     ...execution.diagnostics
   ]
-  const stderr =
+  const diagnosticText =
     diagnostics.length > 0
       ? diagnosticOutput(
           diagnosticsToBag(diagnostics),
@@ -325,13 +336,14 @@ function runRun(
   return {
     exitCode: hasErrors(diagnostics) ? 1 : 0,
     stdout: execution.stdout,
-    stderr
+    stderr: execution.stderr + diagnosticText
   }
 }
 
 function runTest(
   invocation: CommandInvocation,
-  readResult: SourceFileReadSuccess
+  readResult: SourceFileReadSuccess,
+  executionOptions: ExecutionOptions
 ): CliResult {
   const compilation = compileSource(
     readResult.text,
@@ -357,18 +369,22 @@ function runTest(
     throw new Error("内部错误：编译成功但缺少字节码")
   }
 
-  const execution = executeTests(compilation.compiled)
+  const execution = executeTests(
+    compilation.compiled,
+    executionOptions
+  )
   const diagnostics = [
     ...compileDiagnostics,
     ...execution.diagnostics
   ]
-  const stderr =
+  const diagnosticText =
     diagnostics.length > 0
       ? diagnosticOutput(
           diagnosticsToBag(diagnostics),
           invocation.json
         )
       : ""
+  const stderr = execution.stderr + diagnosticText
 
   if (execution.topLevelFailed) {
     return {
@@ -422,7 +438,8 @@ function loadFailureExitCode(
 
 function runCompiledModules(
   invocation: CommandInvocation,
-  compilation: ModuleCompilationResult
+  compilation: ModuleCompilationResult,
+  executionOptions: ExecutionOptions
 ): CliResult {
   if (hasErrors(compilation.diagnostics)) {
     return diagnosticResult(
@@ -437,12 +454,15 @@ function runCompiledModules(
     throw new Error("内部错误：编译成功但缺少模块字节码")
   }
 
-  const execution = executeModules(compilation.compiled)
+  const execution = executeModules(
+    compilation.compiled,
+    executionOptions
+  )
   const diagnostics = [
     ...compilation.diagnostics,
     ...execution.diagnostics
   ]
-  const stderr =
+  const diagnosticText =
     diagnostics.length > 0
       ? diagnosticOutput(
           diagnosticsToBag(diagnostics),
@@ -453,14 +473,15 @@ function runCompiledModules(
   return {
     exitCode: hasErrors(diagnostics) ? 1 : 0,
     stdout: execution.stdout,
-    stderr
+    stderr: execution.stderr + diagnosticText
   }
 }
 
 function runCompiledModuleTests(
   invocation: CommandInvocation,
   compilation: ModuleCompilationResult,
-  options: ModuleTestOptions
+  options: ModuleTestOptions,
+  executionOptions: ExecutionOptions
 ): CliResult {
   if (hasErrors(compilation.diagnostics)) {
     return diagnosticResult(
@@ -477,19 +498,21 @@ function runCompiledModuleTests(
 
   const execution = executeModuleTests(
     compilation.compiled,
-    options
+    options,
+    executionOptions
   )
   const diagnostics = [
     ...compilation.diagnostics,
     ...execution.diagnostics
   ]
-  const stderr =
+  const diagnosticText =
     diagnostics.length > 0
       ? diagnosticOutput(
           diagnosticsToBag(diagnostics),
           invocation.json
         )
       : ""
+  const stderr = execution.stderr + diagnosticText
 
   if (execution.topLevelFailed) {
     return {
@@ -522,7 +545,8 @@ function runCompiledModuleTests(
 }
 
 function runExecutionInvocation(
-  invocation: CommandInvocation
+  invocation: CommandInvocation,
+  executionOptions: ExecutionOptions
 ): CliResult {
   const loaded = loadProjectForCheck(invocation.file)
   if (!loaded.ok) {
@@ -544,8 +568,8 @@ function runExecutionInvocation(
     }
     if (!sourceHasImports(project.text, project.file)) {
       return invocation.command === "run"
-        ? runRun(invocation, readResult)
-        : runTest(invocation, readResult)
+        ? runRun(invocation, readResult, executionOptions)
+        : runTest(invocation, readResult, executionOptions)
     }
 
     const compilation = compileModules(
@@ -561,14 +585,19 @@ function runExecutionInvocation(
       }
     )
     return invocation.command === "run"
-      ? runCompiledModules(invocation, compilation)
+      ? runCompiledModules(
+          invocation,
+          compilation,
+          executionOptions
+        )
       : runCompiledModuleTests(
           invocation,
           compilation,
           {
             testModules: [project.file],
             qualifyTestNames: false
-          }
+          },
+          executionOptions
         )
   }
 
@@ -599,7 +628,11 @@ function runExecutionInvocation(
       roots,
       denyWarnings: invocation.denyWarnings
     })
-    return runCompiledModules(invocation, compilation)
+    return runCompiledModules(
+      invocation,
+      compilation,
+      executionOptions
+    )
   }
 
   const roots =
@@ -623,7 +656,8 @@ function runExecutionInvocation(
       testModules,
       qualifyTestNames:
         loaded.selectedModule === undefined
-    }
+    },
+    executionOptions
   )
 }
 
@@ -813,7 +847,10 @@ function runFmtInvocation(
   return runFmt(invocation, readResult)
 }
 
-export function runCli(argv: string[]): CliResult {
+export function runCli(
+  argv: string[],
+  options: RunCliOptions = {}
+): CliResult {
   const parsed = parseCliArgs(argv)
   if (!parsed.ok) {
     const bag = new DiagnosticBag()
@@ -850,7 +887,9 @@ export function runCli(argv: string[]): CliResult {
     invocation.command === "run" ||
     invocation.command === "test"
   ) {
-    return runExecutionInvocation(invocation)
+    return runExecutionInvocation(invocation, {
+      stdin: options.stdin
+    })
   }
 
   if (invocation.command === "fmt") {

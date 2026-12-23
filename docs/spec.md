@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 7. **可读可审**：代码面向人 review，直白优先于聪明。
 8. **少依赖**：核心零 npm 依赖，核心与 Node API 隔离。
 9. **性能**：AST → 字节码 → 栈式 VM，不做树遍历解释。
-10. **安全**：语言没有文件、网络、环境变量访问能力，只有 `print` 输出。
+10. **安全**：首版只开放控制台 I/O（`print` 与 `std.io`），没有文件、网络、环境变量访问能力。
 
 ## 2. 基本约定
 
@@ -734,8 +734,8 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 
 | 命令 | stdout | stderr |
 | --- | --- | --- |
-| `dolang run` | 程序 `print` 输出 | 诊断（`--json` 时仅 JSON） |
-| `dolang test` | 测试结果与汇总（文本） | 诊断（`--json` 时仅 JSON） |
+| `dolang run` | 程序 `print` / `std.io` 标准输出 | 程序 `std.io` 标准错误与诊断（`--json` 时仅 JSON） |
+| `dolang test` | 程序输出、测试结果与汇总（文本） | 程序 `std.io` 标准错误与诊断（`--json` 时仅 JSON） |
 | `dolang check` | `--json` 时仅 JSON | 非 `--json` 时的文本诊断 |
 | `dolang parse` | AST（JSON 或文本） | 诊断 |
 | `dolang fmt` | `--check` 时的 unified diff | 诊断 |
@@ -889,10 +889,10 @@ dolang --version
 - 闭包与一等函数
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
-- 程序输入（MVP 只有 `print`）
-- 文件、网络、环境变量访问（语言无 IO 能力）
+- 交互式终端逐行读取与异步 I/O（首版 `std.io` 只消费预置的标准输入文本）
+- 文件、网络、环境变量访问（首版只开放控制台 I/O）
 - 效果系统、并发、所有权
-- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.time`、`std.env`）
+- 尚未实现的标准库模块（`std.fs`、`std.time`、`std.env`）
 - `\r`、`\0`、Unicode 转义
 - JIT、原生编译后端、包管理
 - 未列出的语法特性均不在 MVP 范围
@@ -914,6 +914,7 @@ dolang --version
 - **1.6.1a 标准库基础（已实现）** 内建 `std.*` 模块解析与 `std.string` 首批基础函数
 - **1.6.1b Unicode 字符串操作（已实现）** `std.string` 增加 NFC / NFD 规范化、UTF-8 字节转换与字素簇操作
 - **1.6.2 数学与集合辅助（已实现）** `std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序函数
+- **1.6.3 标准 I/O（已实现）** `std.io` 提供标准输入读取与标准输出/标准错误写入
 
 ## 13. 变更记录
 
@@ -942,6 +943,7 @@ dolang --version
 - 2026-12-22：1.6.1a 标准库基础落地：`std` 作为内建保留包，`std.string` 提供 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower`、`to_upper`；标准库模块不进入用户模块图、依赖或 lockfile。
 - 2026-12-23：1.6.1b Unicode 字符串操作落地：`std.string` 新增 `normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes`、`grapheme_len`；`from_utf8` 严格校验 UTF-8，非法字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM；字素簇按 UAX #29 默认规则分割。
 - 2026-12-23：1.6.2 数学与集合辅助落地：`std.math` 新增 `abs_int` / `min_int` / `max_int`、`abs_float` / `min_float` / `max_float`、`sqrt` / `floor` / `ceil` / `trunc` / `round` / `pow`、`to_float` / `to_int`；`std.collections` 新增泛型 `slice` / `reverse` / `first` / `last` / `concat` 与 `sort_int` / `sort_string`。
+- 2026-12-23：1.6.3 标准 I/O 落地：`std.io` 新增 `read_line`、`read_all`、`write`、`write_line`、`write_error`、`write_error_line`；执行选项可注入 `stdin` 文本，`dolang run` / `dolang test` 在非 TTY 时读取管道输入；程序 stderr 与诊断拼接输出。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1548,14 +1550,14 @@ test "collections" {
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
-## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections`（已实现）
+## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io`（已实现）
 
-> 本节只描述当前已实现的标准库能力。`std.io`、`std.fs`、`std.time` 和 `std.env` 尚未实现。
+> 本节只描述当前已实现的标准库能力。`std.fs`、`std.time` 和 `std.env` 尚未实现。
 
 ### 20.1 模块边界
 
-- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math` 和 `std.collections`。
-- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`。
+- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections` 和 `std.io`。
+- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`。
 - 标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
 - 调用标准库函数仍须通过模块别名，例如 `string.trim(value)`；首版不支持选择性导入。
 - 导入未实现的 `std.*` 模块报 `E3051`；参数数量或类型错误沿用 `E3005`。
@@ -1686,9 +1688,39 @@ let words = collections.sort_string(["b", "a"])
 assert(words[0] == "a")
 ```
 
-### 20.6 实现状态
+### 20.6 `std.io` API 与边界语义
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `read_line` | `() -> Option[String]` | 读到 `\n` 或输入结束；去掉行尾换行（CRLF 同时去掉 `\r`）；空行返回 `Some("")`；EOF 返回 `Option.None` |
+| `read_all` | `() -> String` | 返回剩余全部输入（原样，不规范化换行）；读完后再次调用返回 `""` |
+| `write` | `(text: String) -> Void` | 写标准输出，不追加换行 |
+| `write_line` | `(text: String) -> Void` | 写标准输出并追加 `\n` |
+| `write_error` | `(text: String) -> Void` | 写标准错误，不追加换行 |
+| `write_error_line` | `(text: String) -> Void` | 写标准错误并追加 `\n` |
+
+- `read_line` 与 `read_all` 共享同一输入游标；`test` 模式的顶层语句与 `test` 块也共享该游标。
+- `io.write` 与 `print` 写入同一个标准输出缓冲，按调用顺序输出；`print` 行为不变。
+- 首版标准输入是执行前提供的一段文本：`dolang run` / `dolang test` 在标准输入不是 TTY 时读取管道或重定向内容，TTY 时按空输入处理；不提供交互式终端逐行读取。
+- 不新增错误码：输入来自预置文本，EOF 用 `Option.None` 表示；写入不会失败；类型错误沿用 `E3005`。
+
+```do
+import std.io
+
+io.write("hello")
+io.write_line(" world")
+
+let line = match io.read_line() {
+    Option.Some(text) => text
+    Option.None => "<no input>"
+}
+assert(line == "<no input>")
+```
+
+### 20.7 实现状态
 
 - 已新增标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入。
 - 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应语义；`std.collections` 的泛型函数经检查器推断类型实参。
-- 已实现 `std.string` 十四个函数、`std.math` 十四个函数和 `std.collections` 七个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
-- 尚未实现其他标准库模块、I/O、资源生命周期与权限模型。
+- 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数和 `std.io` 六个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
+- `ExecutionResult` / `TestExecutionResult` 提供 `stderr` 字段；CLI 按「程序 stderr + 诊断」拼接。
+- 尚未实现 `std.fs` / `std.time` / `std.env`、文件权限模型和资源生命周期。

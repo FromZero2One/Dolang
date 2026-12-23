@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
-- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序
+- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序、`std.io` 标准输入输出
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -161,7 +161,7 @@ let total = vector.add(1, 2)
 
 包清单 `dolang.json` 使用严格 JSON，至少包含 `schema_version`、`name`、`version` 和 `language`，可选 `entry` 与 `dependencies`。依赖约束支持精确版本、`^` 和 `~`；存在 `dolang.lock.json` 时会严格校验。当前只实现依赖解析与 lockfile 校验，不访问网络、不下载或安装包。
 
-`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math` 和 `std.collections`。标准库模块不进入用户模块图、包依赖或 lockfile：
+`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections` 和 `std.io`。标准库模块不进入用户模块图、包依赖或 lockfile：
 
 ```do
 import std.string
@@ -375,7 +375,7 @@ print(indexes)
 
 ### 标准库
 
-当前有 `std.string`、`std.math` 和 `std.collections`，导入后通过模块别名调用：
+当前有 `std.string`、`std.math`、`std.collections` 和 `std.io`，导入后通过模块别名调用：
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
@@ -419,6 +419,19 @@ print(indexes)
 | `concat` | `(a: [T], b: [T]) -> [T]` | 拼接为新列表 |
 | `sort_int` | `(xs: [Int]) -> [Int]` | 升序新列表，不修改原列表 |
 | `sort_string` | `(xs: [String]) -> [String]` | 按 Unicode 码点字典序稳定排序，返回新列表 |
+
+`std.io` 提供标准输入读取与标准输出/标准错误写入：
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `read_line` | `() -> Option[String]` | 读到 `\n` 或输入结束；去掉行尾换行（CRLF 去掉 `\r`）；空行返回 `Some("")`；EOF 返回 `Option.None` |
+| `read_all` | `() -> String` | 返回剩余全部输入原样；读完后再次调用返回 `""` |
+| `write` | `(text: String) -> Void` | 写标准输出，不追加换行 |
+| `write_line` | `(text: String) -> Void` | 写标准输出并追加 `\n` |
+| `write_error` | `(text: String) -> Void` | 写标准错误，不追加换行 |
+| `write_error_line` | `(text: String) -> Void` | 写标准错误并追加 `\n` |
+
+标准输入是执行前提供的文本：`dolang run` / `dolang test` 在非 TTY 时读取管道或重定向内容，TTY 时按空输入处理；首版不提供交互式终端逐行读取。
 
 ### 测试
 
@@ -492,7 +505,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序，`std.io` 提供标准输入读取与标准输出/标准错误写入；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -507,8 +520,9 @@ npm test
 - 字符串插值、切片语法、NFKC / NFKD 兼容性规范化与独立 `Bytes` 类型
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
-- 文件/网络/环境变量访问
-- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.time`、`std.env`）
+- 交互式终端输入与异步 I/O（首版 `std.io` 只读取预置的标准输入文本）
+- 文件、网络、环境变量访问（首版只开放控制台 I/O）
+- 尚未实现的标准库模块（`std.fs`、`std.time`、`std.env`）
 - JIT 与原生编译后端
 
 `switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。

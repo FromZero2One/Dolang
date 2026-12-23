@@ -2,8 +2,8 @@
 
 > 更新时间：2026-12-23
 > 当前版本：`0.6.0`
-> 当前阶段：1.6.2 数学与集合辅助已实现并验证；待提交
-> 最近功能提交：`a253949 1.6.1b Unicode 字符串操作 :`
+> 当前阶段：1.6.3 标准 I/O 已实现并验证；待提交
+> 最近功能提交：`17374a7 1.6.2 数学与集合辅助 :`
 > Git 状态：分支和远端同步状态以实际 Git 查询为准，本文不长期记录易变状态
 
 ## 当前阶段
@@ -24,6 +24,7 @@
 - 1.6.1a 标准库基础设施与 `std.string` 已完成：`std` 作为内建保留包，首批提供八个字符串基础函数，标准库模块不进入用户模块图、包依赖或 lockfile。
 - 1.6.1b Unicode 字符串操作已完成：`std.string` 新增 NFC / NFD 规范化、UTF-8 字节转换和字素簇操作，非法 UTF-8 通过 `Err(Error)` 显式返回。
 - 1.6.2 数学与集合辅助已完成：`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供泛型列表辅助函数与排序。
+- 1.6.3 标准 I/O 已完成：`std.io` 提供标准输入读取与标准输出/标准错误写入，执行选项支持注入 `stdin`，CLI 在非 TTY 时读取管道输入。
 - 已有功能示例已补充到 `examples/`，覆盖类型、字符串、结构体、枚举、泛型、预置类型、错误传播、接口、约束、Map 和 Set。
 - 编译器架构与实现建议已整理并提交；统一编译流水线和 Formatter 解耦已实现。
 
@@ -148,7 +149,9 @@
 - `std.math` 不做 `Int` / `Float` 隐式转换；`round` 为 `.5` 远离零；`to_int` 对 NaN、±Infinity 和越界返回 `Err(Error { code: "invalid_number" })`。
 - `slice`、`find`、`replace`、`split` 和 `trim` 按 Unicode 码点或 Unicode `White_Space` 定义；`slice` 越界报 `E4006`，空分隔符、空替换和查找缺失均有专项测试。
 - `from_utf8` 严格校验 UTF-8：非法或截断序列、超出 0–255 的字节返回 `Err(Error { code: "invalid_utf8" })`，不报运行时故障，不剥离 BOM；字素簇按 UAX #29 默认规则分割。
-- 尚未实现 `std.io`、`std.fs`、`std.time`、`std.env`，也未实现资源生命周期和权限模型。
+- 1.6.3 新增 `std.io` 六个函数：`read_line`、`read_all`、`write`、`write_line`、`write_error`、`write_error_line`；`read_line` 与 `read_all` 共享输入游标，CRLF 去掉 `\r`，EOF 返回 `Option.None`。
+- VM 新增 `ExecutionOptions { stdin? }` 与 `#stderr` 缓冲，`ExecutionResult` / `TestExecutionResult` 增加 `stderr`；CLI 按「程序 stderr + 诊断」拼接，`dolang run` / `dolang test` 在非 TTY 时用 `readFileSync(0)` 读取管道输入。
+- 尚未实现 `std.fs`、`std.time`、`std.env`，也未实现资源生命周期和权限模型。
 
 ### 编译流水线收口（A 方案）
 
@@ -172,7 +175,7 @@
 - `examples/structs_and_enums.do`：结构体、字段赋值、枚举和 `match`。
 - `examples/generics_and_results.do`：泛型、`Option`、`Result` 和 `Error`。
 - `examples/interfaces.do`：接口、显式 `impl`、`Self` 和泛型约束。
-- `examples/stdlib.do`：`std.string`、`std.math` 与 `std.collections` 示例。
+- `examples/stdlib.do`：`std.string`、`std.math`、`std.collections` 与 `std.io` 示例。
 
 ### 已提交设计文档
 
@@ -189,7 +192,7 @@
 
 ## 验证状态
 
-- `node --test`：437 项全部通过。
+- `node --test`：446 项全部通过。
 - `git diff --check`：通过。
 - 1.5.1 包与模块基础层测试通过：模块路径、依赖图、循环依赖、清单校验、包根发现、模块枚举和入口解析。
 - 1.5.2 多模块语法与检查测试通过：import/export 解析与格式化、跨模块函数/`let`/泛型检查、私有访问与别名冲突诊断、依赖闭包、包模式检查和 AST 输出。
@@ -201,6 +204,7 @@
 - 1.6.1a 标准库测试通过：`std.string` 八个基础函数、空分隔符、空替换、查找缺失、类型与未知函数诊断、切片越界 `E4006`、标准库模块不进入用户模块图，以及文档代码块和 `examples/stdlib.do`。
 - 1.6.1b Unicode 字符串测试通过：NFC / NFD 规范化、UTF-8 编码往返、非法与截断序列及越界字节返回 `invalid_utf8`、BOM 保留、字素簇分割（ZWJ emoji、组合字符、旗帜）、类型诊断，以及 `spec.md` / `llms.txt` 代码块和 `examples/stdlib.do`。
 - 1.6.2 数学与集合测试通过：Int/Float 数学函数、NaN 传播与 IEEE 边界、`abs_int` 溢出 `E4004`、`to_int` 的 `invalid_number` 错误、列表辅助函数的新列表语义、`slice` 越界 `E4006`、码点序排序、用户泛型函数内调用标准库泛型函数、类型诊断与模块图隔离。
+- 1.6.3 标准 I/O 测试通过：`read_line` 的空行/CRLF/无末尾换行/EOF、`read_all` 与游标共享、`write` 与 `print` 顺序、stderr 与诊断拼接、`test` 模式共享游标、类型诊断与模块隔离，以及 CLI 管道端到端。
 - 1.4.1 类型检查测试通过：集合类型解析、键限制、保留名与诊断。
 - 1.4.2 Map 测试通过：解析、类型推断与约束、字节码、运行时索引读写、`E4008`、内置函数、三种键类型、重复键覆盖、嵌套值与引用语义。
 - 1.4.3 Set 测试通过：解析、类型推断与约束、字节码、运行时内置函数、重复元素、插入顺序、列表快照、引用语义与打印格式。
@@ -224,11 +228,11 @@
 - `Map` 首版不支持 `==` / `!=` 和 `for` 直接遍历。
 - `Set` 首版不支持 `==` / `!=`、`for` 直接遍历和索引访问；需要遍历时使用 `set_values`。
 - 包依赖解析器和 lockfile 校验已实现；网络下载、安装、包仓库、path/git 依赖和 `dolang resolve` 命令尚未实现。
-- 标准库当前实现 `std.string`、`std.math`、`std.collections`；`std.io`、`std.fs`、`std.time`、`std.env`、资源生命周期和权限模型尚未实现；`std.string` 尚不提供字符串插值、NFKC / NFKD 规范化和独立 `Bytes` 类型；`std.collections` 不提供 `contains` / `index_of` 与比较器排序。
+- 标准库当前实现 `std.string`、`std.math`、`std.collections`、`std.io`；`std.fs`、`std.time`、`std.env`、资源生命周期和权限模型尚未实现；`std.string` 尚不提供字符串插值、NFKC / NFKD 规范化和独立 `Bytes` 类型；`std.collections` 不提供 `contains` / `index_of` 与比较器排序；`std.io` 只消费预置的标准输入文本，不提供交互式逐行读取。
 
 ## 文档同步
 
-以下文档已同步到 1.3 预置类型与 `?` 错误传播、1.4 集合、1.5 模块与包、1.6.1a 标准库基础、1.6.1b Unicode 字符串操作和 1.6.2 数学与集合辅助：
+以下文档已同步到 1.3 预置类型与 `?` 错误传播、1.4 集合、1.5 模块与包、1.6.1a 标准库基础、1.6.1b Unicode 字符串操作、1.6.2 数学与集合辅助和 1.6.3 标准 I/O：
 
 - `docs/spec.md`
 - `docs/llms.txt`
@@ -249,21 +253,22 @@
 - 1.5.6 文档同步与阶段回归已完成。
 - 1.6.1a 标准库基础设施与 `std.string` 已完成、验证并提交。
 - 1.6.1b Unicode 字符串操作已完成并提交。
-- 1.6.2 数学与集合辅助已实现并验证；待提交。下一步继续 1.6 的 I/O、资源生命周期和权限模型。
+- 1.6.2 数学与集合辅助已完成并提交。
+- 1.6.3 标准 I/O 已实现并验证；待提交。下一步继续 1.6 的 `std.fs` + 权限模型、`use` / `Closeable`。
 
 ### 本次会话交接（2026-12-23）
 
-- 已完成并提交 1.6.1b：`a253949 1.6.1b Unicode 字符串操作 :`。
-- 已完成 1.6.2：`std.math` 十四个函数与 `std.collections` 七个函数；尚未提交。
-- 完整回归 `node --test` 437 项全部通过，`git diff --check` 通过。
-- 1.6.2 提交信息需先过目；`docs/progress.md` 与本次改动一并待提交。
-- 下次继续时从 1.6 的 `std.io`、`std.fs` + 权限模型、`use` + `Closeable` 开始，先确认下一子任务的具体方案，再进入实现。
+- 已完成并提交 1.6.2：`17374a7 1.6.2 数学与集合辅助 :`。
+- 已完成 1.6.3：`std.io` 六个函数、stdin 注入与 stderr 通道；尚未提交。
+- 完整回归 `node --test` 446 项全部通过，`git diff --check` 通过。
+- 1.6.3 提交信息需先过目；`docs/progress.md` 与本次改动一并待提交。
+- 下次继续时从 1.6 的 `std.fs` + 权限模型、`use` + `Closeable` 开始，先确认下一子任务的具体方案，再进入实现。
 
 ### 后续顺序
 
 1. 1.4 集合与数据建模：1.4.1～1.4.4 已完成。
 2. 1.5 模块与多文件项目：1.5.1～1.5.5 实现、1.5.6 文档同步与回归、1.5.7 目录级 `fmt` 收口已完成。
-3. 1.6 标准库与 I/O：1.6.1a `std.*` 基础与 `std.string`、1.6.1b Unicode 字符串操作、1.6.2 数学与集合辅助已完成；继续 I/O、`use` / `Closeable` 和权限模型。
+3. 1.6 标准库与 I/O：1.6.1a `std.*` 基础与 `std.string`、1.6.1b Unicode 字符串操作、1.6.2 数学与集合辅助、1.6.3 标准 I/O 已完成；继续 `std.fs` + 权限模型和 `use` / `Closeable`。
 4. 1.7 开发工具链：REPL、LSP、调试器、`vet`、`doc`、`watch`。
 5. 1.8 生态与性能：包管理、原生/WASM 后端、FFI、基准测试和并发路线。
 
@@ -280,7 +285,8 @@
 - 1.5.7 目录级 `fmt` 收口已完成并验证；提交状态以实际 Git 查询为准。
 - 1.6.1a 标准库基础设施与 `std.string` 已完成、验证并提交（`fa088f6`）。
 - 1.6.1b Unicode 字符串操作已完成、验证并提交（`a253949`）。
-- 1.6.2 数学与集合辅助已完成并验证；提交状态以实际 Git 查询为准。
+- 1.6.2 数学与集合辅助已完成、验证并提交（`17374a7`）。
+- 1.6.3 标准 I/O 已完成并验证；提交状态以实际 Git 查询为准。
 - 1.3 第一批功能提交已完成（`72beca7`），功能示例提交已完成（`95af398`），错误传播提交已完成（`e5dddf4`），错误传播运行验收已完成（`b912a9c`）。
 - 1.4.1 集合类型与键规则已完成（`3b90e04`），1.4.2～1.4.3 集合端到端已完成（`b203fb1`）。
 - 分支和远端同步状态在每次提交或推送前重新查询，不沿用本文记录。

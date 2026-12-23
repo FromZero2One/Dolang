@@ -14,6 +14,12 @@ import {
   BUILTIN_SET_HAS,
   BUILTIN_SET_REMOVE,
   BUILTIN_SET_VALUES,
+  BUILTIN_STD_IO_READ_ALL,
+  BUILTIN_STD_IO_READ_LINE,
+  BUILTIN_STD_IO_WRITE,
+  BUILTIN_STD_IO_WRITE_ERROR,
+  BUILTIN_STD_IO_WRITE_ERROR_LINE,
+  BUILTIN_STD_IO_WRITE_LINE,
   BUILTIN_STD_COLLECTIONS_CONCAT,
   BUILTIN_STD_COLLECTIONS_FIRST,
   BUILTIN_STD_COLLECTIONS_LAST,
@@ -107,8 +113,13 @@ export type RuntimeValue =
   | RuntimeEnum
   | undefined
 
+export interface ExecutionOptions {
+  stdin?: string
+}
+
 export interface ExecutionResult {
   stdout: string
+  stderr: string
   diagnostics: Diagnostic[]
 }
 
@@ -119,6 +130,7 @@ export interface TestCaseResult {
 
 export interface TestExecutionResult {
   stdout: string
+  stderr: string
   diagnostics: Diagnostic[]
   tests: TestCaseResult[]
   topLevelFailed: boolean
@@ -560,10 +572,17 @@ class VM {
   #globals: SlotValue[]
   #frames: Frame[] = []
   #stdout = ""
+  #stderr = ""
+  #stdin: string
+  #stdinCursor = 0
   #initializedModules = new Set<string>()
 
-  constructor(program: CompiledProgram | CompiledModuleGraph) {
+  constructor(
+    program: CompiledProgram | CompiledModuleGraph,
+    options: ExecutionOptions = {}
+  ) {
     this.#program = program
+    this.#stdin = options.stdin ?? ""
     this.#globals = new Array(program.globalCount).fill(UNINITIALIZED)
     if ("main" in program) {
       this.#main = program.main
@@ -577,12 +596,14 @@ class VM {
     if (diagnostic === null) {
       return {
         stdout: this.#stdout,
+        stderr: this.#stderr,
         diagnostics: []
       }
     }
 
     return {
       stdout: this.#stdout,
+      stderr: this.#stderr,
       diagnostics: [diagnostic]
     }
   }
@@ -594,6 +615,7 @@ class VM {
     if (mainDiagnostic !== null) {
       return {
         stdout: this.#stdout,
+        stderr: this.#stderr,
         diagnostics: [mainDiagnostic],
         tests: [],
         topLevelFailed: true
@@ -622,6 +644,7 @@ class VM {
 
     return {
       stdout: this.#stdout,
+      stderr: this.#stderr,
       diagnostics,
       tests,
       topLevelFailed: false
@@ -636,6 +659,7 @@ class VM {
       if (diagnostic !== null) {
         return {
           stdout: this.#stdout,
+          stderr: this.#stderr,
           diagnostics: [diagnostic]
         }
       }
@@ -643,6 +667,7 @@ class VM {
 
     return {
       stdout: this.#stdout,
+      stderr: this.#stderr,
       diagnostics: []
     }
   }
@@ -656,6 +681,7 @@ class VM {
       if (diagnostic !== null) {
         return {
           stdout: this.#stdout,
+          stderr: this.#stderr,
           diagnostics: [diagnostic],
           tests: [],
           topLevelFailed: true
@@ -701,6 +727,7 @@ class VM {
 
     return {
       stdout: this.#stdout,
+      stderr: this.#stderr,
       diagnostics,
       tests,
       topLevelFailed: false
@@ -2148,6 +2175,95 @@ class VM {
       return
     }
 
+    if (builtin === BUILTIN_STD_IO_READ_LINE) {
+      const newlineIndex = this.#stdin.indexOf(
+        "\n",
+        this.#stdinCursor
+      )
+      if (newlineIndex < 0) {
+        if (this.#stdinCursor >= this.#stdin.length) {
+          this.#push(frame, {
+            kind: "enum",
+            enumName: "Option",
+            variantName: "None",
+            payload: []
+          })
+          return
+        }
+        let text = this.#stdin.slice(this.#stdinCursor)
+        if (text.endsWith("\r")) {
+          text = text.slice(0, -1)
+        }
+        this.#stdinCursor = this.#stdin.length
+        this.#push(frame, {
+          kind: "enum",
+          enumName: "Option",
+          variantName: "Some",
+          payload: [text]
+        })
+        return
+      }
+
+      let text = this.#stdin.slice(
+        this.#stdinCursor,
+        newlineIndex
+      )
+      if (text.endsWith("\r")) {
+        text = text.slice(0, -1)
+      }
+      this.#stdinCursor = newlineIndex + 1
+      this.#push(frame, {
+        kind: "enum",
+        enumName: "Option",
+        variantName: "Some",
+        payload: [text]
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_IO_READ_ALL) {
+      const text = this.#stdin.slice(this.#stdinCursor)
+      this.#stdinCursor = this.#stdin.length
+      this.#push(frame, text)
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_IO_WRITE ||
+      builtin === BUILTIN_STD_IO_WRITE_LINE
+    ) {
+      const text = this.#pop(frame)
+      if (typeof text !== "string") {
+        throw new Error(
+          "内部错误：std.io 写入参数类型不匹配"
+        )
+      }
+      this.#stdout +=
+        builtin === BUILTIN_STD_IO_WRITE_LINE
+          ? `${text}\n`
+          : text
+      this.#push(frame, undefined)
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_IO_WRITE_ERROR ||
+      builtin === BUILTIN_STD_IO_WRITE_ERROR_LINE
+    ) {
+      const text = this.#pop(frame)
+      if (typeof text !== "string") {
+        throw new Error(
+          "内部错误：std.io 写错误参数类型不匹配"
+        )
+      }
+      this.#stderr +=
+        builtin === BUILTIN_STD_IO_WRITE_ERROR_LINE
+          ? `${text}\n`
+          : text
+      this.#push(frame, undefined)
+      return
+    }
+
     throw new Error(`内部错误：未知内置函数 ${builtin}`)
   }
 
@@ -2275,27 +2391,33 @@ class VM {
   }
 }
 
-export function execute(program: CompiledProgram): ExecutionResult {
-  return new VM(program).run()
+export function execute(
+  program: CompiledProgram,
+  options: ExecutionOptions = {}
+): ExecutionResult {
+  return new VM(program, options).run()
 }
 
 export function executeTests(
-  program: CompiledProgram
+  program: CompiledProgram,
+  options: ExecutionOptions = {}
 ): TestExecutionResult {
-  return new VM(program).runTests()
+  return new VM(program, options).runTests()
 }
 
 export function executeModules(
-  graph: CompiledModuleGraph
+  graph: CompiledModuleGraph,
+  options: ExecutionOptions = {}
 ): ExecutionResult {
-  return new VM(graph).runModules(graph.modules)
+  return new VM(graph, options).runModules(graph.modules)
 }
 
 export function executeModuleTests(
   graph: CompiledModuleGraph,
-  options: ModuleTestOptions = {}
+  options: ModuleTestOptions = {},
+  executionOptions: ExecutionOptions = {}
 ): TestExecutionResult {
-  return new VM(graph).runModuleTests(
+  return new VM(graph, executionOptions).runModuleTests(
     graph.modules,
     options
   )

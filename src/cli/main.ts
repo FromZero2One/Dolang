@@ -1,8 +1,28 @@
 #!/usr/bin/env node
 
+import { readFileSync } from "node:fs"
 import { runCli } from "./app.ts"
 
-const result = runCli(process.argv.slice(2))
+function readStdinIfPiped(
+  argv: readonly string[]
+): string | undefined {
+  if (argv[0] !== "run" && argv[0] !== "test") {
+    return undefined
+  }
+  if (process.stdin.isTTY === true) {
+    return undefined
+  }
+  try {
+    return readFileSync(0, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+const argv = process.argv.slice(2)
+const result = runCli(argv, {
+  stdin: readStdinIfPiped(argv)
+})
 
 if (result.stdout.length > 0) {
   process.stdout.write(result.stdout)

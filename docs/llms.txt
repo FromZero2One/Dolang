@@ -214,7 +214,7 @@ to_string(42)
 ### 模块与包
 
 - 模块路径使用 `包名.模块路径`，例如 `my_app.math.vector`；包名、目录名和文件名使用 `snake_case`，`std` 为保留包名。
-- `std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math` 和 `std.collections`，不进入用户模块图、包依赖或 lockfile。
+- `std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections` 和 `std.io`，不进入用户模块图、包依赖或 lockfile。
 - 跨模块限定名称支持 `vector.Point`、`vector.Box[Int]`、`vector.Point { ... }`、`vector.Shape.Circle(...)`、`vector.Shape.Circle(x) => ...`、`impl vector.Comparable for vector.Point` 和 `T: vector.Comparable`。
 - 访问未导出符号报 `E3054`；导出 API 的签名引用私有类型或私有接口报 `E3056`；模块循环依赖报 `E3053`。
 - 模块按依赖优先顺序初始化，每个模块只初始化一次；包目录测试初始化全部模块一次并共享状态，包内文件测试只运行该文件测试。
@@ -379,6 +379,36 @@ let sorted = collections.sort_int(source)
 assert(sorted[0] == 1)
 let reversed = collections.reverse(source)
 assert(reversed[0] == 2)
+```
+
+### `std.io`
+
+`import std.io` 后通过别名 `io` 调用。
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `read_line` | `() -> Option[String]` | 读到 `\n` 或输入结束；去掉行尾换行（CRLF 去掉 `\r`）；空行返回 `Some("")`；EOF 返回 `Option.None` |
+| `read_all` | `() -> String` | 返回剩余全部输入原样；读完后再次调用返回 `""` |
+| `write` | `(text: String) -> Void` | 写标准输出，不追加换行 |
+| `write_line` | `(text: String) -> Void` | 写标准输出并追加 `\n` |
+| `write_error` | `(text: String) -> Void` | 写标准错误，不追加换行 |
+| `write_error_line` | `(text: String) -> Void` | 写标准错误并追加 `\n` |
+
+- `read_line` 与 `read_all` 共享输入游标；`test` 顶层与 `test` 块共享同一游标。
+- 标准输入是执行前提供的文本：`dolang run` / `dolang test` 在非 TTY 时读取管道输入，TTY 时按空输入处理；不提供交互式逐行读取。
+- 程序 stderr 在诊断之前输出。
+
+```do
+import std.io
+
+io.write("hello")
+io.write_line(" world")
+
+let line = match io.read_line() {
+    Option.Some(text) => text
+    Option.None => "<no input>"
+}
+assert(line == "<no input>")
 ```
 
 ## 6. 错误码
@@ -701,7 +731,7 @@ test "collections" {
 - 访问未导出符号报 `E3054`；导出 API 不能引用私有类型或私有接口，否则报 `E3056`。
 - 模块循环依赖报 `E3053`；`impl` 必须写在目标类型模块，内置标量实现写在接口模块，否则报 `E3061`。
 - 包目录 `run` 缺少清单 `entry` 报 `E3060`；`dolang parse` 只处理单文件，`dolang fmt` 支持单文件和包根目录。
-- 标准库函数必须通过模块别名调用；当前有 `std.string`、`std.math` 和 `std.collections`，`std.io` 等其他 `std.*` 模块尚未实现。
+- 标准库函数必须通过模块别名调用；当前有 `std.string`、`std.math`、`std.collections` 和 `std.io`，`std.fs` 等其他 `std.*` 模块尚未实现。
 
 ## 10. 预期失败示例
 
@@ -723,6 +753,6 @@ let value = Option.Some(1)?
 - 标准错误接口与更多可传播类型
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
-- 程序输入
-- 文件、网络、环境变量访问
-- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.time`、`std.env`）、JIT、原生编译后端、包管理
+- 交互式终端输入与异步 I/O（首版 `std.io` 只读取预置的标准输入文本）
+- 文件、网络、环境变量访问（首版只开放控制台 I/O）
+- 尚未实现的标准库模块（`std.fs`、`std.time`、`std.env`）、JIT、原生编译后端、包管理

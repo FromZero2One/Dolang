@@ -4,6 +4,8 @@ import std.math
 
 import std.collections
 
+import std.io
+
 let sliced = string.slice("a😀bc", 1, 3)
 
 let found_index = match string.find("a😀bc", "😀") {
@@ -57,6 +59,11 @@ let reversed_numbers = collections.reverse(numbers)
 
 let middle = collections.slice(numbers, 1, 3)
 
+let input_line = match io.read_line() {
+    Option.Some(text) => text
+    Option.None => "no input"
+}
+
 print(sliced)
 
 print(found_index)
@@ -97,6 +104,10 @@ print(reversed_numbers)
 
 print(middle)
 
+io.write("io:")
+
+io.write_line(input_line)
+
 test "standard library string" {
     assert(sliced == "😀b")
     assert(found_index == 1)
@@ -124,4 +135,8 @@ test "standard library math and collections" {
     assert(reversed_numbers[0] == 2)
     assert(len(middle) == 2)
     assert(middle[0] == 1)
+}
+
+test "standard library io" {
+    assert(input_line == "no input")
 }
