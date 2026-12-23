@@ -9,6 +9,8 @@ interface BaseInvocation {
   allowReadPaths: string[]
   allowWriteAll: boolean
   allowWritePaths: string[]
+  allowEnvAll: boolean
+  allowEnvNames: string[]
 }
 
 export interface HelpInvocation extends BaseInvocation {
@@ -59,12 +61,14 @@ function emptyFlags(): BaseInvocation {
     allowReadAll: false,
     allowReadPaths: [],
     allowWriteAll: false,
-    allowWritePaths: []
+    allowWritePaths: [],
+    allowEnvAll: false,
+    allowEnvNames: []
   }
 }
 
 interface PermissionFlag {
-  kind: "read" | "write"
+  kind: "read" | "write" | "env"
   path?: string
 }
 
@@ -87,6 +91,15 @@ function parsePermissionFlag(
     return {
       kind: "write",
       path: arg.slice("--allow-write=".length)
+    }
+  }
+  if (arg === "--allow-env") {
+    return { kind: "env" }
+  }
+  if (arg.startsWith("--allow-env=")) {
+    return {
+      kind: "env",
+      path: arg.slice("--allow-env=".length)
     }
   }
   return undefined
@@ -143,7 +156,11 @@ export function parseCliArgs(argv: string[]): CliParseResult {
           return fail(`选项 ${arg} 不适用于 ${command}`)
         }
         if (permissionFlag.path === "") {
-          return fail(`选项 ${arg} 缺少路径`)
+          return fail(
+            permissionFlag.kind === "env"
+              ? `选项 ${arg} 缺少变量名`
+              : `选项 ${arg} 缺少路径`
+          )
         }
         if (permissionFlag.kind === "read") {
           if (permissionFlag.path === undefined) {
@@ -151,10 +168,16 @@ export function parseCliArgs(argv: string[]): CliParseResult {
           } else {
             flags.allowReadPaths.push(permissionFlag.path)
           }
+        } else if (permissionFlag.kind === "write") {
+          if (permissionFlag.path === undefined) {
+            flags.allowWriteAll = true
+          } else {
+            flags.allowWritePaths.push(permissionFlag.path)
+          }
         } else if (permissionFlag.path === undefined) {
-          flags.allowWriteAll = true
+          flags.allowEnvAll = true
         } else {
-          flags.allowWritePaths.push(permissionFlag.path)
+          flags.allowEnvNames.push(permissionFlag.path)
         }
         continue
       }

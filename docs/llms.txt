@@ -216,7 +216,7 @@ to_string(42)
 ### 模块与包
 
 - 模块路径使用 `包名.模块路径`，例如 `my_app.math.vector`；包名、目录名和文件名使用 `snake_case`，`std` 为保留包名。
-- `std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 和 `std.resource`，不进入用户模块图、包依赖或 lockfile。
+- `std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time` 和 `std.env`，不进入用户模块图、包依赖或 lockfile。
 - 跨模块限定名称支持 `vector.Point`、`vector.Box[Int]`、`vector.Point { ... }`、`vector.Shape.Circle(...)`、`vector.Shape.Circle(x) => ...`、`impl vector.Comparable for vector.Point` 和 `T: vector.Comparable`。
 - 访问未导出符号报 `E3054`；导出 API 的签名引用私有类型或私有接口报 `E3056`；模块循环依赖报 `E3053`。
 - 模块按依赖优先顺序初始化，每个模块只初始化一次；包目录测试初始化全部模块一次并共享状态，包内文件测试只运行该文件测试。
@@ -484,6 +484,44 @@ let closed_ok = match flow() {
 assert(closed_ok)
 ```
 
+### `std.time`
+
+`import std.time` 后通过别名 `time` 调用；不需要权限。
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `now_millis` | `() -> Int` | 当前 Unix 时间戳（UTC，毫秒） |
+| `monotonic_millis` | `() -> Int` | 单调时钟毫秒，用于耗时差；起点不保证为 0 |
+| `format_iso` | `(millis: Int) -> Result[String, Error]` | 生成 UTC ISO 8601 字符串；超出 ±8.64e15 毫秒返回 `Err(Error { code: "invalid_time" })` |
+| `sleep_millis` | `(millis: Int) -> Void` | 阻塞休眠指定毫秒；`millis <= 0` 立即返回 |
+
+### `std.env`
+
+`import std.env` 后通过别名 `env` 调用；默认拒绝，需 `--allow-env[=<name>]` 授权。
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `get` | `(name: String) -> Result[String, Error]` | 读取环境变量；未授权返回 `permission_denied`，未设置返回 `not_found` |
+
+- `--allow-env` 不带变量名允许全部，`--allow-env=NAME` 精确匹配该变量名，可重复；Windows 上 OS 本身不区分大小写。
+
+```do
+import std.time
+import std.env
+
+let epoch = match time.format_iso(0) {
+    Result.Ok(value) => value
+    Result.Err(error) => "err:" + error.code
+}
+assert(epoch == "1970-01-01T00:00:00.000Z")
+
+let denied = match env.get("DO_SPEC_ENV") {
+    Result.Ok(value) => "ok"
+    Result.Err(error) => error.code
+}
+assert(denied == "permission_denied")
+```
+
 ## 6. 错误码
 
 | 段 | 含义 | 常见错误码 |
@@ -499,8 +537,8 @@ assert(closed_ok)
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
-dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
-dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
+dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -518,6 +556,7 @@ dolang --version
 - `--json` 只改变诊断格式，不改变程序输出或测试结果文本。
 - `--deny-warnings` 将 warning 升级为 error。
 - `--allow-read` / `--allow-write` 只适用于 `run` 与 `test`；不带路径表示允许全部，`=path` 允许指定文件或目录子树，可重复。
+- `--allow-env` 只适用于 `run` 与 `test`；不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复。
 
 ## 8. 完整示例
 
@@ -805,7 +844,7 @@ test "collections" {
 - 访问未导出符号报 `E3054`；导出 API 不能引用私有类型或私有接口，否则报 `E3056`。
 - 模块循环依赖报 `E3053`；`impl` 必须写在目标类型模块，内置标量实现写在接口模块，否则报 `E3061`。
 - 包目录 `run` 缺少清单 `entry` 报 `E3060`；`dolang parse` 只处理单文件，`dolang fmt` 支持单文件和包根目录。
-- 标准库函数必须通过模块别名调用；当前有 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 和 `std.resource`，`std.time` 等其他 `std.*` 模块尚未实现。
+- 标准库函数必须通过模块别名调用；当前有 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time` 和 `std.env`。
 
 ## 10. 预期失败示例
 
@@ -828,5 +867,5 @@ let value = Option.Some(1)?
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 交互式终端输入与异步 I/O（首版 `std.io` 只读取预置的标准输入文本）
-- 网络与环境变量访问；文件访问需要显式授权，目录操作与路径函数尚未实现
-- 尚未实现的标准库模块（`std.time`、`std.env`）、JIT、原生编译后端、包管理
+- 网络访问；环境变量与文件访问需要显式授权，目录操作与路径函数尚未实现
+- 网络与进程标准库模块（`std.net`、`std.process`）、JIT、原生编译后端、包管理

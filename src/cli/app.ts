@@ -25,6 +25,7 @@ import { formatAstText, serializeAstJson } from "./astOutput.ts"
 import { parseCliArgs } from "./args.ts"
 import type { CommandInvocation } from "./args.ts"
 import { createUnifiedDiff } from "./diff.ts"
+import { createEnvHost } from "./envHost.ts"
 import { createFileHost } from "./fsHost.ts"
 import {
   readSourceFile,
@@ -55,8 +56,8 @@ function helpText(): string {
     "",
     "用法：",
     "  dolang check <file|dir> [--json] [--deny-warnings]",
-    "  dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]",
-    "  dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]",
+    "  dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
+    "  dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang parse <file> [--json] [--types]",
     "  dolang fmt <file|dir> [--check]",
     "  dolang fmt --check <file|dir>",
@@ -556,6 +557,10 @@ function runExecutionInvocation(
       readPaths: invocation.allowReadPaths,
       writeAll: invocation.allowWriteAll,
       writePaths: invocation.allowWritePaths
+    }),
+    env: createEnvHost({
+      all: invocation.allowEnvAll,
+      names: invocation.allowEnvNames
     })
   }
   const loaded = loadProjectForCheck(invocation.file)

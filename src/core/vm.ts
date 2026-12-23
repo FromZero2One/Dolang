@@ -26,6 +26,11 @@ import {
   BUILTIN_STD_IO_WRITE_ERROR,
   BUILTIN_STD_IO_WRITE_ERROR_LINE,
   BUILTIN_STD_IO_WRITE_LINE,
+  BUILTIN_STD_TIME_FORMAT_ISO,
+  BUILTIN_STD_TIME_MONOTONIC_MILLIS,
+  BUILTIN_STD_TIME_NOW_MILLIS,
+  BUILTIN_STD_TIME_SLEEP_MILLIS,
+  BUILTIN_STD_ENV_GET,
   BUILTIN_STD_COLLECTIONS_CONCAT,
   BUILTIN_STD_COLLECTIONS_FIRST,
   BUILTIN_STD_COLLECTIONS_LAST,
@@ -142,9 +147,25 @@ export interface FileHost {
   exists(path: string): FileHostResult<boolean>
 }
 
+export interface TimeHost {
+  nowMillis(): number
+  monotonicMillis(): number
+  sleepMillis(millis: number): void
+}
+
+export type EnvHostResult =
+  | { ok: true; value: string }
+  | { ok: false; code: string; message: string }
+
+export interface EnvHost {
+  get(name: string): EnvHostResult
+}
+
 export interface ExecutionOptions {
   stdin?: string
   fs?: FileHost
+  time?: TimeHost
+  env?: EnvHost
 }
 
 export interface ExecutionResult {
@@ -713,6 +734,22 @@ function formatValue(
   return "undefined"
 }
 
+const DEFAULT_TIME_HOST: TimeHost = {
+  nowMillis: () => Date.now(),
+  monotonicMillis: () => Math.floor(performance.now()),
+  sleepMillis: (millis) => {
+    if (millis <= 0) {
+      return
+    }
+    Atomics.wait(
+      new Int32Array(new SharedArrayBuffer(4)),
+      0,
+      0,
+      millis
+    )
+  }
+}
+
 class VM {
   #program: CompiledImage
   #main?: FunctionChunk
@@ -724,6 +761,8 @@ class VM {
   #stdin: string
   #stdinCursor = 0
   #fs?: FileHost
+  #time: TimeHost
+  #env?: EnvHost
   #extraDiagnostics: Diagnostic[] = []
   #initializedModules = new Set<string>()
 
@@ -734,6 +773,8 @@ class VM {
     this.#program = program
     this.#stdin = options.stdin ?? ""
     this.#fs = options.fs
+    this.#time = options.time ?? DEFAULT_TIME_HOST
+    this.#env = options.env
     this.#globals = new Array(program.globalCount).fill(UNINITIALIZED)
     if ("main" in program) {
       this.#main = program.main
@@ -2838,6 +2879,105 @@ class VM {
       const result = host.close(handle)
       if (!result.ok) {
         this.#pushHostError(frame, result, instruction.span)
+        return
+      }
+      this.#push(frame, okResult(result.value))
+      return
+    }
+
+    if (builtin === BUILTIN_STD_TIME_NOW_MILLIS) {
+      this.#pushInt(
+        frame,
+        BigInt(Math.trunc(this.#time.nowMillis())),
+        instruction.span
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_TIME_MONOTONIC_MILLIS) {
+      this.#pushInt(
+        frame,
+        BigInt(
+          Math.trunc(this.#time.monotonicMillis())
+        ),
+        instruction.span
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_TIME_FORMAT_ISO) {
+      const millis = this.#pop(frame)
+      if (typeof millis !== "bigint") {
+        throw new Error(
+          "内部错误：std.time.format_iso 参数类型不匹配"
+        )
+      }
+      if (
+        millis < -8640000000000000n ||
+        millis > 8640000000000000n
+      ) {
+        this.#push(
+          frame,
+          errResult(
+            "invalid_time",
+            `时间超出可表示范围：${millis.toString()}`
+          )
+        )
+        return
+      }
+      this.#push(
+        frame,
+        okResult(
+          new Date(Number(millis)).toISOString()
+        )
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_TIME_SLEEP_MILLIS) {
+      const millis = this.#pop(frame)
+      if (typeof millis !== "bigint") {
+        throw new Error(
+          "内部错误：std.time.sleep_millis 参数类型不匹配"
+        )
+      }
+      let remaining = millis
+      while (remaining > 0n) {
+        const chunk =
+          remaining > 2147483647n
+            ? 2147483647
+            : Number(remaining)
+        this.#time.sleepMillis(chunk)
+        remaining -= BigInt(chunk)
+      }
+      this.#push(frame, undefined)
+      return
+    }
+
+    if (builtin === BUILTIN_STD_ENV_GET) {
+      const name = this.#pop(frame)
+      if (typeof name !== "string") {
+        throw new Error(
+          "内部错误：std.env.get 参数类型不匹配"
+        )
+      }
+      const host = this.#env
+      if (host === undefined) {
+        this.#push(
+          frame,
+          errResult(
+            "permission_denied",
+            "未授权访问环境变量"
+          )
+        )
+        return
+      }
+      const result = host.get(name)
+      if (!result.ok) {
+        this.#push(
+          frame,
+          errResult(result.code, result.message)
+        )
         return
       }
       this.#push(frame, okResult(result.value))

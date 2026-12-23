@@ -161,7 +161,7 @@ use a = open(a_path) {
 - `std.env`：环境变量
 - `std.net`：网络访问，后续实现
 
-首版标准库实现范围建议只包含 `std.resource`、`std.io` 和 `std.fs`；`std.env`、`std.net` 先确定边界，不实现 API。
+首版标准库实现范围建议只包含 `std.resource`、`std.io` 和 `std.fs`；1.6.6 已按本节 `--allow-env` 边界落地 `std.env`；`std.net` 仍不实现 API。
 
 ### 3.3 权限模型
 

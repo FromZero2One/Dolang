@@ -6,6 +6,7 @@ import {
   BUILTIN_STD_COLLECTIONS_SLICE,
   BUILTIN_STD_COLLECTIONS_SORT_INT,
   BUILTIN_STD_COLLECTIONS_SORT_STRING,
+  BUILTIN_STD_ENV_GET,
   BUILTIN_STD_FS_CLOSE,
   BUILTIN_STD_FS_EXISTS,
   BUILTIN_STD_FS_OPEN_READ,
@@ -45,7 +46,11 @@ import {
   BUILTIN_STD_STRING_TO_BYTES,
   BUILTIN_STD_STRING_TO_LOWER,
   BUILTIN_STD_STRING_TO_UPPER,
-  BUILTIN_STD_STRING_TRIM
+  BUILTIN_STD_STRING_TRIM,
+  BUILTIN_STD_TIME_FORMAT_ISO,
+  BUILTIN_STD_TIME_MONOTONIC_MILLIS,
+  BUILTIN_STD_TIME_NOW_MILLIS,
+  BUILTIN_STD_TIME_SLEEP_MILLIS
 } from "./bytecode.ts"
 import type {
   ModuleExports,
@@ -569,6 +574,35 @@ const RESOURCE_MODULE: StandardLibraryModule = {
   builtins: new Map()
 }
 
+const TIME_MODULE: StandardLibraryModule = {
+  exports: createExports([
+    functionExport("now_millis", [], "Int"),
+    functionExport("monotonic_millis", [], "Int"),
+    functionExport(
+      "format_iso",
+      ["Int"],
+      RESULT_STRING_ERROR
+    ),
+    functionExport("sleep_millis", ["Int"], "Void")
+  ]),
+  builtins: new Map([
+    ["now_millis", BUILTIN_STD_TIME_NOW_MILLIS],
+    [
+      "monotonic_millis",
+      BUILTIN_STD_TIME_MONOTONIC_MILLIS
+    ],
+    ["format_iso", BUILTIN_STD_TIME_FORMAT_ISO],
+    ["sleep_millis", BUILTIN_STD_TIME_SLEEP_MILLIS]
+  ])
+}
+
+const ENV_MODULE: StandardLibraryModule = {
+  exports: createExports([
+    functionExport("get", ["String"], RESULT_STRING_ERROR)
+  ]),
+  builtins: new Map([["get", BUILTIN_STD_ENV_GET]])
+}
+
 const STANDARD_LIBRARY_MODULES = new Map<
   string,
   StandardLibraryModule
@@ -578,7 +612,9 @@ const STANDARD_LIBRARY_MODULES = new Map<
   ["std.collections", COLLECTIONS_MODULE],
   ["std.io", IO_MODULE],
   ["std.fs", FS_MODULE],
-  ["std.resource", RESOURCE_MODULE]
+  ["std.resource", RESOURCE_MODULE],
+  ["std.time", TIME_MODULE],
+  ["std.env", ENV_MODULE]
 ])
 
 export function isStandardLibraryModule(

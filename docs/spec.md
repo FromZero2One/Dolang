@@ -752,8 +752,8 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
-dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
-dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
+dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -766,6 +766,7 @@ dolang --version
 - `dolang run` 与 `dolang test` 在存在 error 级诊断（含升级后的 warning）时不执行。
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
 - `--allow-read` / `--allow-write` 只适用于 `run` 与 `test`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。未授权时 `std.fs` 返回 `Err(Error { code: "permission_denied" })`。
+- `--allow-env` 只适用于 `run` 与 `test`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。未授权时 `std.env.get` 返回 `Err(Error { code: "permission_denied" })`。
 - 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
 - `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
 - 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
@@ -877,7 +878,7 @@ dolang --version
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
-- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` 函数（见第 20 节）
+- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` / `std.time` / `std.env` 函数（见第 20 节）
 - 资源生命周期：`std.resource.Closeable` / `CloseStatus` 与 `use` 语句的确定性清理（见第 21 节）
 
 ### 11.2 本版不包含（后续阶段）
@@ -895,9 +896,9 @@ dolang --version
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 交互式终端逐行读取与异步 I/O（首版 `std.io` 只消费预置的标准输入文本）
-- 网络与环境变量访问；文件访问需要显式授权，目录操作与路径函数尚未实现
+- 网络访问；环境变量与文件访问需要显式授权，目录操作与路径函数尚未实现
 - 效果系统、并发、所有权
-- 尚未实现的标准库模块（`std.time`、`std.env`）
+- 网络与进程标准库模块（`std.net`、`std.process`）
 - `\r`、`\0`、Unicode 转义
 - JIT、原生编译后端、包管理
 - 未列出的语法特性均不在 MVP 范围
@@ -922,6 +923,7 @@ dolang --version
 - **1.6.3 标准 I/O（已实现）** `std.io` 提供标准输入读取与标准输出/标准错误写入
 - **1.6.4 文件系统与权限模型（已实现）** `std.fs` 提供不透明 `File` 与文件读写，`run` / `test` 支持 `--allow-read` / `--allow-write` 授权
 - **1.6.5 资源生命周期（已实现）** `std.resource` 提供 `Closeable` / `CloseStatus`，`use` 语句覆盖全部控制流出口的 LIFO 确定性关闭
+- **1.6.6 时间与环境变量（已实现）** `std.time` 提供时间戳、格式化与休眠，`std.env` 在 `--allow-env` 授权下读取环境变量
 
 ## 13. 变更记录
 
@@ -953,6 +955,7 @@ dolang --version
 - 2026-12-23：1.6.3 标准 I/O 落地：`std.io` 新增 `read_line`、`read_all`、`write`、`write_line`、`write_error`、`write_error_line`；执行选项可注入 `stdin` 文本，`dolang run` / `dolang test` 在非 TTY 时读取管道输入；程序 stderr 与诊断拼接输出。
 - 2026-12-23：1.6.4 文件系统与权限模型落地：`std.fs` 新增 `open_read`、`open_write`、`read_all`、`write_all`、`close`、`exists` 与不透明类型 `File`；`dolang run` / `dolang test` 支持可重复的 `--allow-read[=path]` / `--allow-write[=path]`，默认拒绝，按 realpath 校验防符号链接逃逸，拒绝返回 `Err(Error { code: "permission_denied" })`；使用已关闭或无效句柄报 `E4009`。
 - 2026-12-23：1.6.5 资源生命周期落地：新增 `std.resource`（`CloseStatus`、`Closeable`）与 `use` 语句；`use` 只能用于返回 `Result[T, Error]` 的函数（`E3062`）、资源类型须实现 `std.resource.Closeable`（`E3063`）；正常结束、`return`、`?`、`break`、`continue` 和运行时故障均按 LIFO 关闭；`std.fs.File` 为内建 `Closeable` 实现；清理代码运行时故障报 `E4010`，关闭失败按主结果分类并记附加诊断。
+- 2026-12-23：1.6.6 时间与环境变量落地：`std.time` 新增 `now_millis`、`monotonic_millis`、`format_iso`、`sleep_millis`；`std.env` 新增 `get`，`dolang run` / `dolang test` 支持 `--allow-env[=name]`，默认拒绝并返回 `permission_denied`，未设置返回 `not_found`。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1559,14 +1562,14 @@ test "collections" {
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
-## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource`（已实现）
+## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` / `std.time` / `std.env`（已实现）
 
-> 本节只描述当前已实现的标准库能力。`std.time` 和 `std.env` 尚未实现。
+> 本节只描述当前已实现的标准库能力；网络与进程模块（`std.net`、`std.process`）尚未实现。
 
 ### 20.1 模块边界
 
-- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 和 `std.resource`。
-- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`、`fs`、`resource`。
+- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time` 和 `std.env`。
+- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`、`fs`、`resource`、`time`、`env`。
 - 标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
 - 调用标准库函数仍须通过模块别名，例如 `string.trim(value)`；首版不支持选择性导入。
 - 导入未实现的 `std.*` 模块报 `E3051`；参数数量或类型错误沿用 `E3005`。
@@ -1756,13 +1759,51 @@ let code = match opened {
 assert(code == "permission_denied")
 ```
 
-### 20.8 实现状态
+### 20.8 `std.time` 与 `std.env` API 与边界语义
+
+`std.time` 不需要权限：
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `now_millis` | `() -> Int` | 当前 Unix 时间戳（UTC，毫秒） |
+| `monotonic_millis` | `() -> Int` | 单调时钟毫秒，用于耗时差；起点不保证为 0 |
+| `format_iso` | `(millis: Int) -> Result[String, Error]` | 生成 UTC ISO 8601 字符串；超出可表示范围（±8.64e15 毫秒）返回 `Err(Error { code: "invalid_time", ... })` |
+| `sleep_millis` | `(millis: Int) -> Void` | 阻塞休眠指定毫秒；`millis <= 0` 立即返回 |
+
+`std.env` 默认拒绝，需 `--allow-env[=<name>]` 授权：
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `get` | `(name: String) -> Result[String, Error]` | 读取环境变量；未授权返回 `permission_denied`，未设置返回 `not_found` |
+
+- `--allow-env` 不带变量名允许全部，`--allow-env=NAME` 精确匹配该变量名，可重复；名字按字面精确匹配（Windows 上 OS 本身不区分大小写）。
+- `std.time` 的时间与休眠依赖宿主时钟；`monotonic_millis` 起点不保证为 0。
+
+```do
+import std.time
+import std.env
+
+let epoch = match time.format_iso(0) {
+    Result.Ok(value) => value
+    Result.Err(error) => "err:" + error.code
+}
+assert(epoch == "1970-01-01T00:00:00.000Z")
+assert(time.now_millis() > 0)
+
+let denied = match env.get("DO_SPEC_ENV") {
+    Result.Ok(value) => "ok"
+    Result.Err(error) => error.code
+}
+assert(denied == "permission_denied")
+```
+
+### 20.9 实现状态
 
 - 已新增标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入。
 - 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应语义；`std.collections` 的泛型函数经检查器推断类型实参。
-- 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数、`std.io` 六个函数和 `std.fs` 六个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
+- 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数、`std.io` 六个函数、`std.fs` 六个函数、`std.time` 四个函数和 `std.env` 一个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
 - `ExecutionResult` / `TestExecutionResult` 提供 `stderr` 字段；CLI 按「程序 stderr + 诊断」拼接。
-- 已实现 `std.fs.File` 不透明类型与 `--allow-read` / `--allow-write` 权限模型；`std.resource` 与 `use` 见第 21 节；尚未实现 `std.time` / `std.env`。
+- 已实现 `std.fs.File` 不透明类型与 `--allow-read` / `--allow-write` / `--allow-env` 权限模型；`std.resource` 与 `use` 见第 21 节。
 
 ## 21. 1.6.5 资源生命周期：`std.resource` 与 `use`（已实现）
 

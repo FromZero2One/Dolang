@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
-- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序、`std.io` 标准输入输出、`std.fs` 文件访问与权限模型
+- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序、`std.io` 标准输入输出、`std.fs` 文件访问与权限模型、`std.time` 时间与 `std.env` 环境变量
 - 资源生命周期：`std.resource`（`Closeable` / `CloseStatus`）与 `use` 语句的确定性清理
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
@@ -65,8 +65,8 @@ dolang --version
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
-dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
-dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
+dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -113,6 +113,8 @@ dolang fmt path/to/package
 `--json` 只改变诊断输出格式，不改变程序输出或测试结果。`--deny-warnings` 会把 warning 升级为 error。
 
 `--allow-read` / `--allow-write` 只适用于 `run` 与 `test`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。
+
+`--allow-env` 只适用于 `run` 与 `test`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。
 
 `check`、`run`、`test` 和 `fmt` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
 
@@ -164,7 +166,7 @@ let total = vector.add(1, 2)
 
 包清单 `dolang.json` 使用严格 JSON，至少包含 `schema_version`、`name`、`version` 和 `language`，可选 `entry` 与 `dependencies`。依赖约束支持精确版本、`^` 和 `~`；存在 `dolang.lock.json` 时会严格校验。当前只实现依赖解析与 lockfile 校验，不访问网络、不下载或安装包。
 
-`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 和 `std.resource`。标准库模块不进入用户模块图、包依赖或 lockfile：
+`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time` 和 `std.env`。标准库模块不进入用户模块图、包依赖或 lockfile：
 
 ```do
 import std.string
@@ -378,7 +380,7 @@ print(indexes)
 
 ### 标准库
 
-当前有 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs` 和 `std.resource`，导入后通过模块别名调用：
+当前有 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time` 和 `std.env`，导入后通过模块别名调用：
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
@@ -479,6 +481,16 @@ fn flow() -> Result[Bool, Error] {
 - 正常结束、`return` / `?` / `break` / `continue` 与运行时故障均按 LIFO 关闭；`std.fs.File` 是内建 `Closeable` 实现
 - 正常退出时关闭失败成为函数的 `Err(Error)`；已有 `Err` 或运行时故障时保留主结果，关闭失败记附加诊断；清理代码运行时故障报 `E4010`
 
+`std.time` 不需要权限；`std.env` 默认拒绝，需 `--allow-env[=<name>]` 授权：
+
+| 模块.函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `time.now_millis` | `() -> Int` | 当前 Unix 时间戳（UTC，毫秒） |
+| `time.monotonic_millis` | `() -> Int` | 单调时钟毫秒，用于耗时差；起点不保证为 0 |
+| `time.format_iso` | `(millis: Int) -> Result[String, Error]` | 生成 UTC ISO 8601 字符串；超出 ±8.64e15 毫秒返回 `Err(Error { code: "invalid_time" })` |
+| `time.sleep_millis` | `(millis: Int) -> Void` | 阻塞休眠指定毫秒；`millis <= 0` 立即返回 |
+| `env.get` | `(name: String) -> Result[String, Error]` | 读取环境变量；未授权返回 `permission_denied`，未设置返回 `not_found` |
+
 ### 测试
 
 ```do
@@ -514,6 +526,7 @@ dolang test examples/tests.do
 | [stdlib.do](examples/stdlib.do) | `dolang test examples/stdlib.do` | `PASS standard library string`、`3 passed, 0 failed` |
 | [stdlib_fs.do](examples/stdlib_fs.do) | `dolang test examples/stdlib_fs.do` | `PASS standard library fs default deny`、`1 passed, 0 failed` |
 | [resource.do](examples/resource.do) | `dolang test examples/resource.do` | `PASS use resource`、`1 passed, 0 failed` |
+| [stdlib_time_env.do](examples/stdlib_time_env.do) | `dolang test examples/stdlib_time_env.do` | `PASS standard library time and env`、`1 passed, 0 failed` |
 
 `run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
 
@@ -553,7 +566,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序，`std.io` 提供标准输入读取与标准输出/标准错误写入，`std.fs` 在授权范围内提供文件读写，`std.resource` 与 `use` 提供资源确定性清理；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序，`std.io` 提供标准输入读取与标准输出/标准错误写入，`std.fs` 在授权范围内提供文件读写，`std.resource` 与 `use` 提供资源确定性清理，`std.time` 提供时间戳、格式化与休眠，`std.env` 在授权下读取环境变量；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -569,8 +582,8 @@ npm test
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 交互式终端输入与异步 I/O（首版 `std.io` 只读取预置的标准输入文本）
-- 网络与环境变量访问；文件访问需要显式授权，目录操作与路径函数尚未实现
-- 尚未实现的标准库模块（`std.time`、`std.env`）
+- 网络访问；环境变量与文件访问需要显式授权，目录操作与路径函数尚未实现
+- 网络与进程标准库模块（`std.net`、`std.process`）
 - JIT 与原生编译后端
 
 `switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。
