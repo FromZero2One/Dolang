@@ -214,7 +214,7 @@ to_string(42)
 ### 模块与包
 
 - 模块路径使用 `包名.模块路径`，例如 `my_app.math.vector`；包名、目录名和文件名使用 `snake_case`，`std` 为保留包名。
-- `std` 是工具链内建保留包；当前可用模块为 `std.string`，不进入用户模块图、包依赖或 lockfile。
+- `std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math` 和 `std.collections`，不进入用户模块图、包依赖或 lockfile。
 - 跨模块限定名称支持 `vector.Point`、`vector.Box[Int]`、`vector.Point { ... }`、`vector.Shape.Circle(...)`、`vector.Shape.Circle(x) => ...`、`impl vector.Comparable for vector.Point` 和 `T: vector.Comparable`。
 - 访问未导出符号报 `E3054`；导出 API 的签名引用私有类型或私有接口报 `E3056`；模块循环依赖报 `E3053`。
 - 模块按依赖优先顺序初始化，每个模块只初始化一次；包目录测试初始化全部模块一次并共享状态，包内文件测试只运行该文件测试。
@@ -322,6 +322,63 @@ assert(decoded == "A😀")
 
 assert(string.normalize_nfc("é") == "é")
 assert(string.grapheme_len("👨‍👩‍👧‍👦") == 1)
+```
+
+### `std.math`
+
+`import std.math` 后通过别名 `math` 调用。
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `abs_int` | `(value: Int) -> Int` | 绝对值；`Int` 最小值取绝对值溢出报 `E4004` |
+| `min_int` / `max_int` | `(a: Int, b: Int) -> Int` | 较小/较大值 |
+| `abs_float` | `(value: Float) -> Float` | 绝对值；`-0.0` 得 `0.0`，NaN 保持 NaN |
+| `min_float` / `max_float` | `(a: Float, b: Float) -> Float` | 较小/较大值；任一参数为 NaN 时返回 NaN |
+| `sqrt` | `(value: Float) -> Float` | 平方根；负数返回 NaN |
+| `floor` / `ceil` / `trunc` | `(value: Float) -> Float` | 向下/向上/向零取整，仍返回 `Float` |
+| `round` | `(value: Float) -> Float` | 四舍五入，`.5` 向远离零方向 |
+| `pow` | `(base: Float, exponent: Float) -> Float` | 遵循 IEEE 754 / `Math.pow` 语义 |
+| `to_float` | `(value: Int) -> Float` | 显式转换；超过 2^53 时按最近偶数舍入 |
+| `to_int` | `(value: Float) -> Result[Int, Error]` | 向零截断；NaN、±Infinity 或越界返回 `Err(Error { code: "invalid_number" })` |
+
+- `Int` 与 `Float` 无隐式转换，数学函数按类型分名；不支持三角函数、`ln` / `exp`、`pow_int` 和 `pi` / `e` 常量。
+
+```do
+import std.math
+
+assert(math.abs_int(-5) == 5)
+assert(math.sqrt(9.0) == 3.0)
+assert(math.round(-2.5) == -3.0)
+assert(math.pow(2.0, 10.0) == 1024.0)
+
+let converted = match math.to_int(2.9) {
+    Result.Ok(value) => value
+    Result.Err(error) => -1
+}
+assert(converted == 2)
+```
+
+### `std.collections`
+
+`import std.collections` 后通过别名 `collections` 调用。
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `slice` | `(xs: [T], start: Int, end: Int) -> [T]` | 左闭右开；越界或 `start > end` 报 `E4006` |
+| `reverse` | `(xs: [T]) -> [T]` | 逆序新列表，不修改原列表 |
+| `first` / `last` | `(xs: [T]) -> Option[T]` | 首元素/末元素；空列表返回 `Option.None` |
+| `concat` | `(a: [T], b: [T]) -> [T]` | 拼接为新列表 |
+| `sort_int` | `(xs: [Int]) -> [Int]` | 升序新列表，不修改原列表 |
+| `sort_string` | `(xs: [String]) -> [String]` | 按 Unicode 码点字典序稳定排序，返回新列表 |
+
+```do
+import std.collections
+
+let source = [3, 1, 2]
+let sorted = collections.sort_int(source)
+assert(sorted[0] == 1)
+let reversed = collections.reverse(source)
+assert(reversed[0] == 2)
 ```
 
 ## 6. 错误码
@@ -644,7 +701,7 @@ test "collections" {
 - 访问未导出符号报 `E3054`；导出 API 不能引用私有类型或私有接口，否则报 `E3056`。
 - 模块循环依赖报 `E3053`；`impl` 必须写在目标类型模块，内置标量实现写在接口模块，否则报 `E3061`。
 - 包目录 `run` 缺少清单 `entry` 报 `E3060`；`dolang parse` 只处理单文件，`dolang fmt` 支持单文件和包根目录。
-- 标准库函数必须通过模块别名调用；当前只有 `std.string`，`std.io` 等其他 `std.*` 模块尚未实现。
+- 标准库函数必须通过模块别名调用；当前有 `std.string`、`std.math` 和 `std.collections`，`std.io` 等其他 `std.*` 模块尚未实现。
 
 ## 10. 预期失败示例
 
@@ -668,4 +725,4 @@ let value = Option.Some(1)?
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 程序输入
 - 文件、网络、环境变量访问
-- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`）、JIT、原生编译后端、包管理
+- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.time`、`std.env`）、JIT、原生编译后端、包管理

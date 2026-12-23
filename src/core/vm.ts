@@ -14,6 +14,27 @@ import {
   BUILTIN_SET_HAS,
   BUILTIN_SET_REMOVE,
   BUILTIN_SET_VALUES,
+  BUILTIN_STD_COLLECTIONS_CONCAT,
+  BUILTIN_STD_COLLECTIONS_FIRST,
+  BUILTIN_STD_COLLECTIONS_LAST,
+  BUILTIN_STD_COLLECTIONS_REVERSE,
+  BUILTIN_STD_COLLECTIONS_SLICE,
+  BUILTIN_STD_COLLECTIONS_SORT_INT,
+  BUILTIN_STD_COLLECTIONS_SORT_STRING,
+  BUILTIN_STD_MATH_ABS_FLOAT,
+  BUILTIN_STD_MATH_ABS_INT,
+  BUILTIN_STD_MATH_CEIL,
+  BUILTIN_STD_MATH_FLOOR,
+  BUILTIN_STD_MATH_MAX_FLOAT,
+  BUILTIN_STD_MATH_MAX_INT,
+  BUILTIN_STD_MATH_MIN_FLOAT,
+  BUILTIN_STD_MATH_MIN_INT,
+  BUILTIN_STD_MATH_POW,
+  BUILTIN_STD_MATH_ROUND,
+  BUILTIN_STD_MATH_SQRT,
+  BUILTIN_STD_MATH_TO_FLOAT,
+  BUILTIN_STD_MATH_TO_INT,
+  BUILTIN_STD_MATH_TRUNC,
   BUILTIN_STD_STRING_FIND,
   BUILTIN_STD_STRING_FROM_UTF8,
   BUILTIN_STD_STRING_GRAPHEME_LEN,
@@ -401,6 +422,63 @@ function graphemeSegments(value: string): string[] {
     segments.push(segment.segment)
   }
   return segments
+}
+
+const ROUND_INTEGRAL_LIMIT = 4_503_599_627_370_496
+
+function roundFloat(value: number): number {
+  if (
+    !Number.isFinite(value) ||
+    value === 0 ||
+    Math.abs(value) >= ROUND_INTEGRAL_LIMIT
+  ) {
+    return value
+  }
+  return value < 0
+    ? -Math.floor(-value + 0.5)
+    : Math.floor(value + 0.5)
+}
+
+type FloatToIntResult =
+  | { ok: true; value: bigint }
+  | { ok: false; message: string }
+
+function floatToInt(value: number): FloatToIntResult {
+  if (!Number.isFinite(value)) {
+    return {
+      ok: false,
+      message: "无法把 NaN 或无穷大转换为 Int"
+    }
+  }
+  const truncated = Math.trunc(value)
+  const converted = BigInt(truncated)
+  if (converted < INT_MIN || converted > INT_MAX) {
+    return {
+      ok: false,
+      message: `数值超出 Int 范围：${truncated}`
+    }
+  }
+  return { ok: true, value: converted }
+}
+
+function compareCodePointStrings(
+  left: string,
+  right: string
+): number {
+  const leftCodePoints = stringCodePoints(left)
+  const rightCodePoints = stringCodePoints(right)
+  const length = Math.min(
+    leftCodePoints.length,
+    rightCodePoints.length
+  )
+  for (let index = 0; index < length; index += 1) {
+    const leftValue = leftCodePoints[index].codePointAt(0) as number
+    const rightValue = rightCodePoints[index].codePointAt(0) as number
+    if (leftValue !== rightValue) {
+      return leftValue - rightValue
+    }
+  }
+  return leftCodePoints.length - rightCodePoints.length
 }
 
 function formatStringLiteral(value: string): string {
@@ -1770,6 +1848,303 @@ class VM {
       } else {
         this.#push(frame, BigInt(segments.length))
       }
+      return
+    }
+
+    if (builtin === BUILTIN_STD_MATH_ABS_INT) {
+      const value = this.#pop(frame)
+      if (typeof value !== "bigint") {
+        throw new Error(
+          "内部错误：std.math.abs_int 参数类型不匹配"
+        )
+      }
+      const result = value < 0n ? -value : value
+      this.#pushInt(frame, result, instruction.span)
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_MATH_MIN_INT ||
+      builtin === BUILTIN_STD_MATH_MAX_INT
+    ) {
+      const right = this.#pop(frame)
+      const left = this.#pop(frame)
+      if (
+        typeof left !== "bigint" ||
+        typeof right !== "bigint"
+      ) {
+        throw new Error(
+          "内部错误：std.math Int 最值参数类型不匹配"
+        )
+      }
+      let result: bigint
+      if (builtin === BUILTIN_STD_MATH_MIN_INT) {
+        result = left < right ? left : right
+      } else {
+        result = left > right ? left : right
+      }
+      this.#push(frame, result)
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_MATH_ABS_FLOAT ||
+      builtin === BUILTIN_STD_MATH_SQRT ||
+      builtin === BUILTIN_STD_MATH_FLOOR ||
+      builtin === BUILTIN_STD_MATH_CEIL ||
+      builtin === BUILTIN_STD_MATH_TRUNC ||
+      builtin === BUILTIN_STD_MATH_ROUND
+    ) {
+      const value = this.#pop(frame)
+      if (typeof value !== "number") {
+        throw new Error(
+          "内部错误：std.math 单参数 Float 函数参数类型不匹配"
+        )
+      }
+      let result: number
+      if (builtin === BUILTIN_STD_MATH_ABS_FLOAT) {
+        result = Math.abs(value)
+      } else if (builtin === BUILTIN_STD_MATH_SQRT) {
+        result = Math.sqrt(value)
+      } else if (builtin === BUILTIN_STD_MATH_FLOOR) {
+        result = Math.floor(value)
+      } else if (builtin === BUILTIN_STD_MATH_CEIL) {
+        result = Math.ceil(value)
+      } else if (builtin === BUILTIN_STD_MATH_TRUNC) {
+        result = Math.trunc(value)
+      } else {
+        result = roundFloat(value)
+      }
+      this.#push(frame, result)
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_MATH_MIN_FLOAT ||
+      builtin === BUILTIN_STD_MATH_MAX_FLOAT
+    ) {
+      const right = this.#pop(frame)
+      const left = this.#pop(frame)
+      if (
+        typeof left !== "number" ||
+        typeof right !== "number"
+      ) {
+        throw new Error(
+          "内部错误：std.math Float 最值参数类型不匹配"
+        )
+      }
+      const result =
+        builtin === BUILTIN_STD_MATH_MIN_FLOAT
+          ? Math.min(left, right)
+          : Math.max(left, right)
+      this.#push(frame, result)
+      return
+    }
+
+    if (builtin === BUILTIN_STD_MATH_POW) {
+      const exponent = this.#pop(frame)
+      const base = this.#pop(frame)
+      if (
+        typeof base !== "number" ||
+        typeof exponent !== "number"
+      ) {
+        throw new Error(
+          "内部错误：std.math.pow 参数类型不匹配"
+        )
+      }
+      this.#push(frame, Math.pow(base, exponent))
+      return
+    }
+
+    if (builtin === BUILTIN_STD_MATH_TO_FLOAT) {
+      const value = this.#pop(frame)
+      if (typeof value !== "bigint") {
+        throw new Error(
+          "内部错误：std.math.to_float 参数类型不匹配"
+        )
+      }
+      this.#push(frame, Number(value))
+      return
+    }
+
+    if (builtin === BUILTIN_STD_MATH_TO_INT) {
+      const value = this.#pop(frame)
+      if (typeof value !== "number") {
+        throw new Error(
+          "内部错误：std.math.to_int 参数类型不匹配"
+        )
+      }
+      const converted = floatToInt(value)
+      this.#push(
+        frame,
+        converted.ok
+          ? {
+              kind: "enum",
+              enumName: "Result",
+              variantName: "Ok",
+              payload: [converted.value]
+            }
+          : {
+              kind: "enum",
+              enumName: "Result",
+              variantName: "Err",
+              payload: [
+                {
+                  kind: "struct",
+                  typeName: "Error",
+                  fields: new Map<string, RuntimeValue>([
+                    ["code", "invalid_number"],
+                    ["message", converted.message]
+                  ])
+                }
+              ]
+            }
+      )
+      return
+    }
+
+    if (builtin === BUILTIN_STD_COLLECTIONS_SLICE) {
+      const end = this.#pop(frame)
+      const start = this.#pop(frame)
+      const target = this.#pop(frame)
+      if (
+        !isRuntimeList(target) ||
+        typeof start !== "bigint" ||
+        typeof end !== "bigint"
+      ) {
+        throw new Error(
+          "内部错误：std.collections.slice 参数类型不匹配"
+        )
+      }
+      if (
+        start < 0n ||
+        end < 0n ||
+        start > end ||
+        end > BigInt(target.elements.length)
+      ) {
+        this.#fail(
+          "E4006",
+          `列表切片越界：${start.toString()}..${end.toString()}`,
+          instruction.span,
+          `有效范围为 0 到 ${target.elements.length}`
+        )
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements: target.elements.slice(
+          Number(start),
+          Number(end)
+        )
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_COLLECTIONS_REVERSE) {
+      const target = this.#pop(frame)
+      if (!isRuntimeList(target)) {
+        throw new Error(
+          "内部错误：std.collections.reverse 参数类型不匹配"
+        )
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements: [...target.elements].reverse()
+      })
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_COLLECTIONS_FIRST ||
+      builtin === BUILTIN_STD_COLLECTIONS_LAST
+    ) {
+      const target = this.#pop(frame)
+      if (!isRuntimeList(target)) {
+        throw new Error(
+          "内部错误：std.collections 首尾元素参数类型不匹配"
+        )
+      }
+      if (target.elements.length === 0) {
+        this.#push(frame, {
+          kind: "enum",
+          enumName: "Option",
+          variantName: "None",
+          payload: []
+        })
+        return
+      }
+      const element =
+        builtin === BUILTIN_STD_COLLECTIONS_FIRST
+          ? target.elements[0]
+          : target.elements[target.elements.length - 1]
+      this.#push(frame, {
+        kind: "enum",
+        enumName: "Option",
+        variantName: "Some",
+        payload: [element]
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_COLLECTIONS_CONCAT) {
+      const right = this.#pop(frame)
+      const left = this.#pop(frame)
+      if (
+        !isRuntimeList(left) ||
+        !isRuntimeList(right)
+      ) {
+        throw new Error(
+          "内部错误：std.collections.concat 参数类型不匹配"
+        )
+      }
+      this.#push(frame, {
+        kind: "list",
+        elements: [...left.elements, ...right.elements]
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_COLLECTIONS_SORT_INT) {
+      const target = this.#pop(frame)
+      if (
+        !isRuntimeList(target) ||
+        !target.elements.every(
+          (element) => typeof element === "bigint"
+        )
+      ) {
+        throw new Error(
+          "内部错误：std.collections.sort_int 参数类型不匹配"
+        )
+      }
+      const sorted = [...(target.elements as bigint[])].sort(
+        (left, right) =>
+          left < right ? -1 : left > right ? 1 : 0
+      )
+      this.#push(frame, {
+        kind: "list",
+        elements: sorted
+      })
+      return
+    }
+
+    if (builtin === BUILTIN_STD_COLLECTIONS_SORT_STRING) {
+      const target = this.#pop(frame)
+      if (
+        !isRuntimeList(target) ||
+        !target.elements.every(
+          (element) => typeof element === "string"
+        )
+      ) {
+        throw new Error(
+          "内部错误：std.collections.sort_string 参数类型不匹配"
+        )
+      }
+      const sorted = [
+        ...(target.elements as string[])
+      ].sort(compareCodePointStrings)
+      this.#push(frame, {
+        kind: "list",
+        elements: sorted
+      })
       return
     }
 

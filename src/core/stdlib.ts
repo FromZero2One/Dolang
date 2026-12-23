@@ -1,4 +1,25 @@
 import {
+  BUILTIN_STD_COLLECTIONS_CONCAT,
+  BUILTIN_STD_COLLECTIONS_FIRST,
+  BUILTIN_STD_COLLECTIONS_LAST,
+  BUILTIN_STD_COLLECTIONS_REVERSE,
+  BUILTIN_STD_COLLECTIONS_SLICE,
+  BUILTIN_STD_COLLECTIONS_SORT_INT,
+  BUILTIN_STD_COLLECTIONS_SORT_STRING,
+  BUILTIN_STD_MATH_ABS_FLOAT,
+  BUILTIN_STD_MATH_ABS_INT,
+  BUILTIN_STD_MATH_CEIL,
+  BUILTIN_STD_MATH_FLOOR,
+  BUILTIN_STD_MATH_MAX_FLOAT,
+  BUILTIN_STD_MATH_MAX_INT,
+  BUILTIN_STD_MATH_MIN_FLOAT,
+  BUILTIN_STD_MATH_MIN_INT,
+  BUILTIN_STD_MATH_POW,
+  BUILTIN_STD_MATH_ROUND,
+  BUILTIN_STD_MATH_SQRT,
+  BUILTIN_STD_MATH_TO_FLOAT,
+  BUILTIN_STD_MATH_TO_INT,
+  BUILTIN_STD_MATH_TRUNC,
   BUILTIN_STD_STRING_FIND,
   BUILTIN_STD_STRING_FROM_UTF8,
   BUILTIN_STD_STRING_GRAPHEME_LEN,
@@ -16,11 +37,12 @@ import {
 } from "./bytecode.ts"
 import type {
   ModuleExports,
-  ModuleFunctionExport
+  ModuleFunctionExport,
+  ModuleTypeParameterExport
 } from "./checker.ts"
 import type { Span } from "./span.ts"
 import { listType } from "./types.ts"
-import type { Type } from "./types.ts"
+import type { Type, TypeVariable } from "./types.ts"
 
 const STDLIB_SPAN: Span = {
   file: "<stdlib>",
@@ -45,6 +67,48 @@ function functionExport(
     params,
     returnType,
     span: STDLIB_SPAN
+  }
+}
+
+function genericFunctionExport(
+  name: string,
+  typeParams: readonly ModuleTypeParameterExport[],
+  params: readonly Type[],
+  returnType: Type
+): ModuleFunctionExport {
+  return {
+    name,
+    typeParams,
+    params,
+    returnType,
+    span: STDLIB_SPAN
+  }
+}
+
+interface TypeVariableExport {
+  parameter: ModuleTypeParameterExport
+  type: TypeVariable
+}
+
+// 标准库导出的类型变量使用独立高位段，避免与用户模块的类型变量 id 冲突。
+const STDLIB_TYPE_VARIABLE_ID_BASE = 900_000_000
+
+let nextStdlibTypeVariableId = STDLIB_TYPE_VARIABLE_ID_BASE
+
+function typeVariableExport(name: string): TypeVariableExport {
+  nextStdlibTypeVariableId += 1
+  const variable: TypeVariable = {
+    kind: "typeVariable",
+    id: nextStdlibTypeVariableId,
+    name
+  }
+  return {
+    parameter: {
+      name,
+      variable,
+      span: STDLIB_SPAN
+    },
+    type: variable
   }
 }
 
@@ -83,6 +147,12 @@ const RESULT_STRING_ERROR: Type = {
   kind: "typeApp",
   name: "Result",
   args: ["String", "Error"]
+}
+
+const RESULT_INT_ERROR: Type = {
+  kind: "typeApp",
+  name: "Result",
+  args: ["Int", "Error"]
 }
 
 const STRING_MODULE: StandardLibraryModule = {
@@ -169,11 +239,130 @@ const STRING_MODULE: StandardLibraryModule = {
   ])
 }
 
+const MATH_MODULE: StandardLibraryModule = {
+  exports: createExports([
+    functionExport("abs_int", ["Int"], "Int"),
+    functionExport("min_int", ["Int", "Int"], "Int"),
+    functionExport("max_int", ["Int", "Int"], "Int"),
+    functionExport("abs_float", ["Float"], "Float"),
+    functionExport(
+      "min_float",
+      ["Float", "Float"],
+      "Float"
+    ),
+    functionExport(
+      "max_float",
+      ["Float", "Float"],
+      "Float"
+    ),
+    functionExport("sqrt", ["Float"], "Float"),
+    functionExport("floor", ["Float"], "Float"),
+    functionExport("ceil", ["Float"], "Float"),
+    functionExport("trunc", ["Float"], "Float"),
+    functionExport("round", ["Float"], "Float"),
+    functionExport("pow", ["Float", "Float"], "Float"),
+    functionExport("to_float", ["Int"], "Float"),
+    functionExport("to_int", ["Float"], RESULT_INT_ERROR)
+  ]),
+  builtins: new Map([
+    ["abs_int", BUILTIN_STD_MATH_ABS_INT],
+    ["min_int", BUILTIN_STD_MATH_MIN_INT],
+    ["max_int", BUILTIN_STD_MATH_MAX_INT],
+    ["abs_float", BUILTIN_STD_MATH_ABS_FLOAT],
+    ["min_float", BUILTIN_STD_MATH_MIN_FLOAT],
+    ["max_float", BUILTIN_STD_MATH_MAX_FLOAT],
+    ["sqrt", BUILTIN_STD_MATH_SQRT],
+    ["floor", BUILTIN_STD_MATH_FLOOR],
+    ["ceil", BUILTIN_STD_MATH_CEIL],
+    ["trunc", BUILTIN_STD_MATH_TRUNC],
+    ["round", BUILTIN_STD_MATH_ROUND],
+    ["pow", BUILTIN_STD_MATH_POW],
+    ["to_float", BUILTIN_STD_MATH_TO_FLOAT],
+    ["to_int", BUILTIN_STD_MATH_TO_INT]
+  ])
+}
+
+function createCollectionsModule(): StandardLibraryModule {
+  const sliceType = typeVariableExport("T")
+  const sliceList = listType(sliceType.type)
+  const reverseType = typeVariableExport("T")
+  const reverseList = listType(reverseType.type)
+  const firstType = typeVariableExport("T")
+  const lastType = typeVariableExport("T")
+  const concatType = typeVariableExport("T")
+  const concatList = listType(concatType.type)
+
+  return {
+    exports: createExports([
+      genericFunctionExport(
+        "slice",
+        [sliceType.parameter],
+        [sliceList, "Int", "Int"],
+        sliceList
+      ),
+      genericFunctionExport(
+        "reverse",
+        [reverseType.parameter],
+        [reverseList],
+        reverseList
+      ),
+      genericFunctionExport(
+        "first",
+        [firstType.parameter],
+        [listType(firstType.type)],
+        {
+          kind: "typeApp",
+          name: "Option",
+          args: [firstType.type]
+        }
+      ),
+      genericFunctionExport(
+        "last",
+        [lastType.parameter],
+        [listType(lastType.type)],
+        {
+          kind: "typeApp",
+          name: "Option",
+          args: [lastType.type]
+        }
+      ),
+      genericFunctionExport(
+        "concat",
+        [concatType.parameter],
+        [concatList, concatList],
+        concatList
+      ),
+      functionExport("sort_int", [INT_LIST], INT_LIST),
+      functionExport(
+        "sort_string",
+        [STRING_LIST],
+        STRING_LIST
+      )
+    ]),
+    builtins: new Map([
+      ["slice", BUILTIN_STD_COLLECTIONS_SLICE],
+      ["reverse", BUILTIN_STD_COLLECTIONS_REVERSE],
+      ["first", BUILTIN_STD_COLLECTIONS_FIRST],
+      ["last", BUILTIN_STD_COLLECTIONS_LAST],
+      ["concat", BUILTIN_STD_COLLECTIONS_CONCAT],
+      ["sort_int", BUILTIN_STD_COLLECTIONS_SORT_INT],
+      [
+        "sort_string",
+        BUILTIN_STD_COLLECTIONS_SORT_STRING
+      ]
+    ])
+  }
+}
+
+const COLLECTIONS_MODULE = createCollectionsModule()
+
 const STANDARD_LIBRARY_MODULES = new Map<
   string,
   StandardLibraryModule
 >([
-  ["std.string", STRING_MODULE]
+  ["std.string", STRING_MODULE],
+  ["std.math", MATH_MODULE],
+  ["std.collections", COLLECTIONS_MODULE]
 ])
 
 export function isStandardLibraryModule(

@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
-- 标准库基础：内建 `std.string` 的切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作
+- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -161,7 +161,7 @@ let total = vector.add(1, 2)
 
 包清单 `dolang.json` 使用严格 JSON，至少包含 `schema_version`、`name`、`version` 和 `language`，可选 `entry` 与 `dependencies`。依赖约束支持精确版本、`^` 和 `~`；存在 `dolang.lock.json` 时会严格校验。当前只实现依赖解析与 lockfile 校验，不访问网络、不下载或安装包。
 
-`std` 是工具链内建保留包；当前可用模块为 `std.string`。标准库模块不进入用户模块图、包依赖或 lockfile：
+`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math` 和 `std.collections`。标准库模块不进入用户模块图、包依赖或 lockfile：
 
 ```do
 import std.string
@@ -375,7 +375,7 @@ print(indexes)
 
 ### 标准库
 
-当前只有 `std.string`，导入后通过模块别名调用：
+当前有 `std.string`、`std.math` 和 `std.collections`，导入后通过模块别名调用：
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
@@ -393,6 +393,32 @@ print(indexes)
 | `from_utf8` | `(bytes: [Int]) -> Result[String, Error]` | 严格解码 UTF-8；非法或截断序列、越界字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM |
 | `graphemes` | `(value: String) -> [String]` | 按扩展字素簇（UAX #29 默认规则）分割；空串返回 `[]` |
 | `grapheme_len` | `(value: String) -> Int` | 字素簇数量，恒等于 `len(graphemes(value))` |
+
+`std.math` 按类型分名，不做 `Int` / `Float` 隐式转换：
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `abs_int` | `(value: Int) -> Int` | 绝对值；`Int` 最小值取绝对值溢出报 `E4004` |
+| `min_int` / `max_int` | `(a: Int, b: Int) -> Int` | 较小/较大值 |
+| `abs_float` | `(value: Float) -> Float` | 绝对值；`-0.0` 得 `0.0`，NaN 保持 NaN |
+| `min_float` / `max_float` | `(a: Float, b: Float) -> Float` | 较小/较大值；任一参数为 NaN 时返回 NaN |
+| `sqrt` | `(value: Float) -> Float` | 平方根；负数返回 NaN |
+| `floor` / `ceil` / `trunc` | `(value: Float) -> Float` | 向下/向上/向零取整，仍返回 `Float` |
+| `round` | `(value: Float) -> Float` | 四舍五入，`.5` 向远离零方向 |
+| `pow` | `(base: Float, exponent: Float) -> Float` | 遵循 IEEE 754 / `Math.pow` 语义 |
+| `to_float` | `(value: Int) -> Float` | 显式转换；超过 2^53 时按最近偶数舍入 |
+| `to_int` | `(value: Float) -> Result[Int, Error]` | 向零截断；NaN、±Infinity 或越界返回 `Err(Error { code: "invalid_number" })` |
+
+`std.collections` 提供列表辅助与排序；除 `sort_int` / `sort_string` 外均为泛型函数：
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `slice` | `(xs: [T], start: Int, end: Int) -> [T]` | 左闭右开；越界或 `start > end` 报 `E4006` |
+| `reverse` | `(xs: [T]) -> [T]` | 逆序新列表，不修改原列表 |
+| `first` / `last` | `(xs: [T]) -> Option[T]` | 首元素/末元素；空列表返回 `Option.None` |
+| `concat` | `(a: [T], b: [T]) -> [T]` | 拼接为新列表 |
+| `sort_int` | `(xs: [Int]) -> [Int]` | 升序新列表，不修改原列表 |
+| `sort_string` | `(xs: [String]) -> [String]` | 按 Unicode 码点字典序稳定排序，返回新列表 |
 
 ### 测试
 
@@ -466,7 +492,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -482,7 +508,7 @@ npm test
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 文件/网络/环境变量访问
-- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`）
+- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.time`、`std.env`）
 - JIT 与原生编译后端
 
 `switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。

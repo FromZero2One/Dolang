@@ -873,7 +873,7 @@ dolang --version
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
-- 标准库基础：内建 `std.*` 模块解析与 `std.string` 字符串函数（见第 20 节）
+- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` 函数（见第 20 节）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -892,7 +892,7 @@ dolang --version
 - 程序输入（MVP 只有 `print`）
 - 文件、网络、环境变量访问（语言无 IO 能力）
 - 效果系统、并发、所有权
-- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time`、`std.env`）
+- 尚未实现的标准库模块（`std.io`、`std.fs`、`std.time`、`std.env`）
 - `\r`、`\0`、Unicode 转义
 - JIT、原生编译后端、包管理
 - 未列出的语法特性均不在 MVP 范围
@@ -913,6 +913,7 @@ dolang --version
 - **1.5 模块与包（已实现）** `import` / `export`、模块可见性、多文件编译、模块初始化、包清单、版本约束与 lockfile 校验
 - **1.6.1a 标准库基础（已实现）** 内建 `std.*` 模块解析与 `std.string` 首批基础函数
 - **1.6.1b Unicode 字符串操作（已实现）** `std.string` 增加 NFC / NFD 规范化、UTF-8 字节转换与字素簇操作
+- **1.6.2 数学与集合辅助（已实现）** `std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序函数
 
 ## 13. 变更记录
 
@@ -940,6 +941,7 @@ dolang --version
 - 2026-12-22：1.5 收口：`dolang fmt` 支持包根目录，递归格式化 `src/` 下全部 `.do` 文件；`--check` 输出多文件 unified diff，单文件语法错误不阻断其他文件。
 - 2026-12-22：1.6.1a 标准库基础落地：`std` 作为内建保留包，`std.string` 提供 `slice`、`find`、`replace`、`split`、`join`、`trim`、`to_lower`、`to_upper`；标准库模块不进入用户模块图、依赖或 lockfile。
 - 2026-12-23：1.6.1b Unicode 字符串操作落地：`std.string` 新增 `normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes`、`grapheme_len`；`from_utf8` 严格校验 UTF-8，非法字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM；字素簇按 UAX #29 默认规则分割。
+- 2026-12-23：1.6.2 数学与集合辅助落地：`std.math` 新增 `abs_int` / `min_int` / `max_int`、`abs_float` / `min_float` / `max_float`、`sqrt` / `floor` / `ceil` / `trunc` / `round` / `pow`、`to_float` / `to_int`；`std.collections` 新增泛型 `slice` / `reverse` / `first` / `last` / `concat` 与 `sort_int` / `sort_string`。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1546,14 +1548,14 @@ test "collections" {
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
-## 20. 1.6.1a / 1.6.1b 标准库基础与 `std.string`（已实现）
+## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections`（已实现）
 
-> 本节只描述当前已实现的首批标准库能力。`std.io`、`std.fs`、`std.math`、`std.collections`、`std.time` 和 `std.env` 尚未实现。
+> 本节只描述当前已实现的标准库能力。`std.io`、`std.fs`、`std.time` 和 `std.env` 尚未实现。
 
 ### 20.1 模块边界
 
-- `std` 是工具链内建保留包；当前唯一可导入的标准库模块是 `std.string`。
-- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名为 `string`。
+- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math` 和 `std.collections`。
+- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`。
 - 标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
 - 调用标准库函数仍须通过模块别名，例如 `string.trim(value)`；首版不支持选择性导入。
 - 导入未实现的 `std.*` 模块报 `E3051`；参数数量或类型错误沿用 `E3005`。
@@ -1620,9 +1622,73 @@ assert(string.grapheme_len("👨‍👩‍👧‍👦") == 1)
 assert(string.grapheme_len("a😀b") == 3)
 ```
 
-### 20.4 实现状态
+### 20.4 `std.math` API 与边界语义
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `abs_int` | `(value: Int) -> Int` | 绝对值；`Int` 最小值取绝对值溢出报 `E4004` |
+| `min_int` / `max_int` | `(a: Int, b: Int) -> Int` | 较小/较大值 |
+| `abs_float` | `(value: Float) -> Float` | 绝对值；`-0.0` 得 `0.0`，NaN 保持 NaN |
+| `min_float` / `max_float` | `(a: Float, b: Float) -> Float` | 较小/较大值；任一参数为 NaN 时返回 NaN |
+| `sqrt` | `(value: Float) -> Float` | 平方根；负数返回 NaN |
+| `floor` / `ceil` / `trunc` | `(value: Float) -> Float` | 向下/向上/向零取整，结果仍为 `Float` |
+| `round` | `(value: Float) -> Float` | 四舍五入，`.5` 向远离零方向；绝对值不小于 2^52 时原样返回 |
+| `pow` | `(base: Float, exponent: Float) -> Float` | 遵循 IEEE 754 / `Math.pow` 语义 |
+| `to_float` | `(value: Int) -> Float` | 显式转换；绝对值超过 2^53 时按最近偶数舍入，可能丢失精度 |
+| `to_int` | `(value: Float) -> Result[Int, Error]` | 向零截断；NaN、±Infinity 或超出 Int64 范围返回 `Err(Error { code: "invalid_number", ... })` |
+
+- `Int` 与 `Float` 之间没有隐式转换，数学函数按类型分名。
+- `Float` 运算沿用 IEEE 754：`NaN`、`Infinity` 按值传播，不报运行时故障。
+- 当前不提供三角函数、`ln` / `exp`、`pow_int` 与 `pi` / `e` 常量。
+
+```do
+import std.math
+
+assert(math.abs_int(-5) == 5)
+assert(math.min_int(3, 7) == 3)
+assert(math.sqrt(9.0) == 3.0)
+assert(math.round(-2.5) == -3.0)
+assert(math.pow(2.0, 10.0) == 1024.0)
+
+let converted = match math.to_int(2.9) {
+    Result.Ok(value) => value
+    Result.Err(error) => -1
+}
+assert(converted == 2)
+```
+
+### 20.5 `std.collections` API 与边界语义
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `slice` | `(xs: [T], start: Int, end: Int) -> [T]` | 左闭右开 `[start, end)`；越界或 `start > end` 报 `E4006` |
+| `reverse` | `(xs: [T]) -> [T]` | 返回逆序新列表，不修改原列表 |
+| `first` / `last` | `(xs: [T]) -> Option[T]` | 首元素/末元素；空列表返回 `Option.None` |
+| `concat` | `(a: [T], b: [T]) -> [T]` | 拼接为新列表，不修改输入列表 |
+| `sort_int` | `(xs: [Int]) -> [Int]` | 升序新列表，不修改原列表 |
+| `sort_string` | `(xs: [String]) -> [String]` | 按 Unicode 码点字典序稳定排序（短前缀在前），返回新列表 |
+
+- `slice` / `reverse` / `concat` 返回新列表，元素为浅共享（嵌套列表仍共享引用）。
+- `sort_string` 按 Unicode 码点逐个比较，不使用 UTF-16 code unit 顺序；相等元素保持原有相对顺序。
+- 当前不提供 `contains` / `index_of`、比较器排序和 Map / Set 专用辅助函数。
+
+```do
+import std.collections
+
+let source = [3, 1, 2]
+let reversed = collections.reverse(source)
+assert(reversed[0] == 2)
+let sorted = collections.sort_int(source)
+assert(sorted[0] == 1)
+let part = collections.slice(source, 1, 3)
+assert(part[0] == 1)
+let words = collections.sort_string(["b", "a"])
+assert(words[0] == "a")
+```
+
+### 20.6 实现状态
 
 - 已新增标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入。
-- 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应字符串语义。
-- 已实现 `std.string` 十四个函数（八个基础函数加六个 Unicode 函数）、类型检查、运行时边界、模块图隔离和专项测试。
+- 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应语义；`std.collections` 的泛型函数经检查器推断类型实参。
+- 已实现 `std.string` 十四个函数、`std.math` 十四个函数和 `std.collections` 七个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
 - 尚未实现其他标准库模块、I/O、资源生命周期与权限模型。

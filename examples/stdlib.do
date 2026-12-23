@@ -1,5 +1,9 @@
 import std.string
 
+import std.math
+
+import std.collections
+
 let sliced = string.slice("a😀bc", 1, 3)
 
 let found_index = match string.find("a😀bc", "😀") {
@@ -34,6 +38,25 @@ let cluster_count = string.grapheme_len("👨‍👩‍👧‍👦")
 
 let clusters = string.graphemes("a😀b")
 
+let absolute = math.abs_int(-5)
+
+let root = math.sqrt(9.0)
+
+let rounded = math.round(-2.5)
+
+let as_int = match math.to_int(2.9) {
+    Result.Ok(value) => value
+    Result.Err(error) => -1
+}
+
+let numbers = [3, 1, 2]
+
+let sorted_numbers = collections.sort_int(numbers)
+
+let reversed_numbers = collections.reverse(numbers)
+
+let middle = collections.slice(numbers, 1, 3)
+
 print(sliced)
 
 print(found_index)
@@ -60,6 +83,20 @@ print(cluster_count)
 
 print(string.join(clusters, "|"))
 
+print(absolute)
+
+print(root)
+
+print(rounded)
+
+print(as_int)
+
+print(sorted_numbers)
+
+print(reversed_numbers)
+
+print(middle)
+
 test "standard library string" {
     assert(sliced == "😀b")
     assert(found_index == 1)
@@ -74,4 +111,17 @@ test "standard library string" {
     assert(decoded == "A😀")
     assert(cluster_count == 1)
     assert(string.join(clusters, "|") == "a|😀|b")
+}
+
+test "standard library math and collections" {
+    assert(absolute == 5)
+    assert(root == 3.0)
+    assert(rounded == -3.0)
+    assert(as_int == 2)
+    assert(len(sorted_numbers) == 3)
+    assert(sorted_numbers[0] == 1)
+    assert(sorted_numbers[2] == 3)
+    assert(reversed_numbers[0] == 2)
+    assert(len(middle) == 2)
+    assert(middle[0] == 1)
 }
