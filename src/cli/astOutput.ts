@@ -79,6 +79,8 @@ function childrenOf(node: AstNode): AstNode[] {
       return node.statements
     case "TestDecl":
       return [node.name, node.body]
+    case "TestHookDecl":
+      return [node.body]
     case "BinaryExpr":
       return [node.left, node.right]
     case "UnaryExpr":

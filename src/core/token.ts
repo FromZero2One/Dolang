@@ -23,6 +23,8 @@ export type TokenKind =
   | "Or"
   | "Not"
   | "Test"
+  | "BeforeAll"
+  | "AfterAll"
   | "Type"
   | "Struct"
   | "Enum"

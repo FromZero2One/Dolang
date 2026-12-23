@@ -547,6 +547,24 @@ dolang test examples/tests.do
 dolang test examples/tests.do --filter first
 ```
 
+测试钩子：
+
+```do
+before_all {
+    assert(true)
+}
+
+test "square" {
+    assert(4 * 4 == 16)
+}
+
+after_all {
+    assert(true)
+}
+```
+
+`dolang test` 依次执行顶层语句、`before_all`、命中的 `test` 和 `after_all`；`before_all` 失败会跳过测试但仍尝试 `after_all`，`after_all` 失败时退出码为 1。模块模式按依赖顺序执行 `before_all`、逆序执行 `after_all`，只对至少命中一个测试的模块执行钩子；`dolang run` 跳过钩子。
+
 ## 示例手册
 
 所有示例位于 `examples/` 目录：
@@ -566,7 +584,7 @@ dolang test examples/tests.do --filter first
 | [resource.do](examples/resource.do) | `dolang test examples/resource.do` | `PASS use resource`、`1 passed, 0 failed` |
 | [stdlib_time_env.do](examples/stdlib_time_env.do) | `dolang test examples/stdlib_time_env.do` | `PASS standard library time and env`、`1 passed, 0 failed` |
 
-`run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
+`run` 会跳过 `test` 与钩子块，`test` 会先执行顶层语句，再按 `before_all` → `test` → `after_all` 顺序执行。
 
 ## 项目结构
 

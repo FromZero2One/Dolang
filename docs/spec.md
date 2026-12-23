@@ -70,7 +70,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 ### 3.2 关键字
 
 ```text
-fn let var if else while for in break continue return true false and or not test type struct enum match interface impl import export as use
+fn let var if else while for in break continue return true false and or not test before_all after_all type struct enum match interface impl import export as use
 ```
 
 保留关键字（MVP 不支持，使用时报 `E2002` 并提示“MVP 不支持该特性”）：
@@ -130,13 +130,13 @@ switch null const
 程序由顶层语句序列组成，按书写顺序执行；不要求 `main` 函数。
 
 - 模块顶部的 `import` 必须位于所有顶层声明和语句之前；未写 `as` 时别名取模块路径最后一段。
-- `export` 只能修饰顶层不可变 `let`、`fn`、`struct`、`enum`、`interface`、`type`；`export var`、`export test`、`export impl` 报 `E3055`。
+- `export` 只能修饰顶层不可变 `let`、`fn`、`struct`、`enum`、`interface`、`type`；`export var`、`export test`、`export before_all`、`export after_all`、`export impl` 报 `E3055`。
 - 模块路径必须是 `包名.模块路径`，不支持相对导入；跨模块访问必须通过导入别名和限定名称。
-- `fn` 与 `test` 只能出现在顶层；出现在块内报 `E2002`。
+- `fn`、`test`、`before_all` 与 `after_all` 只能出现在顶层；出现在块内报 `E2002`。
 - 顶层函数声明在程序执行前全部登记，全文件可见（含函数体、测试块、顶层语句）；函数声明不是运行时语句。
 - 顶层变量按声明顺序生效，先声明后使用。
 - 函数体内只能引用该函数声明之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
-- `test` 块内只能引用该 `test` 块之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
+- `test`、`before_all` 与 `after_all` 块内只能引用该块之前已声明的顶层变量；引用之后才声明的顶层变量报 `E3002`。
 - `type` 类型别名、`struct` 结构体、`enum` 枚举、`interface` 接口、`impl` 实现以及泛型声明只能声明在顶层；类型声明在检查前统一收集，允许前向引用。
 - 顶层块（`if` / `while` / `for` / `{}`）不是全局作用域：块内声明的变量在块外不可见。
 - 顶层不允许 `return`（`E3011`）。
@@ -147,7 +147,7 @@ importDecl = "import" modulePath [ "as" IDENT ] ;
 modulePath = IDENT { "." IDENT } ;
 statement = exportDecl | varDecl | typeAliasDecl | structDecl | enumDecl | interfaceDecl | implDecl | fnDecl | ifStmt | whileStmt | returnStmt
           | forStmt | breakStmt | continueStmt
-          | assignStmt | exprStmt | block | testDecl ;
+          | assignStmt | exprStmt | block | testDecl | testHookDecl ;
 exportDecl = "export" (varDecl | typeAliasDecl | structDecl | enumDecl | interfaceDecl | fnDecl) ;
 qualifiedIdent = IDENT [ "." IDENT ] ;
 ```
@@ -184,6 +184,7 @@ assignStmt = IDENT "=" expression
 exprStmt   = expression ;
 block      = "{" { statement } "}" ;
 testDecl   = "test" STRING block ;
+testHookDecl = ("before_all" | "after_all") block ;
 ```
 
 - `let` 声明不可变变量；`var` 声明可变变量。
@@ -204,7 +205,8 @@ testDecl   = "test" STRING block ;
 - 枚举分支载荷不能为 `Void` 或包含 `Void`；分支名重复报 `E3003`。
 - 函数参数不可变；对参数赋值报 `E3004`。
 - 参数名与函数名同名报 `E3003`（遮蔽）。
-- 函数与 `test` 只能顶层声明；`return` 只能出现在函数体内。
+- 函数、`test`、`before_all` 与 `after_all` 只能顶层声明；`return` 只能出现在函数体内。
+- `before_all` 与 `after_all` 块内不能使用 `return`（`E3011`）或 `?`（`E3044`）；每个文件或模块各最多一个，重复报 `E3003`。
 - `for` 的循环变量不可变，作用域限于循环体；与外层同名时报 `E3003`（遮蔽）。
 - `break` / `continue` 只能出现在 `while` / `for` 循环内；出现在循环外报 `E3015`。
 - `use` 只能出现在返回 `Result[T, Error]` 的函数中，顶层、`test` 块或其它返回类型的函数报 `E3062`。
@@ -641,19 +643,22 @@ assert(result == text)
 
 ### 6.1 `test` 模式
 
-- `dolang run`：跳过 `test` 块。
+- `dolang run`：跳过 `test`、`before_all` 与 `after_all` 块。
 - `dolang check`：只检查，不执行。
 - `dolang test`：
   - 先按顺序执行顶层语句一次，建立全局状态；顶层 `print` 输出照常出现。
-  - 若顶层语句发生运行时错误，立即终止并退出 1，不执行任何 test，也不输出汇总。
-  - 再按源码顺序执行每个 `test` 块；`test` 之间共享全局状态，不做隔离。
+  - 若顶层语句发生运行时错误，立即终止并退出 1，不执行任何 `test` 与钩子，也不输出汇总。
+  - 顶层语句之后先执行 `before_all`（若有），再按源码顺序执行每个命中的 `test` 块，全部 `test` 结束后执行 `after_all`（若有）；钩子与 `test` 共享全局状态，不做隔离。
   - `--filter <text>` / `--filter=<text>` 只运行显示名称包含 `text` 的 `test`（区分大小写）；可重复给出，按 OR 匹配。
-  - 过滤只作用于 `test` 块：顶层语句仍执行一次，未匹配的 `test` 不执行；无匹配时输出 `0 passed, 0 failed`，退出码 0。
-  - 任何运行时错误（含 `assert` 失败 `E4003`）都终止当前 `test`，记为 `FAIL`，继续执行下一个。
+  - 过滤只作用于 `test` 块：顶层语句仍执行一次，未匹配的 `test` 不执行；无匹配时跳过 `before_all` / `after_all`，输出 `0 passed, 0 failed`，退出码 0。
+  - 任何运行时错误（含 `assert` 失败 `E4003`）都终止当前 `test`，记为 `FAIL`，继续执行下一个；`after_all` 仍会执行。
+  - `before_all` 发生运行时错误时跳过全部 `test`，仍尝试执行 `after_all`；退出码 1，stdout 不输出 PASS/FAIL 与汇总，诊断输出到 stderr。
+  - `after_all` 发生运行时错误时，测试结果与汇总照常输出，退出码 1，诊断输出到 stderr。
+  - 钩子运行时错误与 `test` 一样转换为 `E4003`；非 `E4003` 的消息加 `before_all 失败：` / `after_all 失败：` 前缀，栈帧记为 `<before_all>` / `<after_all>`（模块模式带模块路径）。
   - 每个失败的 test 向 stderr 输出一条 `E4003` 诊断（含位置与调用栈），同时向 stdout 输出 `FAIL <name>`。
   - 每个 `test` 输出一行结果：`PASS <name>` 或 `FAIL <name>`。
-  - 全部结束后输出汇总：`<N> passed, <M> failed`；有失败时退出码为 1。
-  - 没有 `test` 块时输出 `0 passed, 0 failed`，退出码 0。
+  - 全部结束后输出汇总：`<N> passed, <M> failed`；有失败或 `after_all` 失败时退出码为 1。
+  - 没有 `test` 块时跳过 `before_all` / `after_all`，输出 `0 passed, 0 failed`，退出码 0。
   - `test` 块内不能使用 `return`（`E3011`）。
   - 重复的 `test` 名报 `E3012`；空 `test` 块合法。
 
@@ -778,7 +783,8 @@ dolang --version
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
 - `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。遇到 `import` 时只做单文件解析，不展开包依赖。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
 - `dolang parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
-- AST 节点 `kind`（v0.6）：`Program`、`ImportDecl`、`VarDecl`、`TypeAliasDecl`、`TypeParam`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`InterfaceDecl`、`InterfaceMethod`、`ImplDecl`、`ImplMethod`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`IndexExpr`、`FieldExpr`、`PropagateExpr`、`ListLiteral`、`MapEntry`、`MapLiteral`、`SetLiteral`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
+- `TestHookDecl` 节点额外包含 `hook`（`before_all` 或 `after_all`）与 `body`。
+- AST 节点 `kind`（v0.6）：`Program`、`ImportDecl`、`VarDecl`、`TypeAliasDecl`、`TypeParam`、`StructDecl`、`StructField`、`StructLiteral`、`StructFieldInit`、`EnumDecl`、`EnumVariant`、`MatchExpr`、`MatchBranch`、`EnumPattern`、`WildcardPattern`、`FnDecl`、`Param`、`InterfaceDecl`、`InterfaceMethod`、`ImplDecl`、`ImplMethod`、`IfStmt`、`WhileStmt`、`ForStmt`、`BreakStmt`、`ContinueStmt`、`ReturnStmt`、`AssignStmt`、`IndexAssignStmt`、`FieldAssignStmt`、`ExprStmt`、`Block`、`TestDecl`、`TestHookDecl`、`BinaryExpr`、`UnaryExpr`、`CallExpr`、`IndexExpr`、`FieldExpr`、`PropagateExpr`、`ListLiteral`、`MapEntry`、`MapLiteral`、`SetLiteral`、`Ident`、`IntLiteral`、`FloatLiteral`、`StringLiteral`、`BoolLiteral`。
 - `dolang parse` 非 JSON 输出为缩进文本树，节点格式 `NodeType @line:col`。
 - `dolang fmt --check`：文件已符合规范退出 0，需要格式化退出 1，不改文件，stdout 输出带 `---` / `+++` 文件头的标准 unified diff；语法错误时输出诊断并退出 1。
 - `dolang fmt <file|dir>`：原地格式化，成功时 stdout 为空；采用写临时文件再重命名的原子写入方式。包根目录模式递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件；目录模式只要求 `dolang.json` 存在，不解析清单依赖或跨模块类型。单个文件语法错误不阻断其他文件，诊断汇总后退出 1；读取或写入失败退出 2。
@@ -933,6 +939,7 @@ dolang --version
 - **1.6.7 标准库稳定级别（已实现）** 标准库模块带 `experimental` / `stable` / `deprecated` 稳定级别元数据与兼容约束
 - **1.7.1 REPL（已实现）** `dolang repl` 支持多行输入、跨输入状态保留、表达式回显与 `:help` / `:reset` / `:quit`
 - **1.7.2a 测试过滤（已实现）** `dolang test` 支持 `--filter <text>` / `--filter=<text>` 按测试显示名称子串筛选
+- **1.7.2b 测试钩子（已实现）** 顶层 `before_all` / `after_all` 块在 `dolang test` 测试前后执行
 
 ## 13. 变更记录
 
@@ -968,6 +975,7 @@ dolang --version
 - 2026-12-23：1.6.7 标准库稳定级别落地：`stdlib.ts` 模块元数据增加 `stability`（`experimental` / `stable` / `deprecated`），8 个标准库模块当前均为 `stable`；新增稳定级别与兼容约束章节和代码-文档一致性测试；1.6 标准库与 I/O 阶段收口。
 - 2026-12-23：1.7.1 REPL 落地：新增 `dolang repl`，支持多行续行、跨输入保留顶层变量/函数/类型、最后表达式按 `print` 格式回显、`:help` / `:reset` / `:quit`、错误不污染会话、运行时错误回滚全局状态，以及 `--allow-read` / `--allow-write` / `--allow-env`；首版仅支持 `import std.*`。
 - 2026-12-23：1.7.2a 测试过滤落地：`dolang test` 支持可重复的 `--filter <text>` / `--filter=<text>`，按测试显示名称子串匹配（区分大小写，包目录模式匹配 `模块路径::测试名`），重复给出按 OR 组合；未匹配测试不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
+- 2026-12-23：1.7.2b 测试钩子落地：新增顶层 `before_all` / `after_all` 关键字与块；`dolang test` 按顶层 → `before_all` → 测试（过滤后）→ `after_all` 顺序执行；`before_all` 失败跳过测试仍尝试 `after_all`，模块模式 `before_all` 按依赖顺序、`after_all` 逆序。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1549,6 +1557,8 @@ test "collections" {
 - 模块依赖图由 `import` 声明唯一确定；依赖模块先于依赖方初始化，每个模块的顶层语句只执行一次。
 - 循环依赖报 `E3053`，诊断包含完整循环路径，不隐式打破。
 - `dolang test <file.do>` 初始化该文件及其依赖，只运行该文件的测试；`dolang test <package-dir>` 初始化包内全部模块一次，再运行全部测试。
+- 模块模式按依赖顺序执行各模块的 `before_all`，全部测试结束后按逆序执行 `after_all`；只有至少命中一个 `test` 的模块才执行其钩子。
+- `dolang test <file.do>` 只执行该模块的钩子；任一模块 `before_all` 失败时跳过全部测试，仅对已开始执行的模块按逆序尝试 `after_all`。
 - 包模式测试名使用 `模块路径::测试名`，例如 `my_app.math.vector::add`。
 
 ### 19.4 包清单、版本约束与 lockfile

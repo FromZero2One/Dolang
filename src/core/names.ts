@@ -19,6 +19,8 @@ const KEYWORDS = new Set([
   "or",
   "not",
   "test",
+  "before_all",
+  "after_all",
   "type",
   "struct",
   "enum",

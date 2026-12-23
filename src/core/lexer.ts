@@ -29,6 +29,8 @@ const KEYWORDS: Record<string, TokenKind> = {
   or: "Or",
   not: "Not",
   test: "Test",
+  before_all: "BeforeAll",
+  after_all: "AfterAll",
   type: "Type",
   struct: "Struct",
   enum: "Enum",

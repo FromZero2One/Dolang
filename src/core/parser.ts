@@ -53,6 +53,8 @@ import type {
   StructFieldInit,
   StructLiteral,
   TestDecl,
+  TestHookDecl,
+  TestHookKind,
   TypeAliasDecl,
   TypeParam,
   UnaryExpr,
@@ -251,6 +253,22 @@ class Parser {
           )
         }
         return this.#parseTestDecl()
+      case "BeforeAll":
+      case "AfterAll": {
+        const hook: TestHookKind =
+          token.kind === "BeforeAll"
+            ? "before_all"
+            : "after_all"
+        if (!allowTopLevelDeclarations) {
+          this.#report(
+            "E2002",
+            `${hook} 只能出现在顶层`,
+            token.span,
+            `把 ${hook} 块移到顶层`
+          )
+        }
+        return this.#parseTestHookDecl(hook)
+      }
       case "LBrace":
         return this.#parseBlock()
       case "Identifier":
@@ -400,6 +418,20 @@ class Parser {
           "test 块不能导出"
         )
         return this.#parseTestDecl(exportToken)
+      case "BeforeAll":
+      case "AfterAll": {
+        const hook: TestHookKind =
+          target.kind === "BeforeAll"
+            ? "before_all"
+            : "after_all"
+        this.#report(
+          "E3055",
+          `export 不能修饰 ${hook}`,
+          target.span,
+          `${hook} 块不能导出`
+        )
+        return this.#parseTestHookDecl(hook, exportToken)
+      }
       case "Impl":
         this.#report(
           "E3055",
@@ -1173,6 +1205,24 @@ class Parser {
       kind: "TestDecl",
       span: this.#spanFrom(start, this.#previous ?? start),
       name,
+      body
+    }
+  }
+
+  #parseTestHookDecl(
+    hook: TestHookKind,
+    startOverride?: Token
+  ): TestHookDecl {
+    const start = startOverride ?? this.#advance()
+    if (startOverride !== undefined) {
+      this.#advance()
+    }
+    const body = this.#parseBlockWithBraceRule(`${hook} 声明`)
+
+    return {
+      kind: "TestHookDecl",
+      span: this.#spanFrom(start, this.#previous ?? start),
+      hook,
       body
     }
   }

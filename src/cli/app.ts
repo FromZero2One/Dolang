@@ -390,7 +390,7 @@ function runTest(
       : ""
   const stderr = execution.stderr + diagnosticText
 
-  if (execution.topLevelFailed) {
+  if (execution.topLevelFailed || execution.beforeAllFailed) {
     return {
       exitCode: 1,
       stdout: execution.stdout,
@@ -414,7 +414,8 @@ function runTest(
     `${passed} passed, ${failed} failed\n`
 
   return {
-    exitCode: failed > 0 ? 1 : 0,
+    exitCode:
+      failed > 0 || execution.afterAllFailed ? 1 : 0,
     stdout,
     stderr
   }
@@ -518,7 +519,7 @@ function runCompiledModuleTests(
       : ""
   const stderr = execution.stderr + diagnosticText
 
-  if (execution.topLevelFailed) {
+  if (execution.topLevelFailed || execution.beforeAllFailed) {
     return {
       exitCode: 1,
       stdout: execution.stdout,
@@ -542,7 +543,8 @@ function runCompiledModuleTests(
     `${passed} passed, ${failed} failed\n`
 
   return {
-    exitCode: failed > 0 ? 1 : 0,
+    exitCode:
+      failed > 0 || execution.afterAllFailed ? 1 : 0,
     stdout,
     stderr
   }

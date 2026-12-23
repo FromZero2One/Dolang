@@ -68,6 +68,11 @@ export interface TestChunk {
   span: Span
 }
 
+export interface TestHooks {
+  beforeAll?: TestChunk
+  afterAll?: TestChunk
+}
+
 export interface CompiledImage {
   functions: FunctionChunk[]
   constants: ConstantValue[]
@@ -77,12 +82,14 @@ export interface CompiledImage {
 export interface CompiledProgram extends CompiledImage {
   main: FunctionChunk
   tests: TestChunk[]
+  hooks: TestHooks
 }
 
 export interface CompiledModule {
   path: string
   init: FunctionChunk
   tests: TestChunk[]
+  hooks: TestHooks
 }
 
 export interface CompiledModuleGraph extends CompiledImage {

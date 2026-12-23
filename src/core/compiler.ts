@@ -9,6 +9,7 @@ import type {
   PropagateExpr,
   Statement,
   TestDecl,
+  TestHookDecl,
   UseStmt
 } from "./ast.ts"
 import {
@@ -38,7 +39,8 @@ import type {
   FunctionChunk,
   Instruction,
   OpCode,
-  TestChunk
+  TestChunk,
+  TestHooks
 } from "./bytecode.ts"
 import type { Span } from "./span.ts"
 import type { SemanticModel } from "./semantic.ts"
@@ -337,6 +339,7 @@ class Compiler {
   #context: CompilationContext
   #modulePath: string | undefined
   #tests: TestChunk[] = []
+  #hooks: TestHooks = {}
   #currentTypeBindings = new Map<number, Type>()
   #enumNames = new Set<string>()
   #enumAliases = new Map<string, string>()
@@ -370,6 +373,7 @@ class Compiler {
       main,
       functions: this.#context.functions,
       tests: this.#tests,
+      hooks: this.#hooks,
       constants: this.#context.constants,
       globalCount: this.#context.globalCount
     }
@@ -390,7 +394,8 @@ class Compiler {
     return {
       path: this.#modulePath,
       init,
-      tests: this.#tests
+      tests: this.#tests,
+      hooks: this.#hooks
     }
   }
 
@@ -651,6 +656,11 @@ class Compiler {
         continue
       }
 
+      if (statement.kind === "TestHookDecl") {
+        this.#compileTestHook(statement)
+        continue
+      }
+
       if (statement.kind === "ImplDecl") {
         this.#compileImplDecl(statement)
         continue
@@ -708,6 +718,11 @@ class Compiler {
         continue
       }
 
+      if (statement.kind === "TestHookDecl") {
+        this.#compileTestHook(statement)
+        continue
+      }
+
       if (statement.kind === "ImplDecl") {
         this.#compileImplDecl(statement)
       }
@@ -717,6 +732,7 @@ class Compiler {
       switch (statement.kind) {
         case "FnDecl":
         case "TestDecl":
+        case "TestHookDecl":
         case "TypeAliasDecl":
         case "StructDecl":
         case "EnumDecl":
@@ -893,6 +909,56 @@ class Compiler {
       },
       span: test.span
     })
+
+    this.#code = savedCode
+    this.#localScopes = savedScopes
+    this.#localCount = savedLocalCount
+    this.#loopStack = savedLoopStack
+    this.#currentTypeBindings = savedTypeBindings
+    this.#useDepth = savedUseDepth
+  }
+
+  #compileTestHook(hook: TestHookDecl): void {
+    const savedCode = this.#code
+    const savedScopes = this.#localScopes
+    const savedLocalCount = this.#localCount
+    const savedLoopStack = this.#loopStack
+    const savedTypeBindings = this.#currentTypeBindings
+    const savedUseDepth = this.#useDepth
+
+    this.#code = []
+    this.#localScopes = [new Map()]
+    this.#localCount = 0
+    this.#loopStack = []
+    this.#useDepth = 0
+    this.#currentTypeBindings = new Map()
+
+    for (const statement of hook.body.statements) {
+      this.#compileStatement(statement, false)
+    }
+
+    this.#emit("PUSH_VOID", undefined, hook.span)
+    this.#emit("RETURN", undefined, hook.span)
+
+    const entry: TestChunk = {
+      name: hook.hook,
+      chunk: {
+        name:
+          this.#modulePath === undefined
+            ? `<${hook.hook}>`
+            : `<${hook.hook}:${this.#modulePath}>`,
+        arity: 0,
+        localCount: this.#localCount,
+        code: this.#code,
+        span: hook.span
+      },
+      span: hook.span
+    }
+    if (hook.hook === "before_all") {
+      this.#hooks.beforeAll = entry
+    } else {
+      this.#hooks.afterAll = entry
+    }
 
     this.#code = savedCode
     this.#localScopes = savedScopes
@@ -1242,6 +1308,7 @@ class Compiler {
         return
       case "FnDecl":
       case "TestDecl":
+      case "TestHookDecl":
       case "TypeAliasDecl":
       case "StructDecl":
       case "EnumDecl":

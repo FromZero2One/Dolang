@@ -76,7 +76,8 @@ import type {
   CompiledProgram,
   FunctionChunk,
   Instruction,
-  TestChunk
+  TestChunk,
+  TestHooks
 } from "./bytecode.ts"
 import type { Diagnostic, StackFrame } from "./diagnostics.ts"
 import type { Span } from "./span.ts"
@@ -185,6 +186,8 @@ export interface TestExecutionResult {
   diagnostics: Diagnostic[]
   tests: TestCaseResult[]
   topLevelFailed: boolean
+  beforeAllFailed: boolean
+  afterAllFailed: boolean
 }
 
 export interface ModuleTestOptions {
@@ -765,6 +768,7 @@ class VM {
   #program: CompiledImage
   #main?: FunctionChunk
   #tests: TestChunk[] = []
+  #hooks: TestHooks = {}
   #globals: SlotValue[]
   #frames: Frame[] = []
   #stdout = ""
@@ -800,6 +804,7 @@ class VM {
     if ("main" in program) {
       this.#main = program.main
       this.#tests = program.tests
+      this.#hooks = program.hooks
     }
   }
 
@@ -834,31 +839,61 @@ class VM {
           ...this.#extraDiagnostics
         ],
         tests: [],
-        topLevelFailed: true
+        topLevelFailed: true,
+        beforeAllFailed: false,
+        afterAllFailed: false
       }
     }
 
     const tests: TestCaseResult[] = []
     const diagnostics: Diagnostic[] = []
+    const selected = this.#tests.filter((test) =>
+      matchesTestFilters(test.name, filters)
+    )
+    let beforeAllFailed = false
+    let afterAllFailed = false
 
-    for (const test of this.#tests) {
-      if (!matchesTestFilters(test.name, filters)) {
-        continue
-      }
-      const diagnostic = this.#runChunk(test.chunk)
-      if (diagnostic === null) {
-        tests.push({
-          name: test.name,
-          passed: true
-        })
-        continue
+    if (selected.length > 0) {
+      const beforeAll = this.#hooks.beforeAll
+      if (beforeAll !== undefined) {
+        const diagnostic = this.#runChunk(beforeAll.chunk)
+        if (diagnostic !== null) {
+          diagnostics.push(
+            this.#asTestFailure(diagnostic, "before_all")
+          )
+          beforeAllFailed = true
+        }
       }
 
-      diagnostics.push(this.#asTestFailure(diagnostic))
-      tests.push({
-        name: test.name,
-        passed: false
-      })
+      if (!beforeAllFailed) {
+        for (const test of selected) {
+          const diagnostic = this.#runChunk(test.chunk)
+          if (diagnostic === null) {
+            tests.push({
+              name: test.name,
+              passed: true
+            })
+            continue
+          }
+
+          diagnostics.push(this.#asTestFailure(diagnostic))
+          tests.push({
+            name: test.name,
+            passed: false
+          })
+        }
+      }
+
+      const afterAll = this.#hooks.afterAll
+      if (afterAll !== undefined) {
+        const diagnostic = this.#runChunk(afterAll.chunk)
+        if (diagnostic !== null) {
+          diagnostics.push(
+            this.#asTestFailure(diagnostic, "after_all")
+          )
+          afterAllFailed = true
+        }
+      }
     }
 
     return {
@@ -869,7 +904,9 @@ class VM {
         ...this.#extraDiagnostics
       ],
       tests,
-      topLevelFailed: false
+      topLevelFailed: false,
+      beforeAllFailed,
+      afterAllFailed
     }
   }
 
@@ -912,7 +949,9 @@ class VM {
             ...this.#extraDiagnostics
           ],
           tests: [],
-          topLevelFailed: true
+          topLevelFailed: true,
+          beforeAllFailed: false,
+          afterAllFailed: false
         }
       }
     }
@@ -925,6 +964,10 @@ class VM {
     const tests: TestCaseResult[] = []
     const diagnostics: Diagnostic[] = []
 
+    const planned: {
+      module: CompiledModule
+      tests: { name: string; test: TestChunk }[]
+    }[] = []
     for (const module of modules) {
       if (
         selectedModules !== undefined &&
@@ -933,6 +976,7 @@ class VM {
         continue
       }
 
+      const matched: { name: string; test: TestChunk }[] = []
       for (const test of module.tests) {
         const name = options.qualifyTestNames
           ? `${module.path}::${test.name}`
@@ -940,20 +984,75 @@ class VM {
         if (!matchesTestFilters(name, filters)) {
           continue
         }
-        const diagnostic = this.#runChunk(test.chunk)
-        if (diagnostic === null) {
-          tests.push({
-            name,
-            passed: true
-          })
+        matched.push({ name, test })
+      }
+      if (matched.length > 0) {
+        planned.push({ module, tests: matched })
+      }
+    }
+
+    let beforeAllFailed = false
+    let afterAllFailed = false
+
+    if (planned.length > 0) {
+      const started: CompiledModule[] = []
+      for (const entry of planned) {
+        started.push(entry.module)
+        const beforeAll = entry.module.hooks?.beforeAll
+        if (beforeAll === undefined) {
           continue
         }
+        const diagnostic = this.#runChunk(beforeAll.chunk)
+        if (diagnostic !== null) {
+          diagnostics.push(
+            this.#asTestFailure(diagnostic, "before_all")
+          )
+          beforeAllFailed = true
+          break
+        }
+      }
 
-        diagnostics.push(this.#asTestFailure(diagnostic))
-        tests.push({
-          name,
-          passed: false
-        })
+      if (!beforeAllFailed) {
+        for (const entry of planned) {
+          for (const item of entry.tests) {
+            const diagnostic = this.#runChunk(item.test.chunk)
+            if (diagnostic === null) {
+              tests.push({
+                name: item.name,
+                passed: true
+              })
+              continue
+            }
+
+            diagnostics.push(this.#asTestFailure(diagnostic))
+            tests.push({
+              name: item.name,
+              passed: false
+            })
+          }
+        }
+      }
+
+      // before_all 失败时只清理已经开始的模块，避免未初始化的后续模块执行 after_all。
+      const cleanupModules = beforeAllFailed
+        ? started
+        : planned.map((entry) => entry.module)
+      for (
+        let index = cleanupModules.length - 1;
+        index >= 0;
+        index -= 1
+      ) {
+        const afterAll = cleanupModules[index].hooks?.afterAll
+        if (afterAll === undefined) {
+          continue
+        }
+        const diagnostic = this.#runChunk(afterAll.chunk)
+        if (diagnostic !== null) {
+          diagnostics.push(
+            this.#asTestFailure(diagnostic, "after_all")
+          )
+          afterAllFailed = true
+        }
       }
     }
 
@@ -965,7 +1064,9 @@ class VM {
         ...this.#extraDiagnostics
       ],
       tests,
-      topLevelFailed: false
+      topLevelFailed: false,
+      beforeAllFailed,
+      afterAllFailed
     }
   }
 
@@ -1066,7 +1167,10 @@ class VM {
     }
   }
 
-  #asTestFailure(diagnostic: Diagnostic): Diagnostic {
+  #asTestFailure(
+    diagnostic: Diagnostic,
+    label = "test"
+  ): Diagnostic {
     if (diagnostic.code === "E4003") {
       return diagnostic
     }
@@ -1074,7 +1178,7 @@ class VM {
     return {
       ...diagnostic,
       code: "E4003",
-      message: `test 失败：${diagnostic.message}`
+      message: `${label} 失败：${diagnostic.message}`
     }
   }
 

@@ -17,10 +17,11 @@
 - 接口：`interface Name { ... }` 和 `impl Interface for Type { ... }` 只能顶层声明；接口显式实现，方法使用 `receiver.method(args...)` 调用。
 - 模块：一个 `.do` 文件是一个模块；包根由 `dolang.json` 标识，模块位于 `src/`，模块路径为 `包名.相对路径`；顶层声明默认私有，使用 `export` 导出。
 - 导入：`import 包名.模块路径 [as 别名]` 必须位于模块顶部；未写 `as` 时别名取路径最后一段，访问导出项必须使用 `别名.名称`。
-- 顶层变量：按书写顺序生效；函数和 `test` 只能引用声明在它们之前的顶层变量。
+- 顶层变量：按书写顺序生效；函数、`test`、`before_all` 与 `after_all` 只能引用声明在它们之前的顶层变量。
 - `test`：只能顶层声明；块内不能 `return`；测试名不可重复。
+- `before_all` / `after_all`：只能顶层声明，每个文件或模块各最多一个；块内不能 `return` 或 `?`；只由 `dolang test` 执行，`run` 跳过。
 - 语句分隔：两条语句之间必须有换行或 `;`。
-- 花括号：`{` 必须与 `fn` / `if` / `else` / `while` / `for` / `test` / `match` 同行。
+- 花括号：`{` 必须与 `fn` / `if` / `else` / `while` / `for` / `test` / `before_all` / `after_all` / `match` 同行。
 - 列表：`[T]` 是动态列表，支持嵌套；列表是引用值，`let` 只冻结变量绑定。
 - 集合：`Map[K, V]` 与 `Set[T]` 是内建泛型；Map 支持索引读写，Set 通过内置函数修改；两者都是引用值。
 - 循环：`for item in xs` 遍历列表或字符串；`break` / `continue` 只作用于最内层循环。
@@ -557,9 +558,11 @@ dolang --help
 dolang --version
 ```
 
-- `dolang run` 只执行顶层语句，跳过 `test` 块。
-- `dolang test` 先执行顶层语句一次，再按源码顺序执行测试；测试共享全局状态。
+- `dolang run` 只执行顶层语句，跳过 `test`、`before_all` 与 `after_all` 块。
+- `dolang test` 先执行顶层语句一次，再执行 `before_all`（若有）、按源码顺序执行命中的 `test`、最后执行 `after_all`（若有）；钩子与测试共享全局状态。
 - `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR）：只运行显示名称包含给定子串的测试，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的测试不执行；无匹配时输出 `0 passed, 0 failed` 并退出 0。
+- `before_all` 失败时跳过全部测试但仍尝试 `after_all`，退出 1 且不输出汇总；`after_all` 失败时测试结果与汇总照常输出，退出 1。
+- 模块模式 `before_all` 按依赖顺序、`after_all` 逆序执行；只对至少命中一个测试的模块执行钩子。
 - `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包含 `dolang.json` 的包根目录；`parse` 首版只接受单个文件。
 - 包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 使用 `模块路径::测试名`。
 - `dolang fmt` 原地格式化；包根目录模式递归格式化 `src/` 下全部 `.do` 文件。`dolang fmt --check` 输出 unified diff 且不改文件。
@@ -849,10 +852,10 @@ test "collections" {
 - 接口方法只能在受约束的泛型类型参数上调用；`1.compare(2)`、未约束的 `T` 或把方法作为值使用都会报 `E3036`。
 - 接口不能作为变量、参数、字段或返回值的运行时类型；`let x: Comparable = 1` 报 `E3037`。
 - 内层作用域不能遮蔽外层变量。
-- `test` 内不能 `return`；重复测试名报 `E3012`。
-- 顶层变量按顺序生效；函数和 `test` 不能引用之后才声明的顶层变量。
+- `test` 与 `before_all` / `after_all` 内不能 `return` 或 `?`；重复测试名报 `E3012`，重复钩子报 `E3003`。
+- 顶层变量按顺序生效；函数、`test`、`before_all` 与 `after_all` 不能引用之后才声明的顶层变量。
 - 整数溢出和整数除零是运行时错误，不会静默回绕。
-- `dolang run` 不执行测试；要执行测试请用 `dolang test`。
+- `dolang run` 不执行测试与钩子；要执行测试请用 `dolang test`。
 - 模块导入必须写在文件顶部；未写 `as` 时别名取模块路径最后一段，访问导出项必须写 `别名.名称`。
 - 访问未导出符号报 `E3054`；导出 API 不能引用私有类型或私有接口，否则报 `E3056`。
 - 模块循环依赖报 `E3053`；`impl` 必须写在目标类型模块，内置标量实现写在接口模块，否则报 `E3061`。

@@ -259,6 +259,16 @@ export interface TestDecl {
   body: Block
 }
 
+export type TestHookKind = "before_all" | "after_all"
+
+export interface TestHookDecl {
+  kind: "TestHookDecl"
+  span: Span
+  type?: string
+  hook: TestHookKind
+  body: Block
+}
+
 export interface BinaryExpr {
   kind: "BinaryExpr"
   span: Span
@@ -443,6 +453,7 @@ export type Statement =
   | ExprStmt
   | Block
   | TestDecl
+  | TestHookDecl
 
 export type Expression =
   | BinaryExpr

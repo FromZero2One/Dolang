@@ -37,6 +37,7 @@ import type {
   StructFieldInit,
   StructLiteral,
   TestDecl,
+  TestHookDecl,
   TypeAliasDecl,
   TypeParam,
   UnaryExpr,
@@ -489,6 +490,7 @@ class Checker {
   #resolvingTypes = new Set<string>()
   #nextTypeVariableId: number
   #testNames = new Set<string>()
+  #testHookKinds = new Set<string>()
   #globalScope = new Scope(null)
   #moduleImports: ReadonlyMap<string, ModuleImportBinding>
   #modulePath: string | undefined
@@ -2299,6 +2301,9 @@ class Checker {
       case "TestDecl":
         this.#checkTestDecl(statement)
         return
+      case "TestHookDecl":
+        this.#checkTestHookDecl(statement)
+        return
       case "IfStmt":
         this.#checkIfStmt(statement, scope)
         return
@@ -2818,6 +2823,32 @@ class Checker {
     this.#loopDepth = 0
     const testScope = new Scope(this.#globalScope)
     this.#checkStatements(test.body.statements, testScope, false)
+    this.#currentFunction = previousFunction
+    this.#currentTypeEnvironment = previousTypeEnvironment
+    this.#loopDepth = previousLoopDepth
+  }
+
+  #checkTestHookDecl(hook: TestHookDecl): void {
+    if (this.#testHookKinds.has(hook.hook)) {
+      this.#report(
+        "E3003",
+        `重复的 ${hook.hook} 块`,
+        hook.span,
+        `每个文件最多一个 ${hook.hook}`
+      )
+    } else {
+      this.#testHookKinds.add(hook.hook)
+    }
+
+    const previousFunction = this.#currentFunction
+    const previousLoopDepth = this.#loopDepth
+    const previousTypeEnvironment =
+      this.#currentTypeEnvironment
+    this.#currentFunction = null
+    this.#currentTypeEnvironment = new Map()
+    this.#loopDepth = 0
+    const hookScope = new Scope(this.#globalScope)
+    this.#checkStatements(hook.body.statements, hookScope, false)
     this.#currentFunction = previousFunction
     this.#currentTypeEnvironment = previousTypeEnvironment
     this.#loopDepth = previousLoopDepth
