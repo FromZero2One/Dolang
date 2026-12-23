@@ -190,6 +190,7 @@ export interface TestExecutionResult {
 export interface ModuleTestOptions {
   testModules?: readonly string[]
   qualifyTestNames?: boolean
+  filters?: readonly string[]
 }
 
 const INT_MIN = -9223372036854775808n
@@ -750,6 +751,16 @@ const DEFAULT_TIME_HOST: TimeHost = {
   }
 }
 
+function matchesTestFilters(
+  name: string,
+  filters: readonly string[]
+): boolean {
+  if (filters.length === 0) {
+    return true
+  }
+  return filters.some((filter) => name.includes(filter))
+}
+
 class VM {
   #program: CompiledImage
   #main?: FunctionChunk
@@ -810,7 +821,7 @@ class VM {
     }
   }
 
-  runTests(): TestExecutionResult {
+  runTests(filters: readonly string[] = []): TestExecutionResult {
     const mainDiagnostic = this.#runChunk(
       this.#requireMain()
     )
@@ -831,6 +842,9 @@ class VM {
     const diagnostics: Diagnostic[] = []
 
     for (const test of this.#tests) {
+      if (!matchesTestFilters(test.name, filters)) {
+        continue
+      }
       const diagnostic = this.#runChunk(test.chunk)
       if (diagnostic === null) {
         tests.push({
@@ -907,6 +921,7 @@ class VM {
       options.testModules === undefined
         ? undefined
         : new Set(options.testModules)
+    const filters = options.filters ?? []
     const tests: TestCaseResult[] = []
     const diagnostics: Diagnostic[] = []
 
@@ -922,6 +937,9 @@ class VM {
         const name = options.qualifyTestNames
           ? `${module.path}::${test.name}`
           : test.name
+        if (!matchesTestFilters(name, filters)) {
+          continue
+        }
         const diagnostic = this.#runChunk(test.chunk)
         if (diagnostic === null) {
           tests.push({
@@ -3191,9 +3209,10 @@ export function execute(
 
 export function executeTests(
   program: CompiledProgram,
-  options: ExecutionOptions = {}
+  options: ExecutionOptions = {},
+  filters: readonly string[] = []
 ): TestExecutionResult {
-  return new VM(program, options).runTests()
+  return new VM(program, options).runTests(filters)
 }
 
 export function executeModules(

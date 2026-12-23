@@ -57,7 +57,7 @@ function helpText(): string {
     "用法：",
     "  dolang check <file|dir> [--json] [--deny-warnings]",
     "  dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
-    "  dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
+    "  dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang parse <file> [--json] [--types]",
     "  dolang fmt <file|dir> [--check]",
@@ -374,7 +374,8 @@ function runTest(
 
   const execution = executeTests(
     compilation.compiled,
-    executionOptions
+    executionOptions,
+    invocation.testFilters
   )
   const diagnostics = [
     ...compileDiagnostics,
@@ -611,7 +612,8 @@ function runExecutionInvocation(
           compilation,
           {
             testModules: [project.file],
-            qualifyTestNames: false
+            qualifyTestNames: false,
+            filters: invocation.testFilters
           },
           executionOptions
         )
@@ -671,7 +673,8 @@ function runExecutionInvocation(
     {
       testModules,
       qualifyTestNames:
-        loaded.selectedModule === undefined
+        loaded.selectedModule === undefined,
+      filters: invocation.testFilters
     },
     executionOptions
   )

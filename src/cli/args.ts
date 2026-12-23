@@ -11,6 +11,7 @@ interface BaseInvocation {
   denyWarnings: boolean
   types: boolean
   formatCheck: boolean
+  testFilters: string[]
   allowReadAll: boolean
   allowReadPaths: string[]
   allowWriteAll: boolean
@@ -77,6 +78,7 @@ function emptyFlags(): BaseInvocation {
     denyWarnings: false,
     types: false,
     formatCheck: false,
+    testFilters: [],
     allowReadAll: false,
     allowReadPaths: [],
     allowWriteAll: false,
@@ -162,13 +164,38 @@ export function parseCliArgs(argv: string[]): CliParseResult {
   // `--` 之后的参数一律视为路径，用于处理以 `-` 开头的文件名。
   let optionsEnded = false
 
-  for (const arg of argv.slice(1)) {
+  const args = argv.slice(1)
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]
     if (!optionsEnded && arg === "--") {
       optionsEnded = true
       continue
     }
 
     if (!optionsEnded && arg.startsWith("-")) {
+      if (arg === "--filter" || arg.startsWith("--filter=")) {
+        if (command !== "test") {
+          return fail(`选项 --filter 不适用于 ${command}`)
+        }
+        if (arg === "--filter") {
+          if (index + 1 >= args.length) {
+            return fail("选项 --filter 缺少测试名")
+          }
+          const value = args[index + 1]
+          if (value === "") {
+            return fail("选项 --filter 缺少测试名")
+          }
+          flags.testFilters.push(value)
+          index += 1
+          continue
+        }
+        const value = arg.slice("--filter=".length)
+        if (value === "") {
+          return fail("选项 --filter 缺少测试名")
+        }
+        flags.testFilters.push(value)
+        continue
+      }
       const permissionFlag = parsePermissionFlag(arg)
       if (permissionFlag !== undefined) {
         if (

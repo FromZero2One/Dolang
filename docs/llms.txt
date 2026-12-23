@@ -548,7 +548,7 @@ assert(denied == "permission_denied")
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
-dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
@@ -559,6 +559,7 @@ dolang --version
 
 - `dolang run` 只执行顶层语句，跳过 `test` 块。
 - `dolang test` 先执行顶层语句一次，再按源码顺序执行测试；测试共享全局状态。
+- `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR）：只运行显示名称包含给定子串的测试，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的测试不执行；无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包含 `dolang.json` 的包根目录；`parse` 首版只接受单个文件。
 - 包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 使用 `模块路径::测试名`。
 - `dolang fmt` 原地格式化；包根目录模式递归格式化 `src/` 下全部 `.do` 文件。`dolang fmt --check` 输出 unified diff 且不改文件。

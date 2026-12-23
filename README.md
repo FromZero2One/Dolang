@@ -67,7 +67,7 @@ dolang --version
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
-dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
@@ -89,6 +89,9 @@ dolang run examples/fib.do
 
 # 执行顶层语句和所有 test 块
 dolang test examples/bubble_sort.do
+
+# 只运行名称包含 first 的测试
+dolang test examples/tests.do --filter first
 
 # 输出带类型标注的 AST
 dolang parse --types examples/loops.do
@@ -117,6 +120,8 @@ dolang fmt path/to/package
 `--allow-read` / `--allow-write` 只适用于 `run`、`test` 与 `repl`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。
 
 `--allow-env` 只适用于 `run`、`test` 与 `repl`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。
+
+`--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR 匹配）：只运行显示名称包含给定子串的测试，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的测试不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 
 `check`、`run`、`test` 和 `fmt` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
 
@@ -534,6 +539,12 @@ test "square" {
 
 ```powershell
 dolang test examples/tests.do
+```
+
+只运行名称包含子串的测试：
+
+```powershell
+dolang test examples/tests.do --filter first
 ```
 
 ## 示例手册

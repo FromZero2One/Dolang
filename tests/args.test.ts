@@ -74,6 +74,25 @@ test("fmt 支持 --check 前后放置", () => {
   }
 })
 
+test("test 支持可重复的 --filter 与 --filter=", () => {
+  const result = parseCliArgs([
+    "test",
+    "--filter",
+    "fast",
+    "example.do",
+    "--filter=slow"
+  ])
+
+  assert.equal(result.ok, true)
+  if (!result.ok || result.invocation.kind !== "command") {
+    return
+  }
+
+  assert.equal(result.invocation.command, "test")
+  assert.equal(result.invocation.file, "example.do")
+  assert.deepEqual(result.invocation.testFilters, ["fast", "slow"])
+})
+
 test("-- 后的参数按文件路径处理", () => {
   const result = parseCliArgs(["check", "--", "-example.do"])
 
@@ -92,7 +111,12 @@ test("未知命令、未知选项、缺文件与多文件均报错", () => {
     ["check"],
     ["check", "one.do", "two.do"],
     ["check", "--types", "example.do"],
-    ["fmt", "--json", "example.do"]
+    ["fmt", "--json", "example.do"],
+    ["test", "--filter"],
+    ["test", "--filter=", "example.do"],
+    ["test", "--filter", "", "example.do"],
+    ["run", "--filter", "fast", "example.do"],
+    ["check", "--filter=fast", "example.do"]
   ]
 
   for (const argv of cases) {

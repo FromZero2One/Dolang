@@ -647,6 +647,8 @@ assert(result == text)
   - 先按顺序执行顶层语句一次，建立全局状态；顶层 `print` 输出照常出现。
   - 若顶层语句发生运行时错误，立即终止并退出 1，不执行任何 test，也不输出汇总。
   - 再按源码顺序执行每个 `test` 块；`test` 之间共享全局状态，不做隔离。
+  - `--filter <text>` / `--filter=<text>` 只运行显示名称包含 `text` 的 `test`（区分大小写）；可重复给出，按 OR 匹配。
+  - 过滤只作用于 `test` 块：顶层语句仍执行一次，未匹配的 `test` 不执行；无匹配时输出 `0 passed, 0 failed`，退出码 0。
   - 任何运行时错误（含 `assert` 失败 `E4003`）都终止当前 `test`，记为 `FAIL`，继续执行下一个。
   - 每个失败的 test 向 stderr 输出一条 `E4003` 诊断（含位置与调用栈），同时向 stdout 输出 `FAIL <name>`。
   - 每个 `test` 输出一行结果：`PASS <name>` 或 `FAIL <name>`。
@@ -753,7 +755,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
-dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
+dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
@@ -768,6 +770,7 @@ dolang --version
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
 - `--allow-read` / `--allow-write` 只适用于 `run`、`test` 与 `repl`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。未授权时 `std.fs` 返回 `Err(Error { code: "permission_denied" })`。
 - `--allow-env` 只适用于 `run`、`test` 与 `repl`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。未授权时 `std.env.get` 返回 `Err(Error { code: "permission_denied" })`。
+- `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR 匹配）：测试显示名称包含给定子串才运行，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的 `test` 不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - `dolang repl` 启动交互式会话（见第 23 节）：提示符 `do> `，未闭合结构续行 `...> `；命令 `:help` / `:reset` / `:quit`（Ctrl+D 退出）；顶层变量、函数和类型跨输入保留；stdin 不是 TTY 时按行读入到 EOF、不打印提示符。
 - 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
 - `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
@@ -929,6 +932,7 @@ dolang --version
 - **1.6.6 时间与环境变量（已实现）** `std.time` 提供时间戳、格式化与休眠，`std.env` 在 `--allow-env` 授权下读取环境变量
 - **1.6.7 标准库稳定级别（已实现）** 标准库模块带 `experimental` / `stable` / `deprecated` 稳定级别元数据与兼容约束
 - **1.7.1 REPL（已实现）** `dolang repl` 支持多行输入、跨输入状态保留、表达式回显与 `:help` / `:reset` / `:quit`
+- **1.7.2a 测试过滤（已实现）** `dolang test` 支持 `--filter <text>` / `--filter=<text>` 按测试显示名称子串筛选
 
 ## 13. 变更记录
 
@@ -963,6 +967,7 @@ dolang --version
 - 2026-12-23：1.6.6 时间与环境变量落地：`std.time` 新增 `now_millis`、`monotonic_millis`、`format_iso`、`sleep_millis`；`std.env` 新增 `get`，`dolang run` / `dolang test` 支持 `--allow-env[=name]`，默认拒绝并返回 `permission_denied`，未设置返回 `not_found`。
 - 2026-12-23：1.6.7 标准库稳定级别落地：`stdlib.ts` 模块元数据增加 `stability`（`experimental` / `stable` / `deprecated`），8 个标准库模块当前均为 `stable`；新增稳定级别与兼容约束章节和代码-文档一致性测试；1.6 标准库与 I/O 阶段收口。
 - 2026-12-23：1.7.1 REPL 落地：新增 `dolang repl`，支持多行续行、跨输入保留顶层变量/函数/类型、最后表达式按 `print` 格式回显、`:help` / `:reset` / `:quit`、错误不污染会话、运行时错误回滚全局状态，以及 `--allow-read` / `--allow-write` / `--allow-env`；首版仅支持 `import std.*`。
+- 2026-12-23：1.7.2a 测试过滤落地：`dolang test` 支持可重复的 `--filter <text>` / `--filter=<text>`，按测试显示名称子串匹配（区分大小写，包目录模式匹配 `模块路径::测试名`），重复给出按 OR 组合；未匹配测试不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
