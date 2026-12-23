@@ -14,6 +14,12 @@ import {
   BUILTIN_SET_HAS,
   BUILTIN_SET_REMOVE,
   BUILTIN_SET_VALUES,
+  BUILTIN_STD_FS_CLOSE,
+  BUILTIN_STD_FS_EXISTS,
+  BUILTIN_STD_FS_OPEN_READ,
+  BUILTIN_STD_FS_OPEN_WRITE,
+  BUILTIN_STD_FS_READ_ALL,
+  BUILTIN_STD_FS_WRITE_ALL,
   BUILTIN_STD_IO_READ_ALL,
   BUILTIN_STD_IO_READ_LINE,
   BUILTIN_STD_IO_WRITE,
@@ -113,8 +119,31 @@ export type RuntimeValue =
   | RuntimeEnum
   | undefined
 
+export type FileHostResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; kind: "invalid_handle" }
+  | {
+      ok: false
+      kind: "error"
+      code: string
+      message: string
+    }
+
+export interface FileHost {
+  openRead(path: string): FileHostResult<number>
+  openWrite(path: string): FileHostResult<number>
+  readAll(handle: number): FileHostResult<string>
+  writeAll(
+    handle: number,
+    text: string
+  ): FileHostResult<number>
+  close(handle: number): FileHostResult<boolean>
+  exists(path: string): FileHostResult<boolean>
+}
+
 export interface ExecutionOptions {
   stdin?: string
+  fs?: FileHost
 }
 
 export interface ExecutionResult {
@@ -502,6 +531,62 @@ function formatStringLiteral(value: string): string {
     .replaceAll("\r", "\\r")}"`
 }
 
+function okResult(value: RuntimeValue): RuntimeValue {
+  return {
+    kind: "enum",
+    enumName: "Result",
+    variantName: "Ok",
+    payload: [value]
+  }
+}
+
+function errResult(
+  code: string,
+  message: string
+): RuntimeValue {
+  return {
+    kind: "enum",
+    enumName: "Result",
+    variantName: "Err",
+    payload: [
+      {
+        kind: "struct",
+        typeName: "Error",
+        fields: new Map<string, RuntimeValue>([
+          ["code", code],
+          ["message", message]
+        ])
+      }
+    ]
+  }
+}
+
+function makeFileValue(handle: number): RuntimeValue {
+  return {
+    kind: "struct",
+    typeName: "std.fs.File",
+    fields: new Map<string, RuntimeValue>([
+      ["handle", BigInt(handle)]
+    ])
+  }
+}
+
+function fileHandleOf(
+  value: RuntimeValue
+): number | undefined {
+  if (
+    !isRuntimeStruct(value) ||
+    value.typeName !== "std.fs.File"
+  ) {
+    return undefined
+  }
+  const handle = value.fields.get("handle")
+  if (typeof handle !== "bigint") {
+    return undefined
+  }
+  return Number(handle)
+}
+
 function formatValue(
   value: RuntimeValue,
   insideList = false
@@ -575,6 +660,7 @@ class VM {
   #stderr = ""
   #stdin: string
   #stdinCursor = 0
+  #fs?: FileHost
   #initializedModules = new Set<string>()
 
   constructor(
@@ -583,6 +669,7 @@ class VM {
   ) {
     this.#program = program
     this.#stdin = options.stdin ?? ""
+    this.#fs = options.fs
     this.#globals = new Array(program.globalCount).fill(UNINITIALIZED)
     if ("main" in program) {
       this.#main = program.main
@@ -2264,7 +2351,150 @@ class VM {
       return
     }
 
+    if (
+      builtin === BUILTIN_STD_FS_OPEN_READ ||
+      builtin === BUILTIN_STD_FS_OPEN_WRITE ||
+      builtin === BUILTIN_STD_FS_EXISTS
+    ) {
+      const path = this.#pop(frame)
+      if (typeof path !== "string") {
+        throw new Error(
+          "内部错误：std.fs 路径参数类型不匹配"
+        )
+      }
+      const host = this.#fs
+      if (host === undefined) {
+        this.#push(
+          frame,
+          errResult(
+            "permission_denied",
+            "未授权访问文件系统"
+          )
+        )
+        return
+      }
+
+      if (builtin === BUILTIN_STD_FS_EXISTS) {
+        const result = host.exists(path)
+        if (!result.ok) {
+          this.#pushHostError(frame, result, instruction.span)
+          return
+        }
+        this.#push(frame, okResult(result.value))
+        return
+      }
+
+      const result =
+        builtin === BUILTIN_STD_FS_OPEN_READ
+          ? host.openRead(path)
+          : host.openWrite(path)
+      if (!result.ok) {
+        this.#pushHostError(frame, result, instruction.span)
+        return
+      }
+      this.#push(
+        frame,
+        okResult(makeFileValue(result.value))
+      )
+      return
+    }
+
+    if (
+      builtin === BUILTIN_STD_FS_READ_ALL ||
+      builtin === BUILTIN_STD_FS_WRITE_ALL ||
+      builtin === BUILTIN_STD_FS_CLOSE
+    ) {
+      let text: string | undefined
+      if (builtin === BUILTIN_STD_FS_WRITE_ALL) {
+        const value = this.#pop(frame)
+        if (typeof value !== "string") {
+          throw new Error(
+            "内部错误：std.fs 写入参数类型不匹配"
+          )
+        }
+        text = value
+      }
+      const file = this.#pop(frame)
+      const handle = fileHandleOf(file)
+      if (handle === undefined) {
+        throw new Error(
+          "内部错误：std.fs 文件参数类型不匹配"
+        )
+      }
+      const host = this.#fs
+      if (host === undefined) {
+        this.#push(
+          frame,
+          errResult(
+            "permission_denied",
+            "未授权访问文件系统"
+          )
+        )
+        return
+      }
+
+      if (builtin === BUILTIN_STD_FS_READ_ALL) {
+        const result = host.readAll(handle)
+        if (!result.ok) {
+          this.#pushHostError(frame, result, instruction.span)
+          return
+        }
+        this.#push(frame, okResult(result.value))
+        return
+      }
+
+      if (builtin === BUILTIN_STD_FS_WRITE_ALL) {
+        const result = host.writeAll(
+          handle,
+          text as string
+        )
+        if (!result.ok) {
+          this.#pushHostError(frame, result, instruction.span)
+          return
+        }
+        this.#push(
+          frame,
+          okResult(BigInt(result.value))
+        )
+        return
+      }
+
+      const result = host.close(handle)
+      if (!result.ok) {
+        this.#pushHostError(frame, result, instruction.span)
+        return
+      }
+      this.#push(frame, okResult(result.value))
+      return
+    }
+
     throw new Error(`内部错误：未知内置函数 ${builtin}`)
+  }
+
+  #pushHostError(
+    frame: Frame,
+    result:
+      | { ok: false; kind: "invalid_handle" }
+      | {
+          ok: false
+          kind: "error"
+          code: string
+          message: string
+        },
+    span: Span
+  ): void {
+    if (result.kind === "invalid_handle") {
+      this.#fail(
+        "E4009",
+        "使用已关闭或无效的资源句柄",
+        span,
+        "文件句柄已关闭，或不是由 std.fs 打开的有效句柄"
+      )
+    }
+    this.#push(
+      frame,
+      errResult(result.code, result.message)
+    )
   }
 
   #checkSequenceIndex(

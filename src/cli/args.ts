@@ -5,6 +5,10 @@ interface BaseInvocation {
   denyWarnings: boolean
   types: boolean
   formatCheck: boolean
+  allowReadAll: boolean
+  allowReadPaths: string[]
+  allowWriteAll: boolean
+  allowWritePaths: string[]
 }
 
 export interface HelpInvocation extends BaseInvocation {
@@ -51,8 +55,41 @@ function emptyFlags(): BaseInvocation {
     json: false,
     denyWarnings: false,
     types: false,
-    formatCheck: false
+    formatCheck: false,
+    allowReadAll: false,
+    allowReadPaths: [],
+    allowWriteAll: false,
+    allowWritePaths: []
   }
+}
+
+interface PermissionFlag {
+  kind: "read" | "write"
+  path?: string
+}
+
+function parsePermissionFlag(
+  arg: string
+): PermissionFlag | undefined {
+  if (arg === "--allow-read") {
+    return { kind: "read" }
+  }
+  if (arg.startsWith("--allow-read=")) {
+    return {
+      kind: "read",
+      path: arg.slice("--allow-read=".length)
+    }
+  }
+  if (arg === "--allow-write") {
+    return { kind: "write" }
+  }
+  if (arg.startsWith("--allow-write=")) {
+    return {
+      kind: "write",
+      path: arg.slice("--allow-write=".length)
+    }
+  }
+  return undefined
 }
 
 function isCommandName(value: string): value is CommandName {
@@ -100,6 +137,28 @@ export function parseCliArgs(argv: string[]): CliParseResult {
     }
 
     if (!optionsEnded && arg.startsWith("-")) {
+      const permissionFlag = parsePermissionFlag(arg)
+      if (permissionFlag !== undefined) {
+        if (command !== "run" && command !== "test") {
+          return fail(`选项 ${arg} 不适用于 ${command}`)
+        }
+        if (permissionFlag.path === "") {
+          return fail(`选项 ${arg} 缺少路径`)
+        }
+        if (permissionFlag.kind === "read") {
+          if (permissionFlag.path === undefined) {
+            flags.allowReadAll = true
+          } else {
+            flags.allowReadPaths.push(permissionFlag.path)
+          }
+        } else if (permissionFlag.path === undefined) {
+          flags.allowWriteAll = true
+        } else {
+          flags.allowWritePaths.push(permissionFlag.path)
+        }
+        continue
+      }
+
       if (!allowedFlags.has(arg)) {
         return fail(`选项 ${arg} 不适用于 ${command}`)
       }

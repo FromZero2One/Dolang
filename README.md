@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - Map 与 Set：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数与引用语义
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`
 - 模块与包：`import` / `export`、模块可见性、多文件编译、`dolang.json`、版本约束和 `dolang.lock.json` 校验
-- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序、`std.io` 标准输入输出
+- 标准库基础：内建 `std.string` 字符串函数、`std.math` 数学函数与显式数值转换、`std.collections` 列表辅助与排序、`std.io` 标准输入输出、`std.fs` 文件访问与权限模型
 - 字符串基础语义：Unicode 码点长度、索引、遍历和 `to_string`
 - 循环控制：`for item in xs`、`break`、`continue`
 - `test` 块与 `dolang test`
@@ -64,8 +64,8 @@ dolang --version
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
-dolang run <file|dir> [--json] [--deny-warnings]
-dolang test <file|dir> [--json] [--deny-warnings]
+dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
+dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -110,6 +110,8 @@ dolang fmt path/to/package
 - `2`：用法错误或文件读取失败
 
 `--json` 只改变诊断输出格式，不改变程序输出或测试结果。`--deny-warnings` 会把 warning 升级为 error。
+
+`--allow-read` / `--allow-write` 只适用于 `run` 与 `test`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。
 
 `check`、`run`、`test` 和 `fmt` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
 
@@ -161,7 +163,7 @@ let total = vector.add(1, 2)
 
 包清单 `dolang.json` 使用严格 JSON，至少包含 `schema_version`、`name`、`version` 和 `language`，可选 `entry` 与 `dependencies`。依赖约束支持精确版本、`^` 和 `~`；存在 `dolang.lock.json` 时会严格校验。当前只实现依赖解析与 lockfile 校验，不访问网络、不下载或安装包。
 
-`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections` 和 `std.io`。标准库模块不进入用户模块图、包依赖或 lockfile：
+`std` 是工具链内建保留包；当前可用模块为 `std.string`、`std.math`、`std.collections`、`std.io` 和 `std.fs`。标准库模块不进入用户模块图、包依赖或 lockfile：
 
 ```do
 import std.string
@@ -375,7 +377,7 @@ print(indexes)
 
 ### 标准库
 
-当前有 `std.string`、`std.math`、`std.collections` 和 `std.io`，导入后通过模块别名调用：
+当前有 `std.string`、`std.math`、`std.collections`、`std.io` 和 `std.fs`，导入后通过模块别名调用：
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
@@ -433,6 +435,19 @@ print(indexes)
 
 标准输入是执行前提供的文本：`dolang run` / `dolang test` 在非 TTY 时读取管道或重定向内容，TTY 时按空输入处理；首版不提供交互式终端逐行读取。
 
+`std.fs` 提供文件访问；`std.fs.File` 是不透明名义类型，用户不能构造也不能访问字段：
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `open_read` | `(path: String) -> Result[File, Error]` | 打开已存在的文件读；需要读权限 |
+| `open_write` | `(path: String) -> Result[File, Error]` | 创建或截断文件写；需要写权限 |
+| `read_all` | `(file: File) -> Result[String, Error]` | 从当前位置读到 EOF，严格 UTF-8 解码；非法 UTF-8 返回 `Err(Error { code: "invalid_utf8" })` |
+| `write_all` | `(file: File, text: String) -> Result[Int, Error]` | 写入 UTF-8 字节并返回写入字节数 |
+| `close` | `(file: File) -> Result[Bool, Error]` | 关闭句柄；幂等，重复关闭返回 `Ok(true)` |
+| `exists` | `(path: String) -> Result[Bool, Error]` | 判断路径是否存在；需要读权限 |
+
+文件访问默认拒绝，需通过 `--allow-read` / `--allow-write` 授权；路径相对当前工作目录解析，授权检查按 realpath 进行，符号链接不能逃逸授权目录。文件失败返回 `Err(Error)`（`permission_denied`、`not_found`、`io_error`、`invalid_utf8`）；使用已关闭或无效句柄报运行时故障 `E4009`。
+
 ### 测试
 
 ```do
@@ -465,7 +480,8 @@ dolang test examples/tests.do
 | [tests.do](examples/tests.do) | `dolang test examples/tests.do` | `PASS first`、`PASS second`、`2 passed, 0 failed` |
 | [collections.do](examples/collections.do) | `dolang test examples/collections.do` | `PASS collections`、`1 passed, 0 failed` |
 | [error_propagation.do](examples/error_propagation.do) | `dolang test examples/error_propagation.do` | `PASS error propagation`、`1 passed, 0 failed` |
-| [stdlib.do](examples/stdlib.do) | `dolang test examples/stdlib.do` | `PASS standard library string`、`1 passed, 0 failed` |
+| [stdlib.do](examples/stdlib.do) | `dolang test examples/stdlib.do` | `PASS standard library string`、`3 passed, 0 failed` |
+| [stdlib_fs.do](examples/stdlib_fs.do) | `dolang test examples/stdlib_fs.do` | `PASS standard library fs default deny`、`1 passed, 0 failed` |
 
 `run` 会跳过 `test` 块，`test` 会先执行顶层语句，再按源码顺序执行测试。
 
@@ -505,7 +521,7 @@ npm test
 
 ## 当前范围与限制
 
-当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序，`std.io` 提供标准输入读取与标准输出/标准错误写入；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
+当前已支持动态列表 `[T]`、Map 与 Set、索引读写、`len` / `push` / `pop` / `range`、集合内置函数，以及 `for` / `break` / `continue`；字符串支持按 Unicode 码点计算长度、索引、遍历和 `to_string`，并可通过 `std.string` 进行切片、查找、替换、分割、连接、裁剪、大小写转换、NFC / NFD 规范化、UTF-8 转换和字素簇操作；`std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序，`std.io` 提供标准输入读取与标准输出/标准错误写入，`std.fs` 在授权范围内提供文件读写；类型别名支持顶层 `type Name = Type`；结构体支持声明、字面量、字段访问和字段赋值；枚举支持声明、位置载荷构造、`match` 模式绑定与穷尽性检查；泛型支持泛型函数、泛型结构体和泛型枚举，类型实参由调用或构造上下文推断；接口支持顶层声明、显式 `impl`、`Self`、单接口约束和受约束接口方法调用；错误传播支持预置 `Option` / `Result` / `Error` 与后缀 `?`；模块系统支持 `import` / `export`、可见性、多文件编译、包清单、版本约束和 lockfile 校验。
 
 当前不包含：
 
@@ -521,8 +537,8 @@ npm test
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 交互式终端输入与异步 I/O（首版 `std.io` 只读取预置的标准输入文本）
-- 文件、网络、环境变量访问（首版只开放控制台 I/O）
-- 尚未实现的标准库模块（`std.fs`、`std.time`、`std.env`）
+- 网络与环境变量访问；文件访问需要显式授权，目录操作与路径函数尚未实现
+- 尚未实现的标准库模块（`std.time`、`std.env`）
 - JIT 与原生编译后端
 
 `switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。

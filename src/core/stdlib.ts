@@ -6,6 +6,12 @@ import {
   BUILTIN_STD_COLLECTIONS_SLICE,
   BUILTIN_STD_COLLECTIONS_SORT_INT,
   BUILTIN_STD_COLLECTIONS_SORT_STRING,
+  BUILTIN_STD_FS_CLOSE,
+  BUILTIN_STD_FS_EXISTS,
+  BUILTIN_STD_FS_OPEN_READ,
+  BUILTIN_STD_FS_OPEN_WRITE,
+  BUILTIN_STD_FS_READ_ALL,
+  BUILTIN_STD_FS_WRITE_ALL,
   BUILTIN_STD_IO_READ_ALL,
   BUILTIN_STD_IO_READ_LINE,
   BUILTIN_STD_IO_WRITE,
@@ -44,6 +50,7 @@ import {
 import type {
   ModuleExports,
   ModuleFunctionExport,
+  ModuleOpaqueTypeExport,
   ModuleTypeParameterExport
 } from "./checker.ts"
 import type { Span } from "./span.ts"
@@ -119,23 +126,29 @@ function typeVariableExport(name: string): TypeVariableExport {
 }
 
 function createExports(
-  functions: readonly ModuleFunctionExport[]
+  functions: readonly ModuleFunctionExport[],
+  opaqueTypes: readonly ModuleOpaqueTypeExport[] = []
 ): ModuleExports {
   const functionMap = new Map(
     functions.map((fn) => [fn.name, fn])
   )
+  const opaqueTypeMap = new Map(
+    opaqueTypes.map((type) => [type.name, type])
+  )
+  const opaqueTypeNames = new Set(opaqueTypeMap.keys())
 
   return {
     functions: functionMap,
     values: new Map(),
     structs: new Map(),
+    opaqueTypes: opaqueTypeMap,
     enums: new Map(),
     typeAliases: new Map(),
     interfaces: new Map(),
     declaredFunctions: new Set(functionMap.keys()),
     declaredValues: new Set(),
-    declaredTypes: new Set(),
-    exportedTypes: new Set()
+    declaredTypes: new Set(opaqueTypeNames),
+    exportedTypes: new Set(opaqueTypeNames)
   }
 }
 
@@ -402,6 +415,76 @@ const IO_MODULE: StandardLibraryModule = {
   ])
 }
 
+const FS_FILE_TYPE: Type = {
+  kind: "typeApp",
+  name: "std.fs.File",
+  args: []
+}
+
+const RESULT_FILE_ERROR: Type = {
+  kind: "typeApp",
+  name: "Result",
+  args: [FS_FILE_TYPE, "Error"]
+}
+
+const RESULT_BOOL_ERROR: Type = {
+  kind: "typeApp",
+  name: "Result",
+  args: ["Bool", "Error"]
+}
+
+const FS_MODULE: StandardLibraryModule = {
+  exports: createExports(
+    [
+      functionExport(
+        "open_read",
+        ["String"],
+        RESULT_FILE_ERROR
+      ),
+      functionExport(
+        "open_write",
+        ["String"],
+        RESULT_FILE_ERROR
+      ),
+      functionExport(
+        "read_all",
+        [FS_FILE_TYPE],
+        RESULT_STRING_ERROR
+      ),
+      functionExport(
+        "write_all",
+        [FS_FILE_TYPE, "String"],
+        RESULT_INT_ERROR
+      ),
+      functionExport(
+        "close",
+        [FS_FILE_TYPE],
+        RESULT_BOOL_ERROR
+      ),
+      functionExport(
+        "exists",
+        ["String"],
+        RESULT_BOOL_ERROR
+      )
+    ],
+    [
+      {
+        name: "File",
+        identity: "std.fs.File",
+        span: STDLIB_SPAN
+      }
+    ]
+  ),
+  builtins: new Map([
+    ["open_read", BUILTIN_STD_FS_OPEN_READ],
+    ["open_write", BUILTIN_STD_FS_OPEN_WRITE],
+    ["read_all", BUILTIN_STD_FS_READ_ALL],
+    ["write_all", BUILTIN_STD_FS_WRITE_ALL],
+    ["close", BUILTIN_STD_FS_CLOSE],
+    ["exists", BUILTIN_STD_FS_EXISTS]
+  ])
+}
+
 const STANDARD_LIBRARY_MODULES = new Map<
   string,
   StandardLibraryModule
@@ -409,7 +492,8 @@ const STANDARD_LIBRARY_MODULES = new Map<
   ["std.string", STRING_MODULE],
   ["std.math", MATH_MODULE],
   ["std.collections", COLLECTIONS_MODULE],
-  ["std.io", IO_MODULE]
+  ["std.io", IO_MODULE],
+  ["std.fs", FS_MODULE]
 ])
 
 export function isStandardLibraryModule(

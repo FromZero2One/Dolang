@@ -25,6 +25,7 @@ import { formatAstText, serializeAstJson } from "./astOutput.ts"
 import { parseCliArgs } from "./args.ts"
 import type { CommandInvocation } from "./args.ts"
 import { createUnifiedDiff } from "./diff.ts"
+import { createFileHost } from "./fsHost.ts"
 import {
   readSourceFile,
   writeSourceFileAtomic
@@ -54,8 +55,8 @@ function helpText(): string {
     "",
     "用法：",
     "  dolang check <file|dir> [--json] [--deny-warnings]",
-    "  dolang run <file|dir> [--json] [--deny-warnings]",
-    "  dolang test <file|dir> [--json] [--deny-warnings]",
+    "  dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]",
+    "  dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]",
     "  dolang parse <file> [--json] [--types]",
     "  dolang fmt <file|dir> [--check]",
     "  dolang fmt --check <file|dir>",
@@ -546,8 +547,17 @@ function runCompiledModuleTests(
 
 function runExecutionInvocation(
   invocation: CommandInvocation,
-  executionOptions: ExecutionOptions
+  stdin: string | undefined
 ): CliResult {
+  const executionOptions: ExecutionOptions = {
+    stdin,
+    fs: createFileHost({
+      readAll: invocation.allowReadAll,
+      readPaths: invocation.allowReadPaths,
+      writeAll: invocation.allowWriteAll,
+      writePaths: invocation.allowWritePaths
+    })
+  }
   const loaded = loadProjectForCheck(invocation.file)
   if (!loaded.ok) {
     return diagnosticResult(
@@ -887,9 +897,7 @@ export function runCli(
     invocation.command === "run" ||
     invocation.command === "test"
   ) {
-    return runExecutionInvocation(invocation, {
-      stdin: options.stdin
-    })
+    return runExecutionInvocation(invocation, options.stdin)
   }
 
   if (invocation.command === "fmt") {

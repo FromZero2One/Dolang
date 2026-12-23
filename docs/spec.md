@@ -17,7 +17,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 7. **可读可审**：代码面向人 review，直白优先于聪明。
 8. **少依赖**：核心零 npm 依赖，核心与 Node API 隔离。
 9. **性能**：AST → 字节码 → 栈式 VM，不做树遍历解释。
-10. **安全**：首版只开放控制台 I/O（`print` 与 `std.io`），没有文件、网络、环境变量访问能力。
+10. **安全**：首版只开放控制台 I/O（`print`、`std.io`）与显式授权的 `std.fs` 文件访问，没有网络、环境变量访问能力。
 
 ## 2. 基本约定
 
@@ -726,7 +726,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | `E1xxx` | 词法错误 | `E1001` 非法字符、`E1002` 未闭合字符串、`E1003` 未闭合块注释、`E1004` 非法数字字面量、`E1005` 非法转义序列 |
 | `E2xxx` | 语法错误 | `E2001` 期望 token、`E2002` 意外 token 或声明/换行/花括号位置非法、`E2003` 缺少语句结束、`E2004` 未闭合括号/块 |
 | `E3xxx` | 类型错误 | `E3001` 类型不匹配、`E3002` 未定义标识符、`E3003` 重复声明或变量遮蔽、`E3004` 不可变变量/参数赋值、`E3005` 调用参数不匹配、`E3006` 缺少返回路径、`E3007` 条件必须为 Bool、`E3008` 运算符不支持该类型、`E3009` 非函数调用、`E3010` Void 值不能使用、`E3011` return 位置非法、`E3012` 重复 test 名、`E3013` 保留名冲突、`E3014` 函数名只能用于调用、`E3015` break/continue 位置非法、`E3016` 无法推断空列表/Map/Set 的元素或键值类型、`E3017` 未知类型名、`E3018` 类型循环引用、`E3019` 未知字段、`E3020` 结构体字段不匹配、`E3021` 未知枚举分支、`E3022` 枚举分支不匹配、`E3023` `match` 不穷尽、`E3030` 泛型声明非法、`E3031` 泛型类型实参数量不匹配、`E3032` 泛型类型实参无法推断、`E3033` 类型不满足接口约束、`E3034` 接口实现不匹配、`E3035` 重复接口实现、`E3036` 接口方法调用不可用、`E3037` 接口不能作为运行时值、`E3038` 多态递归、`E3040` `?` 操作数不是 Option/Result、`E3041` `?` 与函数返回类别不匹配、`E3042` Result 错误类型不匹配、`E3043` `?` 位置非法、`E3044` `?` 出现在顶层或 test、`E3045` Map 键或 Set 元素不支持哈希、`E3050` 模块路径或文件名非法、`E3051` 导入模块不存在、`E3052` 导入别名冲突或重复导入、`E3053` 模块循环依赖、`E3054` 访问模块私有符号、`E3055` 非法 export 目标、`E3056` 公开 API 暴露私有类型或接口、`E3057` 包清单或 lockfile 非法、`E3058` 版本约束非法或无法满足、`E3059` 包身份或版本冲突、`E3060` 入口缺失或非法、`E3061` `impl` 模块归属非法 |
-| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引 |
+| `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引、`E4009` 使用已关闭或无效的资源句柄 |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
 
@@ -749,8 +749,8 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
-dolang run <file|dir> [--json] [--deny-warnings]
-dolang test <file|dir> [--json] [--deny-warnings]
+dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
+dolang test <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]]
 dolang parse <file> [--json] [--types]
 dolang fmt <file|dir> [--check]
 dolang fmt --check <file|dir>
@@ -762,6 +762,7 @@ dolang --version
 - warning 默认不影响退出码；加 `--deny-warnings` 后升级为 error（保留原 `W` 开头 code，`severity` 变为 `error`），影响退出码。
 - `dolang run` 与 `dolang test` 在存在 error 级诊断（含升级后的 warning）时不执行。
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
+- `--allow-read` / `--allow-write` 只适用于 `run` 与 `test`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。未授权时 `std.fs` 返回 `Err(Error { code: "permission_denied" })`。
 - 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
 - `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
 - 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
@@ -873,7 +874,7 @@ dolang --version
 - 错误传播：预置 `Option` / `Result` / `Error` 与后缀 `?`，支持提前返回、错误载荷保留和 Typed HIR 降级
 - 集合：`Map[K, V]` / `Set[T]`、字面量、Map 索引读写、集合内置函数、引用语义与插入顺序
 - 模块与包：`import` / `export`、模块可见性、多文件编译、包清单、版本约束和 lockfile（见第 19 节）
-- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` 函数（见第 20 节）
+- 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` 函数（见第 20 节）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -890,9 +891,9 @@ dolang --version
 - 相对导入、选择性导入和重导出
 - 包仓库、网络下载与安装、path/git 依赖、workspace 和多主版本解析
 - 交互式终端逐行读取与异步 I/O（首版 `std.io` 只消费预置的标准输入文本）
-- 文件、网络、环境变量访问（首版只开放控制台 I/O）
+- 网络与环境变量访问；文件访问需要显式授权，目录操作与路径函数尚未实现
 - 效果系统、并发、所有权
-- 尚未实现的标准库模块（`std.fs`、`std.time`、`std.env`）
+- 尚未实现的标准库模块（`std.time`、`std.env`）
 - `\r`、`\0`、Unicode 转义
 - JIT、原生编译后端、包管理
 - 未列出的语法特性均不在 MVP 范围
@@ -915,6 +916,7 @@ dolang --version
 - **1.6.1b Unicode 字符串操作（已实现）** `std.string` 增加 NFC / NFD 规范化、UTF-8 字节转换与字素簇操作
 - **1.6.2 数学与集合辅助（已实现）** `std.math` 提供整数/浮点函数与显式数值转换，`std.collections` 提供列表辅助与排序函数
 - **1.6.3 标准 I/O（已实现）** `std.io` 提供标准输入读取与标准输出/标准错误写入
+- **1.6.4 文件系统与权限模型（已实现）** `std.fs` 提供不透明 `File` 与文件读写，`run` / `test` 支持 `--allow-read` / `--allow-write` 授权
 
 ## 13. 变更记录
 
@@ -944,6 +946,7 @@ dolang --version
 - 2026-12-23：1.6.1b Unicode 字符串操作落地：`std.string` 新增 `normalize_nfc`、`normalize_nfd`、`to_bytes`、`from_utf8`、`graphemes`、`grapheme_len`；`from_utf8` 严格校验 UTF-8，非法字节返回 `Err(Error { code: "invalid_utf8" })`，不剥离 BOM；字素簇按 UAX #29 默认规则分割。
 - 2026-12-23：1.6.2 数学与集合辅助落地：`std.math` 新增 `abs_int` / `min_int` / `max_int`、`abs_float` / `min_float` / `max_float`、`sqrt` / `floor` / `ceil` / `trunc` / `round` / `pow`、`to_float` / `to_int`；`std.collections` 新增泛型 `slice` / `reverse` / `first` / `last` / `concat` 与 `sort_int` / `sort_string`。
 - 2026-12-23：1.6.3 标准 I/O 落地：`std.io` 新增 `read_line`、`read_all`、`write`、`write_line`、`write_error`、`write_error_line`；执行选项可注入 `stdin` 文本，`dolang run` / `dolang test` 在非 TTY 时读取管道输入；程序 stderr 与诊断拼接输出。
+- 2026-12-23：1.6.4 文件系统与权限模型落地：`std.fs` 新增 `open_read`、`open_write`、`read_all`、`write_all`、`close`、`exists` 与不透明类型 `File`；`dolang run` / `dolang test` 支持可重复的 `--allow-read[=path]` / `--allow-write[=path]`，默认拒绝，按 realpath 校验防符号链接逃逸，拒绝返回 `Err(Error { code: "permission_denied" })`；使用已关闭或无效句柄报 `E4009`。
 
 ## 14. M9 设计：列表与循环（v0.6）
 
@@ -1550,14 +1553,14 @@ test "collections" {
 - 已实现 `dolang check`、`dolang run`、`dolang test` 的文件与包目录模式，以及 `dolang fmt` 的单文件和包根目录模式；`dolang parse` 保持单文件模式。
 - 尚未实现包仓库、网络下载与安装、path/git 依赖、workspace、多主版本解析、相对导入、选择性导入和重导出。
 
-## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io`（已实现）
+## 20. 1.6 标准库：`std.string` / `std.math` / `std.collections` / `std.io` / `std.fs`（已实现）
 
-> 本节只描述当前已实现的标准库能力。`std.fs`、`std.time` 和 `std.env` 尚未实现。
+> 本节只描述当前已实现的标准库能力。`std.time` 和 `std.env` 尚未实现。
 
 ### 20.1 模块边界
 
-- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections` 和 `std.io`。
-- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`。
+- `std` 是工具链内建保留包；当前可导入 `std.string`、`std.math`、`std.collections`、`std.io` 和 `std.fs`。
+- `import std.string [as 别名]` 直接解析为内置模块；未写 `as` 时别名取模块路径最后一段，例如 `string`、`math`、`collections`、`io`、`fs`。
 - 标准库模块不进入用户模块依赖图，也不写入 `dolang.json` 的 `dependencies` 或 `dolang.lock.json`。
 - 调用标准库函数仍须通过模块别名，例如 `string.trim(value)`；首版不支持选择性导入。
 - 导入未实现的 `std.*` 模块报 `E3051`；参数数量或类型错误沿用 `E3005`。
@@ -1717,10 +1720,40 @@ let line = match io.read_line() {
 assert(line == "<no input>")
 ```
 
-### 20.7 实现状态
+### 20.7 `std.fs` API 与权限模型
+
+`std.fs.File` 是不透明名义类型，只能由 `open_read` / `open_write` 产生；用户不能构造，也不能访问字段。
+
+| 函数 | 签名 | 语义 |
+| --- | --- | --- |
+| `open_read` | `(path: String) -> Result[File, Error]` | 打开已存在的文件读（需要读权限） |
+| `open_write` | `(path: String) -> Result[File, Error]` | 创建或截断文件写（需要写权限） |
+| `read_all` | `(file: File) -> Result[String, Error]` | 从当前位置读到 EOF，严格 UTF-8 解码；非法 UTF-8 返回 `Err(Error { code: "invalid_utf8", ... })` |
+| `write_all` | `(file: File, text: String) -> Result[Int, Error]` | 写入 UTF-8 字节并返回写入的字节数 |
+| `close` | `(file: File) -> Result[Bool, Error]` | 关闭句柄；幂等，重复关闭返回 `Ok(true)` |
+| `exists` | `(path: String) -> Result[Bool, Error]` | 判断路径是否存在（需要读权限） |
+
+- `Err(Error)` 的错误码：`permission_denied`、`not_found`、`io_error`、`invalid_utf8`；文件失败不触发运行时故障。
+- 使用已关闭或无效的句柄报运行时故障 `E4009`。
+- 权限默认拒绝：`dolang run` / `dolang test` 用 `--allow-read[=<path>]` / `--allow-write[=<path>]` 授权，不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复。
+- 目标路径相对当前工作目录解析；授权检查按规范化后的真实路径进行（解析符号链接），授权目录内的符号链接不能逃逸到目录外。
+- 首版不提供目录操作、路径拼接函数、追加模式和定位，也不提供跨平台 TOCTOU 防护。
+
+```do
+import std.fs
+
+let opened = fs.open_read("missing.txt")
+let code = match opened {
+    Result.Ok(handle) => "allowed"
+    Result.Err(error) => error.code
+}
+assert(code == "permission_denied")
+```
+
+### 20.8 实现状态
 
 - 已新增标准库模块描述与内置函数映射，模块检查器直接解析 `std.*` 导入。
 - 编译器将导入的标准库函数调用编译为内置调用，VM 实现对应语义；`std.collections` 的泛型函数经检查器推断类型实参。
-- 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数和 `std.io` 六个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
+- 已实现 `std.string` 十四个函数、`std.math` 十四个函数、`std.collections` 七个函数、`std.io` 六个函数和 `std.fs` 六个函数，覆盖类型检查、运行时边界、模块图隔离和专项测试。
 - `ExecutionResult` / `TestExecutionResult` 提供 `stderr` 字段；CLI 按「程序 stderr + 诊断」拼接。
-- 尚未实现 `std.fs` / `std.time` / `std.env`、文件权限模型和资源生命周期。
+- 已实现 `std.fs.File` 不透明类型与 `--allow-read` / `--allow-write` 权限模型；尚未实现 `std.time` / `std.env` 和资源生命周期（`std.resource` / `use`）。

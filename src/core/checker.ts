@@ -136,6 +136,12 @@ export interface ModuleStructExport {
   span: Span
 }
 
+export interface ModuleOpaqueTypeExport {
+  name: string
+  identity: string
+  span: Span
+}
+
 export interface ModuleEnumVariantExport {
   name: string
   payloadTypes: readonly Type[]
@@ -162,6 +168,7 @@ export interface ModuleExports {
   functions: ReadonlyMap<string, ModuleFunctionExport>
   values: ReadonlyMap<string, ModuleValueExport>
   structs: ReadonlyMap<string, ModuleStructExport>
+  opaqueTypes: ReadonlyMap<string, ModuleOpaqueTypeExport>
   enums: ReadonlyMap<string, ModuleEnumExport>
   typeAliases: ReadonlyMap<string, ModuleTypeAliasExport>
   interfaces: ReadonlyMap<string, ModuleInterfaceExport>
@@ -1654,6 +1661,32 @@ class Checker {
         kind: "typeApp",
         name: symbol.identity,
         args
+      }
+    }
+
+    const opaqueExport = binding.exports.opaqueTypes.get(
+      node.name
+    )
+    if (opaqueExport !== undefined) {
+      const args = this.#resolveTypeArguments(
+        node.args,
+        typeEnvironment,
+        selfType
+      )
+      if (
+        !this.#checkTypeArity(
+          node.name,
+          args,
+          0,
+          node.span
+        )
+      ) {
+        return ERROR_TYPE
+      }
+      return {
+        kind: "typeApp",
+        name: opaqueExport.identity,
+        args: []
       }
     }
 
@@ -5796,6 +5829,7 @@ class Checker {
       functions,
       values,
       structs,
+      opaqueTypes: new Map(),
       enums,
       typeAliases,
       interfaces,
