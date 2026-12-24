@@ -24,6 +24,7 @@ Do 是一门面向 AI 编程场景的实验性静态类型语言。它强调显�
 - `test` 块与 `dolang test`
 - 结构化诊断、JSON 输出和 `--deny-warnings`
 - `dolang vet` 静态检查：未使用局部变量/导入、自我赋值、恒定条件、恒真断言、空测试块、整数除以或模以零、浮点数相等比较
+- `dolang doc` 文档生成：从独立文件或包输出确定性 Markdown API 文档到 stdout，识别 `///` 文档说明
 - 字节码编译器与栈式 VM
 - `dolang fmt` 格式化器
 - REPL：`dolang repl` 多行输入、状态保留与 `:help` / `:reset` / `:quit`
@@ -68,6 +69,7 @@ dolang --version
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang vet <file|dir> [--json] [--deny-warnings]
+dolang doc <file|dir>
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
@@ -88,6 +90,9 @@ dolang check examples/loops.do
 
 # 静态规则检查（未使用变量、恒定条件等）
 dolang vet examples/loops.do
+
+# 输出 Markdown API 文档到 stdout
+dolang doc examples/fib.do
 
 # 执行顶层语句，跳过 test 块
 dolang run examples/fib.do
@@ -112,6 +117,7 @@ dolang check path/to/package
 dolang run path/to/package
 dolang test path/to/package
 dolang vet path/to/package
+dolang doc path/to/package
 dolang fmt path/to/package
 ```
 
@@ -125,13 +131,15 @@ dolang fmt path/to/package
 
 `dolang vet` 复用 `check` 的解析和类型检查，并在无 error 时追加 `W2xxx` 静态检查警告（`W2001` 未使用局部变量、`W2002` 未使用导入、`W2003` 自我赋值、`W2004` 恒定条件、`W2005` 恒真断言 `assert(true)`、`W2006` 空测试块、`W2007` 整数除以或模以零、`W2008` 浮点数相等比较）。`vet` 的输入、输出通道和退出码与 `check` 一致。
 
+`dolang doc <file|dir>` 从源码生成确定性 Markdown 文档到 stdout，成功退出 0，不写文件、不接受 `--json`，诊断走 stderr；语法错误退出 1，用法错误、文件读取或项目加载失败退出 2。文档记录函数、不可变 `let`、`struct`（字段名与类型）、`enum`（分支名与载荷类型）、`interface`（方法签名）和 `type` 别名，忽略 `var`、`test`、`before_all` / `after_all`、`impl` 与顶层语句。独立 `.do` 文件输出全部顶层声明，标题为去扩展名的文件名；包目录输出合并文档（标题为清单 `name` 与 `version`，模块按模块路径排序），只输出 `export` 声明；包内文件只输出该模块，不展开依赖。文档说明只取紧贴声明上方的连续 `///` 行（`////`、普通 `//`、块注释与空行会中断），无说明时只输出签名；不做类型检查，语法合法即可生成；模块无可记录声明时输出 `暂无公开声明。`。
+
 `--allow-read` / `--allow-write` 只适用于 `run`、`test` 与 `repl`：不带路径表示允许全部，`=path` 表示允许该文件或目录子树，可重复；默认拒绝文件访问。
 
 `--allow-env` 只适用于 `run`、`test` 与 `repl`：不带变量名表示允许全部，`=name` 精确匹配该变量名，可重复；默认拒绝环境变量访问。
 
 `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR 匹配）：只运行显示名称包含给定子串的测试，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的测试不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 
-`check`、`vet`、`run`、`test` 和 `fmt` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
+`check`、`vet`、`run`、`test`、`fmt` 和 `doc` 支持 `.do` 文件或包根目录；`parse` 当前只处理单个文件。包目录 `fmt` 递归格式化 `src/` 下全部 `.do` 文件，不处理包外文件。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`。
 
 `dolang repl` 启动交互式会话（提示符 `do> `，未闭合结构续行 `...> `）：顶层变量、函数和类型跨输入保留；最后一条语句是表达式时按 `print` 规则回显结果；支持 `:help`、`:reset`、`:quit`（Ctrl+D 退出）；首版只支持 `import std.*`。标准输入不是 TTY 时按行读入到 EOF、不打印提示符。
 
@@ -648,6 +656,7 @@ npm test
 - 交互式终端输入与异步 I/O（首版 `std.io` 只读取预置的标准输入文本）
 - 网络访问；环境变量与文件访问需要显式授权，目录操作与路径函数尚未实现
 - 网络与进程标准库模块（`std.net`、`std.process`）
+- 文档生成的 HTML / JSON 输出、`--out` 目录落盘、跨模块链接与标准库文档自动提取
 - JIT 与原生编译后端
 
 `switch`、`null`、`const` 目前是预留关键字，使用时报 `E2002`。

@@ -44,6 +44,7 @@ Do 是一门面向 AI 编程场景的实验性语言，目标不是替代生产�
 - 空白字符：仅 ASCII 空格、制表符、换行；其他 Unicode 空白（全角空格、NBSP 等）报 `E1001`。
 - 换行：`\n`、`\r\n`、`\r` 均视为一个换行；`\r\r\n` 视为两个换行（`\r` + `\r\n`）。
 - 行注释：`//` 到行尾；行尾换行照常结束语句。
+- `///` 是普通行注释的约定前缀，词法上与 `//` 相同；`dolang doc` 只把紧贴顶层声明上方的连续 `///` 行识别为文档说明（去掉 `///` 与一个可选空格）。`////`、普通 `//`、块注释与空行不算文档说明，并会中断连续块。
 - 块注释：`/* ... */`，不支持嵌套；块注释内的换行按普通换行处理（可结束语句），但位于 `(` 与 `)` 内部时按括号规则忽略。
 - 语句结束符：换行或 `;`；单独的分号视为空语句，允许但格式化器会删除。
 - **任意两条语句之间必须有换行或 `;` 分隔**，`}` 之后也一样（下一条是 `else` 除外）。
@@ -751,6 +752,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | `dolang vet` | `--json` 时仅 JSON | 非 `--json` 时的文本诊断 |
 | `dolang parse` | AST（JSON 或文本） | 诊断 |
 | `dolang fmt` | `--check` 时的 unified diff | 诊断 |
+| `dolang doc` | 成功时的 Markdown 文档 | 诊断 |
 
 `--json` 只影响诊断输出格式，不改变程序输出或测试结果。
 
@@ -762,6 +764,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
 dolang vet <file|dir> [--json] [--deny-warnings]
+dolang doc <file|dir>
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
@@ -772,7 +775,7 @@ dolang --help
 dolang --version
 ```
 
-- 退出码：`0` 成功；`1` 存在 error 级诊断、测试失败或 `fmt --check` 发现需要格式化；`2` 用法错误或文件读取失败。
+- 退出码：`0` 成功；`1` 存在 error 级诊断、测试失败、`doc` 遇到语法错误或 `fmt --check` 发现需要格式化；`2` 用法错误、文件读取失败或项目加载失败。
 - warning 默认不影响退出码；加 `--deny-warnings` 后升级为 error（保留原 `W` 开头 code，`severity` 变为 `error`），影响退出码。
 - `dolang run` 与 `dolang test` 在存在 error 级诊断（含升级后的 warning）时不执行。
 - flag 可出现在文件路径前后；支持 `--` 结束选项解析，用于处理以 `-` 开头的路径。
@@ -781,8 +784,9 @@ dolang --version
 - `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR 匹配）：测试显示名称包含给定子串才运行，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的 `test` 不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - `dolang repl` 启动交互式会话（见第 23 节）：提示符 `do> `，未闭合结构续行 `...> `；命令 `:help` / `:reset` / `:quit`（Ctrl+D 退出）；顶层变量、函数和类型跨输入保留；stdin 不是 TTY 时按行读入到 EOF、不打印提示符。
 - 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
-- `check`、`vet`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
+- `check`、`vet`、`run`、`test`、`fmt` 和 `doc` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
 - `dolang vet` 复用与 `check` 相同的解析和类型检查流水线：存在 error 级诊断时只输出检查阶段诊断并跳过 vet 规则；无 error 时输出检查诊断（含 `W1xxx`）并追加 `W2xxx` vet 警告。`vet` 的输入规则、输出通道、`--json`、`--deny-warnings` 与退出码均与 `check` 一致。
+- `dolang doc <file|dir>` 从源码生成确定性 Markdown 文档到 stdout，成功退出 0，不写文件、不接受 `--json`，诊断一律走 stderr；语法错误退出 1，用法错误、文件读取或项目加载失败退出 2。文档记录函数、不可变 `let`、`struct`（字段名与类型）、`enum`（分支名与载荷类型）、`interface`（方法签名）和 `type` 别名；忽略 `var`、`test`、`before_all` / `after_all`、`impl` 与顶层语句。独立 `.do` 文件输出全部顶层声明，以去扩展名的文件名为标题；包目录输出合并文档（标题为清单 `name` 与 `version`，模块按模块路径排序），只输出 `export` 声明；包内文件只输出该文件对应模块，不展开依赖。文档说明只取紧贴声明上方的连续 `///` 行；无说明时只输出签名；不做类型检查，语法合法即可生成；模块无可记录声明时输出 `暂无公开声明。`。
 - 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。`vet` 采用相同的包目录/包内文件边界。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
 - `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。遇到 `import` 时只做单文件解析，不展开包依赖。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
@@ -897,6 +901,7 @@ dolang --version
 - 资源生命周期：`std.resource.Closeable` / `CloseStatus` 与 `use` 语句的确定性清理（见第 21 节）
 - REPL：`dolang repl` 多行输入、状态保留与 `:help` / `:reset` / `:quit`（见第 23 节）
 - 静态检查工具：`dolang vet` 与 `W2xxx` 规则（未使用局部变量/导入、自我赋值、恒定条件、恒真断言、空测试块、整数除以或模以零、浮点数相等比较）
+- 文档生成：`dolang doc` 从独立文件或包生成确定性 Markdown 文档到 stdout（`///` 文档注释、包导出过滤）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -946,6 +951,7 @@ dolang --version
 - **1.7.2a 测试过滤（已实现）** `dolang test` 支持 `--filter <text>` / `--filter=<text>` 按测试显示名称子串筛选
 - **1.7.2b 测试钩子（已实现）** 顶层 `before_all` / `after_all` 块在 `dolang test` 测试前后执行
 - **1.7.3 vet（已实现）** `dolang vet <file|dir> [--json] [--deny-warnings]` 与 8 条 `W2xxx` 静态检查规则
+- **1.7.4 doc（已实现）** `dolang doc <file|dir>` 从独立文件或包生成 Markdown API 文档（`///` 文档注释、包模式仅导出声明）
 
 ## 13. 变更记录
 
@@ -983,6 +989,7 @@ dolang --version
 - 2026-12-23：1.7.2a 测试过滤落地：`dolang test` 支持可重复的 `--filter <text>` / `--filter=<text>`，按测试显示名称子串匹配（区分大小写，包目录模式匹配 `模块路径::测试名`），重复给出按 OR 组合；未匹配测试不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - 2026-12-23：1.7.2b 测试钩子落地：新增顶层 `before_all` / `after_all` 关键字与块；`dolang test` 按顶层 → `before_all` → 测试（过滤后）→ `after_all` 顺序执行；`before_all` 失败跳过测试仍尝试 `after_all`，模块模式 `before_all` 按依赖顺序、`after_all` 逆序。
 - 2026-12-24：1.7.3 `dolang vet` 落地：新增 `dolang vet <file|dir> [--json] [--deny-warnings]`，复用 `check` 流水线并在无 error 时追加 `W2001`～`W2008` 警告；退出码、输出通道与 `check` 一致。
+- 2026-12-24：1.7.4 `dolang doc` 落地：新增 `dolang doc <file|dir>`，从独立 `.do` 文件、包目录或包内文件生成确定性 Markdown 文档到 stdout；紧贴顶层声明上方的连续 `///` 行作为文档说明，包模式只输出 `export` 声明，包内文件不展开依赖；不做类型检查，语法错误退出 1，读取/加载/用法错误退出 2，诊断走 stderr。
 
 ## 14. M9 设计：列表与循环（v0.6）
 

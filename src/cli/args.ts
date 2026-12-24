@@ -6,6 +6,7 @@ export type CommandName =
   | "parse"
   | "fmt"
   | "repl"
+  | "doc"
 
 interface BaseInvocation {
   json: boolean
@@ -60,7 +61,8 @@ const COMMAND_NAMES: CommandName[] = [
   "test",
   "parse",
   "fmt",
-  "repl"
+  "repl",
+  "doc"
 ]
 
 const COMMON_FLAGS = new Set(["--json", "--deny-warnings"])
@@ -72,7 +74,8 @@ const COMMAND_FLAGS: Record<CommandName, Set<string>> = {
   test: COMMON_FLAGS,
   parse: new Set(["--json", "--types"]),
   fmt: new Set(["--check"]),
-  repl: new Set()
+  repl: new Set(),
+  doc: new Set()
 }
 
 function emptyFlags(): BaseInvocation {

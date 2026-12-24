@@ -51,6 +51,7 @@ test("无参数与 --help 输出帮助并退出 0", () => {
     assert.match(result.stdout, /dolang test <file\|dir>/)
     assert.match(result.stdout, /dolang fmt <file\|dir>/)
     assert.match(result.stdout, /dolang vet <file\|dir>/)
+    assert.match(result.stdout, /dolang doc <file\|dir>/)
     assert.match(result.stdout, /--version/)
     assert.equal(result.stderr, "")
   }
@@ -1514,4 +1515,157 @@ test("parse --json 输出 import 与 export 元数据", (t) => {
   assert.equal(parsed.ast.imports[0].modulePath, "my_app.lib")
   assert.equal(parsed.ast.imports[0].alias.name, "lib")
   assert.equal(parsed.ast.statements[0].exported, true)
+})
+
+test("doc 输出独立文件 Markdown", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-doc-file-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "math.do")
+  writeFileSync(
+    file,
+    "/// 加法\n" +
+      "export fn add(a: Int, b: Int) -> Int {\n" +
+      "    return a + b\n" +
+      "}\n",
+    "utf8"
+  )
+
+  const result = runCli(["doc", file])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+  assert.match(result.stdout, /^# math\n/)
+  assert.match(result.stdout, /### `fn add\(a: Int, b: Int\) -> Int`/)
+  assert.match(result.stdout, /加法/)
+})
+
+test("doc 包目录输出导出 API 并按模块路径排序", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-doc-package-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(
+    root,
+    {
+      "src/b.do":
+        "export fn beta() -> Int {\n" +
+        "    return 2\n" +
+        "}\n",
+      "src/a.do":
+        "/// 公开函数\n" +
+        "export fn alpha() -> Int {\n" +
+        "    return 1\n" +
+        "}\n" +
+        "\n" +
+        "fn private_helper() -> Int {\n" +
+        "    return 0\n" +
+        "}\n"
+    },
+    null
+  )
+
+  const result = runCli(["doc", root])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+  assert.match(result.stdout, /^# my_app\n/)
+  assert.match(result.stdout, /版本：`0\.1\.0`/)
+  const aIndex = result.stdout.indexOf("## `my_app.a`")
+  const bIndex = result.stdout.indexOf("## `my_app.b`")
+  assert.ok(aIndex >= 0)
+  assert.ok(bIndex > aIndex)
+  assert.match(result.stdout, /### `fn alpha\(\) -> Int`/)
+  assert.match(result.stdout, /公开函数/)
+  assert.doesNotMatch(result.stdout, /private_helper/)
+})
+
+test("doc 包内文件只输出该模块", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-doc-selected-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(
+    root,
+    {
+      "src/a.do":
+        "export fn alpha() -> Int {\n" +
+        "    return 1\n" +
+        "}\n",
+      "src/b.do":
+        "export fn beta() -> Int {\n" +
+        "    return 2\n" +
+        "}\n"
+    },
+    null
+  )
+
+  const result = runCli(["doc", join(root, "src", "a.do")])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+  assert.match(result.stdout, /## `my_app\.a`/)
+  assert.match(result.stdout, /### `fn alpha\(\) -> Int`/)
+  assert.doesNotMatch(result.stdout, /my_app\.b/)
+  assert.doesNotMatch(result.stdout, /beta/)
+})
+
+test("doc 不因类型错误失败", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-doc-types-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "bad_types.do")
+  writeFileSync(
+    file,
+    "export fn bad() -> Int {\n" +
+      "    return \"x\"\n" +
+      "}\n",
+    "utf8"
+  )
+
+  const result = runCli(["doc", file])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stderr, "")
+  assert.match(result.stdout, /### `fn bad\(\) -> Int`/)
+})
+
+test("doc 错误退出码与输出通道", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-doc-errors-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const syntaxFile = join(dir, "broken.do")
+  writeFileSync(
+    syntaxFile,
+    "fn broken( -> Int {\n",
+    "utf8"
+  )
+
+  const syntax = runCli(["doc", syntaxFile])
+  assert.equal(syntax.exitCode, 1)
+  assert.equal(syntax.stdout, "")
+  assert.match(syntax.stderr, /error\[E2/)
+
+  const missing = runCli(["doc", join(dir, "missing.do")])
+  assert.equal(missing.exitCode, 2)
+  assert.equal(missing.stdout, "")
+  assert.match(missing.stderr, /E5001/)
+
+  const notPackage = runCli(["doc", dir])
+  assert.equal(notPackage.exitCode, 2)
+  assert.equal(notPackage.stdout, "")
+  assert.match(notPackage.stderr, /E5002/)
+
+  const root = join(dir, "pkg")
+  mkdirSync(root)
+  writePackage(
+    root,
+    {
+      "src/good.do":
+        "export fn good() -> Int {\n" +
+        "    return 1\n" +
+        "}\n",
+      "src/bad.do": "export fn broken( -> Int {\n"
+    },
+    null
+  )
+  const packageSyntax = runCli(["doc", root])
+  assert.equal(packageSyntax.exitCode, 1)
+  assert.equal(packageSyntax.stdout, "")
+  assert.match(packageSyntax.stderr, /error\[E2/)
+  assert.match(packageSyntax.stderr, /bad\.do/)
 })

@@ -159,3 +159,24 @@ test("未知命令、未知选项、缺文件与多文件均报错", () => {
     assert.equal(result.ok, false, argv.join(" "))
   }
 })
+
+test("doc 解析为单文件命令并拒绝不支持 flag", () => {
+  const result = parseCliArgs(["doc", "example.do"])
+  assert.equal(result.ok, true)
+  if (result.ok && result.invocation.kind === "command") {
+    assert.equal(result.invocation.command, "doc")
+    assert.equal(result.invocation.file, "example.do")
+  }
+
+  const jsonFlag = parseCliArgs(["doc", "--json", "example.do"])
+  assert.equal(jsonFlag.ok, false)
+  if (!jsonFlag.ok) {
+    assert.match(jsonFlag.error.message, /--json/)
+  }
+
+  const missingFile = parseCliArgs(["doc"])
+  assert.equal(missingFile.ok, false)
+  if (!missingFile.ok) {
+    assert.match(missingFile.error.message, /缺少源文件路径/)
+  }
+})

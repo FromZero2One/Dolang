@@ -1,6 +1,9 @@
 import { statSync } from "node:fs"
+import { basename } from "node:path"
+import type { Program } from "../core/ast.ts"
 import { DiagnosticBag } from "../core/diagnostics.ts"
 import type { Diagnostic } from "../core/diagnostics.ts"
+import { renderMarkdownDocs } from "../core/doc.ts"
 import { formatSource } from "../core/formatter.ts"
 import { checkModules } from "../core/moduleChecker.ts"
 import { formatModulePath } from "../core/moduleModel.ts"
@@ -65,6 +68,7 @@ function helpText(): string {
     "  dolang parse <file> [--json] [--types]",
     "  dolang fmt <file|dir> [--check]",
     "  dolang fmt --check <file|dir>",
+    "  dolang doc <file|dir>",
     "  dolang --help",
     "  dolang --version",
     ""
@@ -278,6 +282,108 @@ function runVetInvocation(
       : [loaded.selectedModule.file]
   const diagnostics = vetModules(sources, { roots })
   return finishCheck(invocation, diagnostics)
+}
+
+function parseDocSources(
+  sources: ReadonlyArray<{ file: string; text: string }>
+):
+  | { ok: true; programs: Program[] }
+  | { ok: false; result: CliResult } {
+  const bag = new DiagnosticBag()
+  const programs: Program[] = []
+
+  for (const source of sources) {
+    const parsed = parse(source.text, source.file)
+    for (const diagnostic of parsed.diagnostics) {
+      bag.add(diagnostic)
+    }
+    programs.push(parsed.program)
+  }
+
+  if (bag.all().length > 0) {
+    return {
+      ok: false,
+      result: diagnosticResult(bag, 1, false, false)
+    }
+  }
+
+  return { ok: true, programs }
+}
+
+function runDocInvocation(
+  invocation: CommandInvocation
+): CliResult {
+  const loaded = loadProjectForCheck(invocation.file)
+  if (!loaded.ok) {
+    const bag = new DiagnosticBag()
+    for (const diagnostic of loaded.diagnostics) {
+      bag.add(diagnostic)
+    }
+    return diagnosticResult(bag, 2, false, false)
+  }
+
+  const project = loaded.project
+  if (project.kind === "standalone") {
+    const parsedDocs = parseDocSources([
+      { file: project.file, text: project.text }
+    ])
+    if (!parsedDocs.ok) {
+      return parsedDocs.result
+    }
+
+    return {
+      exitCode: 0,
+      stdout: renderMarkdownDocs({
+        title: basename(project.file, ".do"),
+        modules: [
+          {
+            source: project.text,
+            program: parsedDocs.programs[0],
+            exportedOnly: false
+          }
+        ]
+      }),
+      stderr: ""
+    }
+  }
+
+  const targetModules =
+    loaded.selectedModule === undefined
+      ? project.modules
+      : [loaded.selectedModule]
+  const sortedModules = [...targetModules].sort((left, right) => {
+    const leftKey = formatModulePath(left.path)
+    const rightKey = formatModulePath(right.path)
+    return leftKey < rightKey
+      ? -1
+      : leftKey > rightKey
+        ? 1
+        : 0
+  })
+  const parsedDocs = parseDocSources(
+    sortedModules.map((module) => ({
+      file: module.file,
+      text: module.text
+    }))
+  )
+  if (!parsedDocs.ok) {
+    return parsedDocs.result
+  }
+
+  return {
+    exitCode: 0,
+    stdout: renderMarkdownDocs({
+      title: project.manifest.name,
+      version: project.manifest.version,
+      modules: sortedModules.map((module, index) => ({
+        modulePath: formatModulePath(module.path),
+        source: module.text,
+        program: parsedDocs.programs[index],
+        exportedOnly: true
+      }))
+    }),
+    stderr: ""
+  }
 }
 
 function runParse(
@@ -969,6 +1075,10 @@ export function runCli(
 
   if (invocation.command === "fmt") {
     return runFmtInvocation(invocation)
+  }
+
+  if (invocation.command === "doc") {
+    return runDocInvocation(invocation)
   }
 
   const readResult = readSourceFile(invocation.file)
