@@ -104,6 +104,41 @@ test("-- 后的参数按文件路径处理", () => {
   assert.equal(result.invocation.file, "-example.do")
 })
 
+test("vet 支持 --json 与 --deny-warnings", () => {
+  const result = parseCliArgs([
+    "vet",
+    "--json",
+    "example.do",
+    "--deny-warnings"
+  ])
+
+  assert.equal(result.ok, true)
+  if (!result.ok || result.invocation.kind !== "command") {
+    return
+  }
+
+  assert.equal(result.invocation.command, "vet")
+  assert.equal(result.invocation.file, "example.do")
+  assert.equal(result.invocation.json, true)
+  assert.equal(result.invocation.denyWarnings, true)
+})
+
+test("vet 拒绝不适用的选项", () => {
+  const cases = [
+    ["vet"],
+    ["vet", "one.do", "two.do"],
+    ["vet", "--types", "example.do"],
+    ["vet", "--check", "example.do"],
+    ["vet", "--filter", "fast", "example.do"],
+    ["vet", "--allow-read", "example.do"]
+  ]
+
+  for (const argv of cases) {
+    const result = parseCliArgs(argv)
+    assert.equal(result.ok, false, argv.join(" "))
+  }
+})
+
 test("未知命令、未知选项、缺文件与多文件均报错", () => {
   const cases = [
     ["unknown", "example.do"],

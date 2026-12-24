@@ -19,6 +19,7 @@ import type {
 } from "./moduleChecker.ts"
 import { formatModulePath } from "./moduleModel.ts"
 import { parse } from "./parser.ts"
+import { runVet } from "./vet.ts"
 
 export type CheckedProgram = CheckResult
 
@@ -119,6 +120,42 @@ export function compileSource(
       )
     )
   }
+}
+
+export function vetSource(
+  source: string,
+  file: string
+): Diagnostic[] {
+  const analysis = analyzeSource(source, file)
+  if (
+    hasErrors(analysis.diagnostics) ||
+    analysis.checked === undefined
+  ) {
+    return analysis.diagnostics
+  }
+  return [
+    ...analysis.diagnostics,
+    ...runVet(analysis.checked)
+  ]
+}
+
+export function vetModules(
+  sources: readonly ModuleCheckSource[],
+  options: { roots?: readonly string[] } = {}
+): Diagnostic[] {
+  const checked = checkModules(sources, {
+    roots: options.roots
+  })
+  if (hasErrors(checked.diagnostics)) {
+    return checked.diagnostics
+  }
+  const diagnostics = [...checked.diagnostics]
+  for (const module of checked.modules) {
+    if (module.checked !== undefined) {
+      diagnostics.push(...runVet(module.checked))
+    }
+  }
+  return diagnostics
 }
 
 export function compileModules(

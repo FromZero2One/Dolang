@@ -739,6 +739,7 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | `E4xxx` | 运行时错误 | `E4001` 除零、`E4002` 栈溢出、`E4003` 断言失败、`E4004` 整数溢出、`E4005` 读取未初始化变量、`E4006` 序列索引越界（列表或字符串）、`E4007` 空列表执行 pop、`E4008` Map 缺失键直接索引、`E4009` 使用已关闭或无效的资源句柄、`E4010` 资源清理过程中发生运行时故障 |
 | `E5xxx` | 命令行错误 | `E5001` 文件不存在或不可读、`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名应为 PascalCase、`W1002` 函数/变量/参数名应为 snake_case、`W1003` 不可达代码 |
+| `W2xxx` | vet 警告 | `W2001` 未使用局部变量、`W2002` 未使用导入、`W2003` 自我赋值、`W2004` 恒定条件、`W2005` 恒真断言 `assert(true)`、`W2006` 空测试块、`W2007` 整数除以或模以零、`W2008` 浮点数相等比较 |
 
 ### 7.4 输出通道
 
@@ -747,18 +748,20 @@ error[E3001] examples/fib.do:3:12: 类型不匹配：期望 Int，实际得到 S
 | `dolang run` | 程序 `print` / `std.io` 标准输出 | 程序 `std.io` 标准错误与诊断（`--json` 时仅 JSON） |
 | `dolang test` | 程序输出、测试结果与汇总（文本） | 程序 `std.io` 标准错误与诊断（`--json` 时仅 JSON） |
 | `dolang check` | `--json` 时仅 JSON | 非 `--json` 时的文本诊断 |
+| `dolang vet` | `--json` 时仅 JSON | 非 `--json` 时的文本诊断 |
 | `dolang parse` | AST（JSON 或文本） | 诊断 |
 | `dolang fmt` | `--check` 时的 unified diff | 诊断 |
 
 `--json` 只影响诊断输出格式，不改变程序输出或测试结果。
 
-- `dolang check --json` 无诊断时输出 `{ "schema_version": 1, "diagnostics": [] }`。
+- `dolang check --json` / `dolang vet --json` 无诊断时输出 `{ "schema_version": 1, "diagnostics": [] }`。
 - `dolang run --json` / `dolang test --json` / `dolang parse --json` 无诊断时 stderr 为空。
 
 ## 8. 命令行接口
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
+dolang vet <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
@@ -778,8 +781,9 @@ dolang --version
 - `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR 匹配）：测试显示名称包含给定子串才运行，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的 `test` 不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - `dolang repl` 启动交互式会话（见第 23 节）：提示符 `do> `，未闭合结构续行 `...> `；命令 `:help` / `:reset` / `:quit`（Ctrl+D 退出）；顶层变量、函数和类型跨输入保留；stdin 不是 TTY 时按行读入到 EOF、不打印提示符。
 - 文件不存在、不可读、非 UTF-8 或不是合法包根目录报 `E5001`，退出 2；空文件合法。
-- `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
-- 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
+- `check`、`vet`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包根目录；目录必须包含 `dolang.json`。`parse` 首版只接受单个 `.do` 文件。
+- `dolang vet` 复用与 `check` 相同的解析和类型检查流水线：存在 error 级诊断时只输出检查阶段诊断并跳过 vet 规则；无 error 时输出检查诊断（含 `W1xxx`）并追加 `W2xxx` vet 警告。`vet` 的输入规则、输出通道、`--json`、`--deny-warnings` 与退出码均与 `check` 一致。
+- 包目录 `check` 检查 `src/` 下全部模块；包内文件 `check` 只检查该文件及其传递依赖。`vet` 采用相同的包目录/包内文件边界。包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 初始化全部模块一次并运行全部测试，包内文件 `test` 只运行该文件测试。
 - `--json` 输出结构见 7.2，顶层为 `{ "schema_version": 1, "diagnostics": [...] }`。
 - `dolang parse` 默认只做语法分析；加 `--types` 时做类型检查并输出带类型标注的 AST。遇到 `import` 时只做单文件解析，不展开包依赖。语法错误时不输出 AST；类型错误时仍输出 AST（无法确定的节点省略 `type` 字段），诊断走 stderr，退出码 1。
 - `dolang parse --json` 输出 `{ "schema_version": 1, "ast": <Node> }`；每个节点含 `kind`、`span`，`--types` 时可选含 `type`。`span` 结构为 `{ "file", "line", "column", "length" }`，与诊断一致。
@@ -892,6 +896,7 @@ dolang --version
 - 标准库基础：内建 `std.*` 模块解析与 `std.string` / `std.math` / `std.collections` / `std.io` / `std.fs` / `std.resource` / `std.time` / `std.env` 函数（见第 20 节）
 - 资源生命周期：`std.resource.Closeable` / `CloseStatus` 与 `use` 语句的确定性清理（见第 21 节）
 - REPL：`dolang repl` 多行输入、状态保留与 `:help` / `:reset` / `:quit`（见第 23 节）
+- 静态检查工具：`dolang vet` 与 `W2xxx` 规则（未使用局部变量/导入、自我赋值、恒定条件、恒真断言、空测试块、整数除以或模以零、浮点数相等比较）
 
 ### 11.2 本版不包含（后续阶段）
 
@@ -940,6 +945,7 @@ dolang --version
 - **1.7.1 REPL（已实现）** `dolang repl` 支持多行输入、跨输入状态保留、表达式回显与 `:help` / `:reset` / `:quit`
 - **1.7.2a 测试过滤（已实现）** `dolang test` 支持 `--filter <text>` / `--filter=<text>` 按测试显示名称子串筛选
 - **1.7.2b 测试钩子（已实现）** 顶层 `before_all` / `after_all` 块在 `dolang test` 测试前后执行
+- **1.7.3 vet（已实现）** `dolang vet <file|dir> [--json] [--deny-warnings]` 与 8 条 `W2xxx` 静态检查规则
 
 ## 13. 变更记录
 
@@ -976,6 +982,7 @@ dolang --version
 - 2026-12-23：1.7.1 REPL 落地：新增 `dolang repl`，支持多行续行、跨输入保留顶层变量/函数/类型、最后表达式按 `print` 格式回显、`:help` / `:reset` / `:quit`、错误不污染会话、运行时错误回滚全局状态，以及 `--allow-read` / `--allow-write` / `--allow-env`；首版仅支持 `import std.*`。
 - 2026-12-23：1.7.2a 测试过滤落地：`dolang test` 支持可重复的 `--filter <text>` / `--filter=<text>`，按测试显示名称子串匹配（区分大小写，包目录模式匹配 `模块路径::测试名`），重复给出按 OR 组合；未匹配测试不执行，无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - 2026-12-23：1.7.2b 测试钩子落地：新增顶层 `before_all` / `after_all` 关键字与块；`dolang test` 按顶层 → `before_all` → 测试（过滤后）→ `after_all` 顺序执行；`before_all` 失败跳过测试仍尝试 `after_all`，模块模式 `before_all` 按依赖顺序、`after_all` 逆序。
+- 2026-12-24：1.7.3 `dolang vet` 落地：新增 `dolang vet <file|dir> [--json] [--deny-warnings]`，复用 `check` 流水线并在无 error 时追加 `W2001`～`W2008` 警告；退出码、输出通道与 `check` 一致。
 
 ## 14. M9 设计：列表与循环（v0.6）
 

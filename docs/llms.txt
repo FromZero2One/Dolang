@@ -1,4 +1,4 @@
-# Do 语言卡（MVP v0.6，含 T7、1.3 错误传播、1.4 集合、1.5 模块和包与 1.6.1a 标准库基础）
+# Do 语言卡（MVP v0.6，含 T7、1.3 错误传播、1.4 集合、1.5 模块和包、1.6 标准库与 1.7 工具链）
 
 > 用途：把本文件直接贴进模型上下文，让模型快速掌握 Do 的语法、类型、运行时与工具链。
 > 源文件扩展名：`.do`；命令行工具：`dolang`；核心零 npm 依赖，Node 24 原生运行 TypeScript。
@@ -543,11 +543,13 @@ assert(denied == "permission_denied")
 | `E4xxx` | 运行时错误 | `E4001` 除零，`E4002` 栈溢出，`E4003` 断言失败，`E4004` 整数溢出，`E4005` 读取未初始化变量，`E4006` 序列索引越界（列表或字符串），`E4007` 空列表执行 pop，`E4008` Map 缺失键直接索引，`E4009` 使用已关闭或无效的资源句柄，`E4010` 资源清理过程中发生运行时故障 |
 | `E5xxx` | 命令行错误 | `E5001` 文件读写失败，`E5002` 参数错误 |
 | `W1xxx` | 警告 | `W1001` 类型名 PascalCase，`W1002` 名称应为 snake_case，`W1003` 不可达代码 |
+| `W2xxx` | vet 警告 | `W2001` 未使用局部变量，`W2002` 未使用导入，`W2003` 自我赋值，`W2004` 恒定条件，`W2005` 恒真断言，`W2006` 空测试块，`W2007` 整数除以或模以零，`W2008` 浮点数相等比较 |
 
 ## 7. 命令行
 
 ```text
 dolang check <file|dir> [--json] [--deny-warnings]
+dolang vet <file|dir> [--json] [--deny-warnings]
 dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
 dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]
@@ -563,7 +565,8 @@ dolang --version
 - `--filter <text>` / `--filter=<text>` 只适用于 `test`，可重复（OR）：只运行显示名称包含给定子串的测试，区分大小写；包目录模式匹配 `模块路径::测试名`。未匹配的测试不执行；无匹配时输出 `0 passed, 0 failed` 并退出 0。
 - `before_all` 失败时跳过全部测试但仍尝试 `after_all`，退出 1 且不输出汇总；`after_all` 失败时测试结果与汇总照常输出，退出 1。
 - 模块模式 `before_all` 按依赖顺序、`after_all` 逆序执行；只对至少命中一个测试的模块执行钩子。
-- `check`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包含 `dolang.json` 的包根目录；`parse` 首版只接受单个文件。
+- `check`、`vet`、`run`、`test` 和 `fmt` 接受 `.do` 文件或包含 `dolang.json` 的包根目录；`parse` 首版只接受单个文件。
+- `dolang vet` 先做与 `check` 相同的解析和类型检查；存在 error 时跳过 vet 规则，无 error 时追加 `W2001`～`W2008` 警告。`vet` 支持 `--json`（诊断 JSON 走 stdout）和 `--deny-warnings`，退出码与 `check` 相同；包目录检查 `src/` 全部模块，包内文件只检查该文件依赖闭包。
 - 包目录 `run` 使用清单 `entry`，缺少入口报 `E3060`；包目录 `test` 使用 `模块路径::测试名`。
 - `dolang fmt` 原地格式化；包根目录模式递归格式化 `src/` 下全部 `.do` 文件。`dolang fmt --check` 输出 unified diff 且不改文件。
 - 本地开发可执行 `npm link` 后直接使用 `dolang`；也可用 `node src/cli/main.ts` 运行。
@@ -861,6 +864,7 @@ test "collections" {
 - 模块循环依赖报 `E3053`；`impl` 必须写在目标类型模块，内置标量实现写在接口模块，否则报 `E3061`。
 - 包目录 `run` 缺少清单 `entry` 报 `E3060`；`dolang parse` 只处理单文件，`dolang fmt` 支持单文件和包根目录。
 - 标准库函数必须通过模块别名调用；当前有 `std.string`、`std.math`、`std.collections`、`std.io`、`std.fs`、`std.resource`、`std.time` 和 `std.env`。
+- 常见但非类型错误的用法问题由 `dolang vet` 报告为 warning；warning 默认退出 0，加 `--deny-warnings` 才升级为 error 并退出 1。
 
 ## 10. 预期失败示例
 

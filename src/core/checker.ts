@@ -80,11 +80,18 @@ import {
   PRELUDE_TYPE_NAMES
 } from "./prelude.ts"
 
+export interface LocalBindingUse {
+  name: string
+  span: Span
+  read: boolean
+}
+
 export interface CheckResult {
   program: Program
   diagnostics: Diagnostic[]
   semantic: SemanticModel
   exports: ModuleExports
+  localBindings: LocalBindingUse[]
 }
 
 export interface ModuleInterfaceMethodExport {
@@ -254,6 +261,7 @@ interface VariableSymbol {
   mutable: boolean
   kind: "variable" | "parameter"
   span: Span
+  localUsage?: LocalBindingUse
 }
 
 interface FunctionSymbol {
@@ -503,6 +511,7 @@ class Checker {
   #loopDepth = 0
   #callEdges: CallEdge[] = []
   #reportedGenericRecursionCycles = new Set<string>()
+  #localBindings: LocalBindingUse[] = []
 
   constructor(options: CheckOptions = {}) {
     this.#moduleImports = options.imports ?? new Map()
@@ -2493,13 +2502,28 @@ class Checker {
       !(topLevel && this.#functions.has(name))
 
     if (canDeclare) {
-      scope.declare({
+      const localUsage =
+        topLevel
+          ? undefined
+          : {
+              name,
+              span: decl.name.span,
+              read: false
+            }
+      if (localUsage !== undefined) {
+        this.#localBindings.push(localUsage)
+      }
+      const symbol: VariableSymbol = {
         name,
         type: variableType,
         mutable: decl.mutable,
         kind: "variable",
         span: decl.name.span
-      })
+      }
+      if (localUsage !== undefined) {
+        symbol.localUsage = localUsage
+      }
+      scope.declare(symbol)
       if (
         topLevel &&
         decl.exported === true &&
@@ -3359,6 +3383,7 @@ class Checker {
       return
     }
 
+    this.#markLocalRead(symbol)
     this.#setType(stmt.name, symbol.type)
 
     if (symbol.type === ERROR_TYPE) {
@@ -3570,6 +3595,7 @@ class Checker {
       return
     }
 
+    this.#markLocalRead(symbol)
     this.#setType(stmt.target, symbol.type)
 
     if (symbol.type === ERROR_TYPE) {
@@ -6023,6 +6049,7 @@ class Checker {
 
     const variable = scope.lookupVariable(name)
     if (variable !== undefined) {
+      this.#markLocalRead(variable)
       this.#setType(ident, variable.type)
       return variable.type
     }
@@ -8151,6 +8178,12 @@ class Checker {
     }
   }
 
+  #markLocalRead(symbol: VariableSymbol): void {
+    if (symbol.localUsage !== undefined) {
+      symbol.localUsage.read = true
+    }
+  }
+
   #setType(
     node: AstNode & { type?: string },
     type: Type
@@ -8161,6 +8194,10 @@ class Checker {
     } else {
       node.type = formatType(type)
     }
+  }
+
+  getLocalBindings(): LocalBindingUse[] {
+    return this.#localBindings.map((binding) => ({ ...binding }))
   }
 
   #report(
@@ -8211,6 +8248,7 @@ export function checkProgram(
     program,
     diagnostics: bag.all(),
     semantic: checker.semantic,
-    exports: checker.getModuleExports()
+    exports: checker.getModuleExports(),
+    localBindings: checker.getLocalBindings()
   }
 }

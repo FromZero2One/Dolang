@@ -8,7 +8,9 @@ import { parse } from "../core/parser.ts"
 import {
   analyzeSource,
   compileModules,
-  compileSource
+  compileSource,
+  vetModules,
+  vetSource
 } from "../core/pipeline.ts"
 import type { ModuleCompilationResult } from "../core/pipeline.ts"
 import {
@@ -56,6 +58,7 @@ function helpText(): string {
     "",
     "用法：",
     "  dolang check <file|dir> [--json] [--deny-warnings]",
+    "  dolang vet <file|dir> [--json] [--deny-warnings]",
     "  dolang run <file|dir> [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang test <file|dir> [--filter <text>] [--json] [--deny-warnings] [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
     "  dolang repl [--allow-read[=<path>]] [--allow-write[=<path>]] [--allow-env[=<name>]]",
@@ -227,6 +230,54 @@ function runCheckInvocation(
       : [loaded.selectedModule.file]
   const result = checkModules(sources, { roots })
   return finishCheck(invocation, result.diagnostics)
+}
+
+function runVetInvocation(
+  invocation: CommandInvocation
+): CliResult {
+  const loaded = loadProjectForCheck(invocation.file)
+  if (!loaded.ok) {
+    return diagnosticResult(
+      diagnosticsToBag(loaded.diagnostics),
+      2,
+      invocation.json,
+      invocation.json
+    )
+  }
+
+  const project = loaded.project
+  if (project.kind === "standalone") {
+    const parsed = parse(project.text, project.file)
+    if ((parsed.program.imports?.length ?? 0) === 0) {
+      return finishCheck(
+        invocation,
+        vetSource(project.text, project.file)
+      )
+    }
+
+    const diagnostics = vetModules(
+      [
+        {
+          file: project.file,
+          text: project.text
+        }
+      ],
+      { roots: [project.file] }
+    )
+    return finishCheck(invocation, diagnostics)
+  }
+
+  const sources = project.modules.map((module) => ({
+    path: module.path,
+    file: module.file,
+    text: module.text
+  }))
+  const roots =
+    loaded.selectedModule === undefined
+      ? project.modules.map((module) => module.file)
+      : [loaded.selectedModule.file]
+  const diagnostics = vetModules(sources, { roots })
+  return finishCheck(invocation, diagnostics)
 }
 
 function runParse(
@@ -878,8 +929,9 @@ export function runCli(
     bag.add(usageDiagnostic(parsed.error.message))
 
     const json = argv.includes("--json")
-    // 规范规定 check --json 的诊断走 stdout，其余命令的诊断走 stderr。
-    const toStdout = argv[0] === "check" && json
+    // 规范规定 check/vet --json 的诊断走 stdout，其余命令的诊断走 stderr。
+    const toStdout =
+      (argv[0] === "check" || argv[0] === "vet") && json
     return diagnosticResult(bag, 2, json, toStdout)
   }
 
@@ -904,6 +956,10 @@ export function runCli(
     return runCheckInvocation(invocation)
   }
 
+  if (invocation.command === "vet") {
+    return runVetInvocation(invocation)
+  }
+
   if (
     invocation.command === "run" ||
     invocation.command === "test"
@@ -923,7 +979,9 @@ export function runCli(
       bag,
       2,
       invocation.json,
-      invocation.command === "check" && invocation.json
+      (invocation.command === "check" ||
+        invocation.command === "vet") &&
+        invocation.json
     )
   }
 

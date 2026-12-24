@@ -1,5 +1,6 @@
 export type CommandName =
   | "check"
+  | "vet"
   | "run"
   | "test"
   | "parse"
@@ -54,6 +55,7 @@ export type CliParseResult =
 
 const COMMAND_NAMES: CommandName[] = [
   "check",
+  "vet",
   "run",
   "test",
   "parse",
@@ -65,6 +67,7 @@ const COMMON_FLAGS = new Set(["--json", "--deny-warnings"])
 
 const COMMAND_FLAGS: Record<CommandName, Set<string>> = {
   check: COMMON_FLAGS,
+  vet: COMMON_FLAGS,
   run: COMMON_FLAGS,
   test: COMMON_FLAGS,
   parse: new Set(["--json", "--types"]),

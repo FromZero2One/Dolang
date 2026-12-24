@@ -50,6 +50,7 @@ test("无参数与 --help 输出帮助并退出 0", () => {
     assert.match(result.stdout, /Do 0\.6\.0/)
     assert.match(result.stdout, /dolang test <file\|dir>/)
     assert.match(result.stdout, /dolang fmt <file\|dir>/)
+    assert.match(result.stdout, /dolang vet <file\|dir>/)
     assert.match(result.stdout, /--version/)
     assert.equal(result.stderr, "")
   }
@@ -219,6 +220,149 @@ test("check 成功时文本无输出、JSON 输出空诊断", (t) => {
     schema_version: 1,
     diagnostics: []
   })
+})
+
+test("vet 警告默认退出 0，--deny-warnings 升级为 error", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-vet-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "warning.do")
+  writeFileSync(
+    file,
+    "fn f() -> Int {\n" +
+      "    let unused = 1\n" +
+      "    return 1\n" +
+      "}\n",
+    "utf8"
+  )
+
+  const warning = runCli(["vet", file])
+  assert.equal(warning.exitCode, 0)
+  assert.equal(warning.stdout, "")
+  assert.match(warning.stderr, /warning\[W2001\]/)
+
+  const json = runCli(["vet", file, "--json"])
+  assert.equal(json.exitCode, 0)
+  assert.equal(json.stderr, "")
+  const parsed = JSON.parse(json.stdout)
+  assert.equal(parsed.diagnostics[0].code, "W2001")
+  assert.equal(parsed.diagnostics[0].severity, "warning")
+
+  const denied = runCli(["vet", file, "--deny-warnings"])
+  assert.equal(denied.exitCode, 1)
+  assert.match(denied.stderr, /error\[W2001\]/)
+
+  const deniedJson = runCli([
+    "vet",
+    file,
+    "--json",
+    "--deny-warnings"
+  ])
+  assert.equal(deniedJson.exitCode, 1)
+  assert.equal(deniedJson.stderr, "")
+  const deniedDiagnostic = JSON.parse(deniedJson.stdout).diagnostics[0]
+  assert.equal(deniedDiagnostic.code, "W2001")
+  assert.equal(deniedDiagnostic.severity, "error")
+})
+
+test("vet 无诊断时文本无输出、JSON 输出空诊断", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-vet-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "clean.do")
+  writeFileSync(
+    file,
+    "fn f() -> Int {\n    return 1\n}\n",
+    "utf8"
+  )
+
+  const textResult = runCli(["vet", file])
+  assert.equal(textResult.exitCode, 0)
+  assert.equal(textResult.stdout, "")
+  assert.equal(textResult.stderr, "")
+
+  const jsonResult = runCli(["vet", file, "--json"])
+  assert.equal(jsonResult.exitCode, 0)
+  assert.equal(jsonResult.stderr, "")
+  assert.deepEqual(JSON.parse(jsonResult.stdout), {
+    schema_version: 1,
+    diagnostics: []
+  })
+})
+
+test("vet 读取失败与用法错误的输出通道", () => {
+  const missing = runCli(["vet", "missing.do"])
+  assert.equal(missing.exitCode, 2)
+  assert.equal(missing.stdout, "")
+  assert.match(missing.stderr, /error\[E5001\]/)
+
+  const missingJson = runCli(["vet", "missing.do", "--json"])
+  assert.equal(missingJson.exitCode, 2)
+  assert.equal(missingJson.stderr, "")
+  assert.equal(
+    JSON.parse(missingJson.stdout).diagnostics[0].code,
+    "E5001"
+  )
+
+  const usageJson = runCli(["vet", "--json"])
+  assert.equal(usageJson.exitCode, 2)
+  assert.equal(usageJson.stderr, "")
+  assert.equal(
+    JSON.parse(usageJson.stdout).diagnostics[0].code,
+    "E5002"
+  )
+})
+
+test("vet 存在类型错误时跳过 vet 规则", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "do-vet-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const file = join(dir, "broken.do")
+  writeFileSync(
+    file,
+    "fn f() -> Int {\n" +
+      "    let unused = 1\n" +
+      "    return \"x\"\n" +
+      "}\n",
+    "utf8"
+  )
+
+  const result = runCli(["vet", file])
+  assert.equal(result.exitCode, 1)
+  assert.match(result.stderr, /E3001/)
+  assert.doesNotMatch(result.stderr, /W2001/)
+})
+
+test("vet 包目录检查全部模块，包内文件只检查依赖闭包", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "do-vet-package-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  writePackage(root, {
+    "src/lib.do":
+      "export fn lib_fn() -> Int {\n" +
+      "    let unused = 1\n" +
+      "    return 0\n" +
+      "}\n",
+    "src/main.do":
+      "fn main_fn() -> Int {\n" +
+      "    return 1\n" +
+      "}\n"
+  })
+
+  const packageResult = runCli(["vet", root])
+  assert.equal(packageResult.exitCode, 0)
+  assert.match(packageResult.stderr, /warning\[W2001\]/)
+
+  const mainFile = join(root, "src", "main.do")
+  const fileResult = runCli(["vet", mainFile])
+  assert.equal(fileResult.exitCode, 0)
+  assert.equal(fileResult.stdout, "")
+  assert.equal(fileResult.stderr, "")
+
+  const libFile = join(root, "src", "lib.do")
+  const libResult = runCli(["vet", libFile])
+  assert.equal(libResult.exitCode, 0)
+  assert.match(libResult.stderr, /warning\[W2001\]/)
 })
 
 test("check 类型错误按文本或 JSON 输出", (t) => {
